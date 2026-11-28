@@ -78,7 +78,7 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
     per_week_max_loss_usd: num(form.week),
     max_positions: num(form.positions),
     max_gross_usd: num(form.gross),
-    expires_at: new Date(startMs + num(form.hours) * 3_600_000).toISOString(),
+    expires_at: Number.isFinite(num(form.hours)) ? new Date(startMs + num(form.hours) * 3_600_000).toISOString() : "",
   });
   const armProblems = (): string[] => {
     const b = armBody(0);

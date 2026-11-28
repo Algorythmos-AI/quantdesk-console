@@ -2,6 +2,7 @@
   "name": "quantdesk-console",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "The QuantDesk live desk: a read-mostly console that reads only quantdesk-api.",
   "license": "UNLICENSED",
   "packageManager": "pnpm@12.23.0",

@@ -30,6 +30,7 @@ export function LiveLink() {
     };
     es.onopen = () => setConn("live");
     es.onerror = () => setConn("reconnecting");
+    es.addEventListener("unavailable", () => setConn("reconnecting"));
     es.addEventListener("order", refresh);
     es.addEventListener("snapshot", refresh);
     return () => es.close();

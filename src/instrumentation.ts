@@ -10,5 +10,5 @@ export const onRequestError: Instrumentation.onRequestError = async (error, requ
     route: context.routePath,
     error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
   };
-  process.stdout.write(`${JSON.stringify(line)}\n`);
+  console.log(JSON.stringify(line));
 };

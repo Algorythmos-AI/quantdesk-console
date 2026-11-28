@@ -11,7 +11,12 @@ export async function GET(req: Request): Promise<Response> {
   const upstream = await apiOpen("/sse", extra, req.signal);
   if (!upstream || upstream.status !== 200 || !upstream.body) {
     upstream?.body?.cancel().catch(() => undefined);
-    return new Response("stream unavailable", { status: 502, headers: { "cache-control": "no-store" } });
+    // Not a 5xx: the page is fine, only its live updates are paused. The client reads the event, says so, and the
+    // browser reconnects after `retry` milliseconds.
+    return new Response("retry: 10000\nevent: unavailable\ndata: {}\n\n", {
+      status: 200,
+      headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+    });
   }
   return new Response(upstream.body, {
     status: 200,

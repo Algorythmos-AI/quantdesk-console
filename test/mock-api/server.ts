@@ -1,0 +1,183 @@
+// A local stand-in for quantdesk-api, started by the test runner (never shipped). It behaves like the real api where
+// the console depends on it: reads must carry a valid signature over `GET path?query` (core's headers, +-300 s), every
+// failure is the same 401, control routes refuse any machine header, arm needs the step-up code, and a kill answers
+// with the audit entry (or null). Scenarios are switched with POST /__scenario.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
+import { buildFixtures, iso, type Fixtures } from "../fixtures/data.ts";
+
+const port = Number(process.env.MOCK_API_PORT ?? 8100);
+const keyFile = process.env.MOCK_KEY_FILE ?? "";
+const KEY_ID = "console";
+const STEP_UP = "246810";
+const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "health", "sse", "control"]);
+const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/health": "health", "/sse": "sse" };
+
+let key = "";
+try {
+  key = readFileSync(keyFile, "utf8").trim();
+} catch {
+  console.error("mock api: no key file");
+  process.exit(1);
+}
+
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows";
+let scenario: Scenario = "default";
+let fx: Fixtures = buildFixtures(Date.now());
+let auditSeq = 1;
+const log: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
+
+function reset(): void {
+  scenario = "default";
+  fx = buildFixtures(Date.now());
+  auditSeq = 1;
+  log.length = 0;
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+const unauthorized = (res: ServerResponse) => send(res, 401, { error: "UNAUTHORIZED", codes: ["UNAUTHORIZED"] });
+
+function verified(req: IncomingMessage): boolean {
+  const h = req.headers;
+  const kid = String(h["x-qd-key-id"] ?? "");
+  const ts = String(h["x-qd-timestamp"] ?? "");
+  const sig = String(h["x-qd-signature"] ?? "");
+  if (kid !== KEY_ID || !/^\d{1,12}$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const want = "sha256=" + createHmac("sha256", key).update(`${ts}.GET ${req.url}`).digest("hex");
+  const a = Buffer.from(want);
+  const b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve) => {
+    let s = "";
+    req.on("data", (c) => (s += c));
+    req.on("end", () => resolve(s));
+  });
+}
+
+function view(): Fixtures {
+  const f: Fixtures = structuredClone(fx);
+  const now = Date.now();
+  for (const [e, v] of Object.entries(f.snapshots)) {
+    const row = (v as { snapshots: Record<string, unknown>[] }).snapshots[0]!;
+    row.as_of = iso(now - 3000);
+    row.age_s = scenario === "stale" ? 200 : 3;
+    row.stale = scenario === "stale";
+    const st = row.state as Record<string, unknown>;
+    if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
+    if (scenario === "unprotected" && e === "gap_hunter") {
+      const p = (st.positions as Record<string, unknown>[])[0]!;
+      p.protected_at_broker = false;
+      p.stop_order_ids = [];
+      st.working_orders = [];
+    }
+  }
+  (f.control as { as_of: string }).as_of = iso(now);
+  if (scenario === "few_trades") f.drift = f.drift.slice(0, 1).map((r) => ({ ...r, rows: (r.rows as unknown[]).slice(0, 1) }));
+  if (scenario === "bad_rows") {
+    f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
+    (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });
+  }
+  return f;
+}
+
+async function control(req: IncomingMessage, res: ServerResponse, action: string): Promise<void> {
+  const body = await readBody(req);
+  const h = req.headers;
+  log.push({ method: "POST", path: req.url ?? "", headers: Object.fromEntries(Object.entries(h).map(([k, v]) => [k, String(v)])), body });
+  if (h["x-qd-key-id"] || h["x-qd-timestamp"] || h["x-qd-signature"]) return send(res, 403, { error: "MACHINE_KEY_REFUSED", codes: ["MACHINE_KEY_REFUSED"] });
+  if (!h["cf-access-jwt-assertion"]) return unauthorized(res);
+  let doc: Record<string, unknown>;
+  try {
+    doc = JSON.parse(body) as Record<string, unknown>;
+  } catch {
+    return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+  }
+  const ctl = fx.control as { arms: Record<string, unknown>[]; kill: { root: Record<string, unknown>; engines: Record<string, Record<string, unknown>> }; audit_head: Record<string, unknown> };
+  const entry = (): { seq: number; hash: string } | null => {
+    auditSeq += 1;
+    ctl.audit_head = { seq: auditSeq, hash: auditSeq.toString(16).padStart(64, "0") };
+    return scenario === "kill_unaudited" && action === "kill" ? null : { seq: auditSeq, hash: String(ctl.audit_head.hash) };
+  };
+  if (action === "arm") {
+    const code = String(h["x-qd-step-up"] ?? "");
+    if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
+    if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
+    const arm = ctl.arms[0]!;
+    if (arm.armed) return send(res, 422, { error: "ARM_REFUSED", codes: ["ALREADY_ARMED"] });
+    const record = { schema: "quantdesk/control@1", type: "arm", env: "live", issued_at: iso(Date.now()), actor: "owner", ...doc };
+    arm.armed = true;
+    arm.record = record;
+    return send(res, 200, { record, audit: entry() });
+  }
+  if (action === "disarm") {
+    ctl.arms[0]!.armed = false;
+    return send(res, 200, { record: { type: "disarm", account_ref: doc.account_ref }, audit: entry() });
+  }
+  if (action === "kill") {
+    const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
+    if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    target.state = doc.state;
+    return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
+  }
+  return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
+}
+
+const server = createServer((req, res) => {
+  void (async () => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const path = url.pathname;
+    if (path === "/__scenario" && req.method === "POST") {
+      scenario = JSON.parse(await readBody(req)).scenario as Scenario;
+      return send(res, 200, { scenario });
+    }
+    if (path === "/__reset") {
+      reset();
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/__log") return send(res, 200, log);
+    if (path === "/livez") return send(res, 200, { status: "ok" });
+    if (path.startsWith("/control/") && req.method === "POST" && path !== "/control/state") return control(req, res, path.slice("/control/".length));
+    if (req.method !== "GET") return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
+    if (!verified(req)) return unauthorized(res);
+    log.push({ method: "GET", path: req.url ?? "", headers: {}, body: "" });
+    if (scenario === "down") return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
+    const f = view();
+    const need = path.startsWith("/snapshot/") ? "snapshot" : READ_OF[path];
+    if (!need) return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
+    if (!READS.has(need)) return send(res, 403, { error: "KEY_SCOPE", codes: ["KEY_SCOPE"] });
+    if (path === "/sse") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      res.write(": quantdesk-api sse, resume with Last-Event-ID o0;s0\n\n");
+      const t = setInterval(() => res.write(": keep-alive\n\n"), 5000);
+      req.on("close", () => clearInterval(t));
+      return;
+    }
+    if (path === "/control/state") return send(res, 200, f.control);
+    if (path === "/health") return send(res, 200, f.health);
+    if (path === "/audit") return send(res, 200, f.audit);
+    if (path.startsWith("/snapshot/")) {
+      const s = f.snapshots[decodeURIComponent(path.slice("/snapshot/".length))];
+      return s ? send(res, 200, s) : send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
+    }
+    if (path === "/orders") {
+      const engine = url.searchParams.get("engine");
+      const events = f.orders.filter((o) => !engine || (o.event as { engine?: string }).engine === engine);
+      return send(res, 200, { events, next_before_id: null });
+    }
+    if (path === "/tca" || path === "/drift") {
+      const engine = url.searchParams.get("engine");
+      const list = (path === "/tca" ? f.tca : f.drift).filter((r) => !engine || r.engine === engine);
+      return send(res, 200, { kind: path.slice(1), reports: list.slice().reverse() });
+    }
+    return send(res, 200, {});
+  })().catch(() => send(res, 500, { error: "INTERNAL" }));
+});
+
+server.listen(port, "127.0.0.1", () => console.log(`mock api on ${port}`));
