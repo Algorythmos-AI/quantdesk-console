@@ -6,20 +6,20 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 /** Every test fails on any response of 500 or above, from any request the page makes. */
 export const test = base.extend<{ scenario: (name: string) => Promise<void> }>({
-  page: async ({ page }, use) => {
+  page: async ({ page }, run) => {
     const bad: string[] = [];
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("response", (r) => {
       if (r.status() >= 500) bad.push(`${r.status()} ${new URL(r.url()).pathname}`);
     });
-    await use(page);
+    await run(page);
     expect(errors, "an uncaught error in the page").toEqual([]);
     expect(bad, "a server error response").toEqual([]);
   },
-  scenario: async ({}, use) => {
+  scenario: async ({}, run) => {
     const ctx = await pwRequest.newContext();
-    await use(async (name) => {
+    await run(async (name) => {
       await ctx.post(`${API}/__scenario`, { data: { scenario: name } });
     });
     await ctx.post(`${API}/__reset`);
