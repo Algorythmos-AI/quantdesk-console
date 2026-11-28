@@ -25,13 +25,14 @@ export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
   const f = freshnessOf({ ageS: snapshot.age_s, stale: snapshot.stale });
   const late = isStale(f);
   const lateNote = late ? ` The snapshot is ${describeAge(snapshot.age_s)}, so this may no longer hold.` : "";
-  const unprotected = s.positions.filter((p) => !p.protected_at_broker);
+  // Protected needs the flag AND at least one stop id: a flag with no stop to point at is not confirmed.
+  const unprotected = s.positions.filter((p) => !p.protected_at_broker || p.stop_order_ids.length === 0);
   if (late) return { word: "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
   if (killRoot === true || killEngine === true || s.kill_state > 0) {
     return { word: "Kill switch on", tone: "bad", line: "No new entries until the owner clears it. Exits are still managed." };
   }
   if (s.latches.length > 0) return { word: "Stopped by its limits", tone: "bad", line: `A dollar latch holds new entries off (${s.latches.join(", ")}). Open positions are still managed.` };
-  if (unprotected.length > 0) return { word: "Position without a stop", tone: "bad", line: `${plural(unprotected.length, "position")} not protected at the broker.` };
+  if (unprotected.length > 0) return { word: "Position without a stop", tone: "bad", line: `${plural(unprotected.length, "position")} not confirmed as protected at the broker.` };
   if (s.health.status !== "ok") return { word: s.health.status === "down" ? "Down" : "Degraded", tone: s.health.status === "down" ? "bad" : "warn", line: s.health.codes.length ? `Health codes: ${s.health.codes.join(", ")}.` : "The engine reports a problem." };
   if (s.positions.length > 0) return { word: "In a trade", tone: "info", line: `${plural(s.positions.length, "position")}, all protected at the broker.${s.working_orders.length ? ` ${plural(s.working_orders.length, "order")} working.` : ""}` };
   if (s.working_orders.length > 0) return { word: "Orders resting", tone: "info", line: `${plural(s.working_orders.length, "order")} working at the broker. Nothing has filled.` };

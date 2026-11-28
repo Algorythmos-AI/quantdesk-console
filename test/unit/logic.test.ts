@@ -127,3 +127,28 @@ describe("service levels", () => {
     expect(sloVerdict(SLO_ROWS.find((r) => r.key === "journal_lag_ms")!, 9999, "gap_hunter")).toBeNull();
   });
 });
+
+import { serverErrorLines } from "../e2e/server-errors";
+import { parseHealth } from "@/lib/reads";
+
+describe("#726 the server-error gate", () => {
+  it("counts our error lines and Next's own failures, and not a failed api read", () => {
+    const log = [
+      '{"level":"warn","event":"api_read_failed","path":"/health","reason":"unavailable"}',
+      '{"level":"error","event":"request_error","path":"/live","error":"TypeError: x"}',
+      " ⨯ Error: boom",
+      "ready",
+    ].join("\n");
+    expect(serverErrorLines(log)).toHaveLength(2);
+    expect(serverErrorLines('{"level":"warn"}\nok')).toEqual([]);
+  });
+});
+
+describe("health read", () => {
+  it("leaves out a check that does not fit, and still draws the service", () => {
+    const h = structuredClone(fx.health) as { services: { checks: unknown[] }[] };
+    h.services[0]!.checks.push(null, { name: 5 });
+    const p = parseHealth(h)!;
+    expect(p.services[0]!.checks).toHaveLength(6);
+  });
+});

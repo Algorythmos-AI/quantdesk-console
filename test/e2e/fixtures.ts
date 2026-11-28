@@ -9,6 +9,10 @@ export const test = base.extend<{ scenario: (name: string) => Promise<void> }>({
   page: async ({ page }, run) => {
     const bad: string[] = [];
     const errors: string[] = [];
+    // Every test starts from the seeded desk, whatever the one before it did to the mock api.
+    const reset = await pwRequest.newContext();
+    await reset.post(`${API}/__reset`);
+    await reset.dispose();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("response", (r) => {
       if (r.status() >= 500) bad.push(`${r.status()} ${new URL(r.url()).pathname}`);
@@ -32,6 +36,12 @@ export async function scan(page: Page): Promise<string[]> {
   await page.waitForFunction(() => document.title.trim().length > 0);
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   return violations.map((v) => `${v.id} x${v.nodes.length}: ${v.nodes[0]?.target.join(" ") ?? ""}`);
+}
+
+export async function emit(): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.get(`${API}/__emit`);
+  await ctx.dispose();
 }
 
 export async function mockLog(): Promise<{ method: string; path: string; headers: Record<string, string>; body: string }[]> {

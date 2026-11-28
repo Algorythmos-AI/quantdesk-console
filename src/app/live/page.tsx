@@ -125,6 +125,8 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
                     <td className="p-2">
                       {stale ? (
                         <Badge tone="warn" unknown>Unknown, snapshot late</Badge>
+                      ) : p.protected_at_broker && p.stop_order_ids.length === 0 ? (
+                        <Badge tone="warn" unknown>Unknown, no stop id</Badge>
                       ) : p.protected_at_broker ? (
                         <Badge tone="good">Protected · {p.stop_order_ids.length} stop{p.stop_order_ids.length === 1 ? "" : "s"}</Badge>
                       ) : (

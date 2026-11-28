@@ -1,11 +1,11 @@
 import { expect, PAGES, scan, test } from "./fixtures";
 
-// Phone-width accessibility on every page (#710): axe's WCAG 2.1 A and AA rules, nothing waived, in both colour schemes.
+// #710 phone-width accessibility on every page: axe's WCAG 2.1 A and AA rules, nothing waived, in both colour schemes.
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme} scheme`, () => {
     test.use({ colorScheme: scheme });
     for (const path of PAGES) {
-      test(`${path} passes the accessibility scan on a phone in ${scheme}`, async ({ page, isMobile }) => {
+      test(`${path} passes the #710 accessibility scan on a phone in ${scheme}`, async ({ page, isMobile }) => {
         test.skip(!isMobile, "phone project only");
         await page.goto(path);
         await expect(page.locator("h1")).toBeVisible();

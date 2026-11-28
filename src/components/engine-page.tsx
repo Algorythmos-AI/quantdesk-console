@@ -12,9 +12,11 @@ import { readOrders } from "@/lib/reads";
 import { deskSafety } from "@/lib/safety-input";
 import { label } from "@/lib/safety";
 
+const ORDER_LIMIT = 500;
+
 /** One engine's page: what it is doing now, how fresh that is, its day, its positions in R, and its protection record. */
 export async function EnginePage({ engine }: { engine: string }) {
-  const [d, orders] = await Promise.all([loadDesk(), readOrders(engine, 500)]);
+  const [d, orders] = await Promise.all([loadDesk(), readOrders(engine, ORDER_LIMIT)]);
   const view = deskSafety(d);
   const r = d.snapshots[engine];
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
@@ -25,7 +27,7 @@ export async function EnginePage({ engine }: { engine: string }) {
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   const today = nyDate(d.now.getTime());
   const rows = orders.ok ? timeline(orders.data.rows, today) : [];
-  const progress = orders.ok ? progressView(orders.data.rows) : null;
+  const progress = orders.ok ? progressView(orders.data.rows, undefined, orders.data.rows.length + orders.data.skipped >= ORDER_LIMIT) : null;
   return (
     <>
       <PageTitle title={label(engine)}>

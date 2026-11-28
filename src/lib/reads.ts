@@ -2,7 +2,7 @@ import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
 import { isEngineState, isOrderEvent } from "./schemas";
-import type { AuditRow, ControlState, Counted, HealthView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import type { AuditRow, ControlState, Counted, HealthCheck, HealthView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -84,10 +84,31 @@ export function parseHealth(b: unknown): HealthView | null {
   if (!isObj(b) || !isStr(b.as_of) || !STATUSES.includes(b.status as string) || !isObj(b.api) || !Array.isArray(b.services)) return null;
   const api = b.api;
   if (!isStr(api.contracts_sha256) || !Array.isArray(api.checks) || !STATUSES.includes(api.status as string)) return null;
+  const apiChecks = api.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string));
+  const services: HealthView["services"] = [];
   for (const s of b.services) {
     if (!isObj(s) || !isStr(s.service) || !STATUSES.includes(s.status as string)) return null;
+    // A check that does not fit is left out, never read: a service with a bad entry still draws, without it.
+    const checks = Array.isArray(s.checks)
+      ? s.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string)).map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))
+      : undefined;
+    services.push({
+      service: s.service,
+      status: s.status as HealthCheck["status"],
+      code: isStr(s.code) ? s.code : null,
+      expected: s.expected === true,
+      age_s: isNum(s.age_s) ? s.age_s : null,
+      version: isStr(s.version) ? s.version : null,
+      reported_at: isStr(s.reported_at) ? s.reported_at : undefined,
+      checks,
+    });
   }
-  return b as unknown as HealthView;
+  return {
+    as_of: b.as_of,
+    status: b.status as HealthView["status"],
+    api: { status: api.status as HealthView["status"], contracts_sha256: api.contracts_sha256, checks: apiChecks.map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null, observed_at: isStr(c.observed_at) ? c.observed_at : "" })) },
+    services,
+  };
 }
 export const readHealth = () => read("/health", undefined, parseHealth);
 

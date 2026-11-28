@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,10 @@ function describe(action: string, status: number, body: unknown): Outcome {
         ? { tone: "good", headline: "Done and audited", detail: `Recorded in the audit log as entry ${seq}.` }
         : { tone: "warn", headline: "Took effect, not audited", detail: "The kill file was written, but the audit row could not be. The api spooled it locally and paged." };
     }
-    return { tone: "good", headline: action === "arm" ? "Armed and audited" : "Disarmed and audited", detail: seq !== undefined ? `Recorded in the audit log as entry ${seq}.` : "The api did not return an audit entry." };
+    const did = action === "arm" ? "Armed" : "Disarmed";
+    return seq !== undefined
+      ? { tone: "good", headline: `${did} and audited`, detail: `Recorded in the audit log as entry ${seq}.` }
+      : { tone: "warn", headline: `${did}, not audited`, detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
   }
   const codes = (b.codes?.length ? b.codes : [b.error ?? `HTTP_${status}`]).join(", ");
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
@@ -48,6 +52,7 @@ function describe(action: string, status: number, body: unknown): Outcome {
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 
 export function ControlBar({ accounts, engines }: ControlBarProps) {
+  const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [review, setReview] = useState(false);
@@ -116,6 +121,7 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
       setOutcome(describe(action, 502, null));
     } finally {
       setBusy(false);
+      router.refresh();
       setForm((f) => ({ ...f, code: "" }));
       close();
     }

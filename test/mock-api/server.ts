@@ -22,10 +22,11 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
+const sseClients = new Set<ServerResponse>();
 const log: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
 
 function reset(): void {
@@ -71,6 +72,10 @@ function view(): Fixtures {
     row.stale = scenario === "stale";
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
+    if (scenario === "flag_no_stop_id" && e === "gap_hunter") {
+      (st.positions as Record<string, unknown>[])[0]!.stop_order_ids = [];
+      st.working_orders = [];
+    }
     if (scenario === "unprotected" && e === "gap_hunter") {
       const p = (st.positions as Record<string, unknown>[])[0]!;
       p.protected_at_broker = false;
@@ -79,6 +84,20 @@ function view(): Fixtures {
     }
   }
   (f.control as { as_of: string }).as_of = iso(now);
+  // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
+  // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.
+  const k = (f.control as { kill: { root: { state: number | null }; engines: Record<string, { state: number | null; source: string | null }> } }).kill;
+  for (const [e, own] of Object.entries(k.engines)) {
+    const r = k.root.state;
+    const merged = Math.max(r ?? 0, own.state ?? 0) || null;
+    own.source = merged === null ? null : r !== null && own.state !== null ? "root+engine" : r !== null ? "root" : "engine";
+    own.state = merged;
+    const row = (f.snapshots[e] as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0];
+    if (row) {
+      row.state.kill_state = merged ?? 0;
+      row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed; // execution follows the arming it reads
+    }
+  }
   if (scenario === "few_trades") f.drift = f.drift.slice(0, 1).map((r) => ({ ...r, rows: (r.rows as unknown[]).slice(0, 1) }));
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
@@ -124,6 +143,7 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     target.state = doc.state;
+    for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
@@ -142,6 +162,10 @@ const server = createServer((req, res) => {
       return send(res, 200, { ok: true });
     }
     if (path === "/__log") return send(res, 200, log);
+    if (path === "/__emit") {
+      for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
+      return send(res, 200, { clients: sseClients.size });
+    }
     if (path === "/livez") return send(res, 200, { status: "ok" });
     if (path.startsWith("/control/") && req.method === "POST" && path !== "/control/state") return control(req, res, path.slice("/control/".length));
     if (req.method !== "GET") return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
@@ -155,8 +179,12 @@ const server = createServer((req, res) => {
     if (path === "/sse") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       res.write(": quantdesk-api sse, resume with Last-Event-ID o0;s0\n\n");
+      sseClients.add(res);
       const t = setInterval(() => res.write(": keep-alive\n\n"), 5000);
-      req.on("close", () => clearInterval(t));
+      req.on("close", () => {
+        clearInterval(t);
+        sseClients.delete(res);
+      });
       return;
     }
     if (path === "/control/state") return send(res, 200, f.control);

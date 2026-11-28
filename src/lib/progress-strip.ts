@@ -25,9 +25,10 @@ export const notCleanWords = (code: string): string => NOT_CLEAN_WORDS[code] ?? 
 /**
  * The record of each session in `events`. Clean means: every intent whose entry leg filled also reached `protected`, and no
  * intent logged `protect_missing`, `rejected`, or a `pending_unresolved` that never `resolved`. The reconcile and
- * latch parts of the gate are not in the order events and are not judged here.
+ * latch parts of the gate are not in the order events and are not judged here. `truncated`: the events were cut at the api's
+ * page limit, so the oldest session is dropped.
  */
-export function progressView(events: readonly OrderEvent[], needed = CLEAN_NEEDED): ProgressView {
+export function progressView(events: readonly OrderEvent[], needed = CLEAN_NEEDED, truncated = false): ProgressView {
   const bySession = new Map<string, Map<string, Set<string>>>();
   for (const e of events) {
     const day = intentDay(e.intent_id);
@@ -52,6 +53,8 @@ export function progressView(events: readonly OrderEvent[], needed = CLEAN_NEEDE
       }
       return { session, mark: reasons.size === 0 ? ("clean" as const) : ("not_clean" as const), reasons: [...reasons].sort() };
     });
+  // The list was cut at its limit: its oldest session is only partly there and could read clean by accident, so it is dropped.
+  if (truncated) marks.shift();
   // A run counts only back from the newest session: one not-clean session starts the count again.
   let clean = 0;
   for (let i = marks.length - 1; i >= 0 && marks[i]!.mark === "clean"; i--) clean += 1;

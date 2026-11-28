@@ -1,6 +1,6 @@
-import { expect, mockLog, test } from "./fixtures";
+import { emit, expect, mockLog, test } from "./fixtures";
 
-test.describe("today", () => {
+test.describe("today: #707 safety tiles", () => {
   test("reads all clear only from fresh, known sources", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
@@ -29,7 +29,7 @@ test.describe("today", () => {
   });
 });
 
-test.describe("live", () => {
+test.describe("live: protected at broker, budgets, reconcile, SLOs", () => {
   test("says each position is protected at the broker", async ({ page }) => {
     await page.goto("/live");
     await expect(page.getByTestId("position-row").first()).toContainText("Protected");
@@ -50,7 +50,7 @@ test.describe("live", () => {
   });
 });
 
-test.describe("engine pages", () => {
+test.describe("engine pages: #642 now-state, #631 progress strip", () => {
   test("show now, the day, the ladder and the progress strip", async ({ page }) => {
     await page.goto("/gap-hunter");
     await expect(page.getByTestId("now-state")).toContainText("In a trade");
@@ -60,14 +60,14 @@ test.describe("engine pages", () => {
     await page.goto("/options");
     await expect(page.getByTestId("now-state")).toContainText("Armed, flat");
   });
-  test("skip and count rows that do not fit their contract", async ({ page, scenario }) => {
+  test("#727 skip and count rows that do not fit their contract", async ({ page, scenario }) => {
     await scenario("bad_rows");
     await page.goto("/options");
     await expect(page.getByTestId("skipped").first()).toContainText("skipped");
   });
 });
 
-test.describe("trades", () => {
+test.describe("trades: #708 R curve and R bars", () => {
   test("draws booked trades only, with no symbol", async ({ page }) => {
     await page.goto("/trades");
     await expect(page.getByTestId("curve-summary")).toContainText("4 booked trades");
@@ -100,7 +100,7 @@ test.describe("reports and operations", () => {
   });
 });
 
-test.describe("owner controls", () => {
+test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
   test("kill 1 is audited and shown, and carries no machine key to the api", async ({ page }) => {
     await page.goto("/live");
     await page.getByRole("button", { name: /Kill 1/ }).click();
@@ -113,8 +113,10 @@ test.describe("owner controls", () => {
       expect(p.headers["x-qd-signature"]).toBeUndefined();
       expect(p.headers["x-qd-key-id"]).toBeUndefined();
     }
-    await page.reload();
+    // The page redraws by itself after the result (no reload): the root kill reaches every engine's tile.
     await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
+    await expect(page.getByTestId("tile-kill-gap_hunter")).toContainText("On, state 1");
+    await expect(page.getByTestId("tile-kill-options_clone")).toContainText("On, state 1");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
   });
   test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
@@ -129,6 +131,7 @@ test.describe("owner controls", () => {
     await page.getByRole("button", { name: "Disarm" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Not armed"); // redrawn, no reload
 
     await page.getByRole("button", { name: "Arm…" }).click();
     const dlg = page.getByRole("dialog");
@@ -162,5 +165,38 @@ test.describe("owner controls", () => {
     await dlg.getByLabel(/step-up code/).fill("246810");
     await dlg.getByRole("button", { name: "Arm with these limits" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Armed and audited");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed");
+  });
+});
+
+test.describe("a page that stops being current never reads all clear", () => {
+  test("the page redraws by itself: a switch that turns on is shown without navigating", async ({ page, scenario }) => {
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await scenario("latched");
+    await page.clock.runFor(11_000);
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+  });
+  test("an event from the stream redraws the page (the relay passes events through)", async ({ page, scenario }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await scenario("stale");
+    await emit();
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
+  });
+  test("when redraws stop, the panel says it is not current and a banner says to reload", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await page.route(/_rsc=/, () => undefined); // the redraw requests never answer: the console is gone
+    await page.clock.runFor(45_000);
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "not_current");
+    await expect(page.getByTestId("not-current")).toBeVisible();
+  });
+  test("a flag with no stop id is unknown, not protected", async ({ page, scenario }) => {
+    await scenario("flag_no_stop_id");
+    await page.goto("/live");
+    await expect(page.getByTestId("position-row").first()).toContainText("Unknown, no stop id");
   });
 });
