@@ -1,0 +1,228 @@
+import { emit, expect, mockLog, test } from "./fixtures";
+
+test.describe("today: #707 safety tiles", () => {
+  test("reads all clear only from fresh, known sources", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await expect(page.getByTestId("tile-kill-root")).toContainText("Off");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed");
+  });
+  test("is not all clear when a snapshot is stale", async ({ page, scenario }) => {
+    await scenario("stale");
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
+    await expect(page.getByTestId("tile-latch-gap_hunter")).toContainText("Clear, but late");
+  });
+  test("shows a latch as on", async ({ page, scenario }) => {
+    await scenario("latched");
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+    await expect(page.getByTestId("tile-latch-gap_hunter")).toContainText("Latched");
+  });
+  test("draws a down api as unknown, never as clear, and the page still answers", async ({ page, scenario }) => {
+    await scenario("down");
+    const res = await page.goto("/");
+    expect(res?.status()).toBe(200);
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
+    await expect(page.getByTestId("read-failed").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible(); // a kill never waits on a read
+  });
+});
+
+test.describe("live: protected at broker, budgets, reconcile, SLOs", () => {
+  test("says each position is protected at the broker", async ({ page }) => {
+    await page.goto("/live");
+    await expect(page.getByTestId("position-row").first()).toContainText("Protected");
+    await expect(page.getByTestId("engine-gap_hunter")).toContainText("Order acknowledged");
+    await expect(page.getByText("Reconcile").first()).toBeVisible();
+  });
+  test("says a position with no stop is not protected", async ({ page, scenario }) => {
+    await scenario("unprotected");
+    await page.goto("/live");
+    await expect(page.getByTestId("position-row").first()).toContainText("Not protected");
+    await page.goto("/gap-hunter");
+    await expect(page.getByTestId("now-state")).toContainText("Position without a stop");
+  });
+  test("never calls a position protected from a late snapshot", async ({ page, scenario }) => {
+    await scenario("stale");
+    await page.goto("/live");
+    await expect(page.getByTestId("position-row").first()).toContainText("Unknown, snapshot late");
+  });
+});
+
+test.describe("engine pages: #642 now-state, #631 progress strip", () => {
+  test("show now, the day, the ladder and the progress strip", async ({ page }) => {
+    await page.goto("/gap-hunter");
+    await expect(page.getByTestId("now-state")).toContainText("In a trade");
+    await expect(page.getByTestId("timeline")).toContainText("Protected at the broker");
+    await expect(page.getByTestId("ladder")).toContainText("+2R");
+    await expect(page.getByTestId("progress-strip")).toContainText("4 of 10 clean sessions");
+    await page.goto("/options");
+    await expect(page.getByTestId("now-state")).toContainText("Armed, flat");
+  });
+  test("#727 skip and count rows that do not fit their contract", async ({ page, scenario }) => {
+    await scenario("bad_rows");
+    await page.goto("/options");
+    await expect(page.getByTestId("skipped").first()).toContainText("skipped");
+  });
+});
+
+test.describe("trades: #708 R curve and R bars", () => {
+  test("draws booked trades only, with no symbol", async ({ page }) => {
+    await page.goto("/trades");
+    await expect(page.getByTestId("curve-summary")).toContainText("5 booked trades");
+    await expect(page.getByTestId("trade-counts")).toContainText("1 still open");
+    await expect(page.getByTestId("r-curve")).toBeVisible();
+    await expect(page.getByTestId("r-bars")).toBeVisible();
+    expect(await page.locator("svg").first().innerHTML()).not.toMatch(/AAA/);
+  });
+  test("draws nothing under two trades", async ({ page, scenario }) => {
+    await scenario("few_trades");
+    await page.goto("/trades");
+    await expect(page.getByTestId("r-curve")).toHaveCount(0);
+    await expect(page.getByTestId("not-reported")).toBeVisible();
+  });
+});
+
+test.describe("options: the clone's focus and its edition", () => {
+  test("shows the focus names with the edition's numbers beside them", async ({ page }) => {
+    await page.goto("/options");
+    const rows = page.getByTestId("focus-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("AAA");
+    await expect(rows.first()).toContainText("breakout");
+    await expect(rows.first()).toContainText("10.60");
+    await expect(rows.first()).toContainText("PDH 11.00");
+    await expect(page.getByTestId("focus")).toContainText("Today's session");
+  });
+  test("says when the edition for the session is not there", async ({ page, scenario }) => {
+    await scenario("no_edition");
+    await page.goto("/options");
+    await expect(page.getByTestId("focus")).toContainText("From another session");
+    await expect(page.getByTestId("not-reported")).toContainText("no edition for this session");
+  });
+});
+
+test.describe("reports and operations", () => {
+  test("TCA and drift show the newest session's figures", async ({ page }) => {
+    await page.goto("/tca");
+    await expect(page.getByTestId("report-gap_hunter")).toContainText("slippage arrival bps");
+    await expect(page.getByTestId("report-gap_hunter")).not.toContainText("transitions");
+    await page.goto("/drift");
+    await expect(page.getByTestId("report-gap_hunter")).toContainText("agreement rate");
+    await page.goto("/research");
+    await expect(page.getByText("Replay parity: Gap Hunter")).toBeVisible();
+    await expect(page.getByText("Evidence gates: Gap Hunter")).toBeVisible();
+    await expect(page.getByText("P&L attribution: Gap Hunter")).toBeVisible();
+  });
+  test("operations shows each app and the audit chain; host says what is not reported", async ({ page }) => {
+    await page.goto("/operations");
+    await expect(page.getByTestId("app-execution")).toContainText("OK");
+    await expect(page.getByText("Intact")).toBeVisible();
+    await expect(page.getByTestId("api-ready")).toContainText("Ready");
+    await page.goto("/host");
+    await expect(page.getByTestId("check-market-data-entitlement")).toContainText("OK");
+    await expect(page.getByTestId("check-execution-reconcile")).toHaveCount(0);
+  });
+});
+
+test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
+  test("kill 1 is audited and shown, and carries no machine key to the api", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+    const posts = (await mockLog()).filter((l) => l.method === "POST");
+    expect(posts.length).toBeGreaterThan(0);
+    for (const p of posts) {
+      expect(p.headers["cf-access-jwt-assertion"]).toBe("e2e.access.token");
+      expect(p.headers["x-qd-signature"]).toBeUndefined();
+      expect(p.headers["x-qd-key-id"]).toBeUndefined();
+    }
+    // The page redraws by itself after the result (no reload): the root kill reaches every engine's tile.
+    await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
+    await expect(page.getByTestId("tile-kill-gap_hunter")).toContainText("On, state 1");
+    await expect(page.getByTestId("tile-kill-options_clone")).toContainText("On, state 1");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+  });
+  test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
+    await scenario("kill_unaudited");
+    await page.goto("/");
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Took effect, not audited");
+  });
+  test("arming has no default dollar figure, shows the figures, and needs the step-up code", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Not armed"); // redrawn, no reload
+
+    await page.getByRole("button", { name: "Arm…" }).click();
+    const dlg = page.getByRole("dialog");
+    for (const input of await dlg.locator("input[inputmode]").all()) await expect(input).toHaveValue("");
+    await dlg.getByLabel("Budget, gap hunter (US$)").fill("50");
+    await dlg.getByLabel("Budget, options clone (US$)").fill("70");
+    await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
+    await dlg.getByLabel("Most it may lose in a day (US$)").fill("15");
+    await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
+    await dlg.getByLabel("Most positions at once").fill("2");
+    await dlg.getByLabel("Most gross exposure (US$)").fill("120");
+    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByRole("button", { name: "Review" }).click();
+    await expect(page.getByTestId("arm-review")).toContainText("US$50.00");
+    await expect(page.getByTestId("arm-review")).toContainText("Total budgets: US$120.00");
+    await dlg.getByLabel(/step-up code/).fill("000000");
+    await dlg.getByRole("button", { name: "Arm with these limits" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("STEP_UP_INVALID");
+    await expect(page.getByTestId("control-result")).toContainText("Nothing changed");
+
+    await page.getByRole("button", { name: "Arm…" }).click();
+    await dlg.getByLabel("Budget, gap hunter (US$)").fill("50");
+    await dlg.getByLabel("Budget, options clone (US$)").fill("70");
+    await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
+    await dlg.getByLabel("Most it may lose in a day (US$)").fill("15");
+    await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
+    await dlg.getByLabel("Most positions at once").fill("2");
+    await dlg.getByLabel("Most gross exposure (US$)").fill("120");
+    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByRole("button", { name: "Review" }).click();
+    await dlg.getByLabel(/step-up code/).fill("246810");
+    await dlg.getByRole("button", { name: "Arm with these limits" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Armed and audited");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed");
+  });
+});
+
+test.describe("a page that stops being current never reads all clear", () => {
+  test("the page redraws by itself: a switch that turns on is shown without navigating", async ({ page, scenario }) => {
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await scenario("latched");
+    await page.clock.runFor(11_000);
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+  });
+  test("an event from the stream redraws the page (the relay passes events through)", async ({ page, scenario }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await scenario("stale");
+    await emit();
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
+  });
+  test("when redraws stop, the panel says it is not current and a banner says to reload", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await page.route(/_rsc=/, () => undefined); // the redraw requests never answer: the console is gone
+    await page.clock.runFor(45_000);
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "not_current");
+    await expect(page.getByTestId("not-current")).toBeVisible();
+  });
+  test("a flag with no stop id is unknown, not protected", async ({ page, scenario }) => {
+    await scenario("flag_no_stop_id");
+    await page.goto("/live");
+    await expect(page.getByTestId("position-row").first()).toContainText("Unknown, no stop id");
+  });
+});
