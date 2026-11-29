@@ -119,6 +119,7 @@ test.describe("reports and operations", () => {
     await page.goto("/operations");
     await expect(page.getByTestId("app-execution")).toContainText("OK");
     await expect(page.getByText("Intact")).toBeVisible();
+    await expect(page.getByTestId("api-ready")).toContainText("Ready");
     await page.goto("/host");
     await expect(page.getByTestId("check-market-data-entitlement")).toContainText("OK");
     await expect(page.getByTestId("check-execution-reconcile")).toHaveCount(0);

@@ -3,19 +3,22 @@ import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { describeAge } from "@/lib/freshness";
-import { readAudit, readHealth } from "@/lib/reads";
+import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations" };
 
 export default async function OperationsPage() {
-  const [h, audit] = await Promise.all([readHealth(), readAudit(30)]);
+  const [h, audit, ready] = await Promise.all([readHealth(), readAudit(30), readReadiness()]);
   return (
     <>
       <PageTitle title="Operations" />
       <Card aria-labelledby="apps-h">
         <CardTitle id="apps-h">Health per app</CardTitle>
+        <p className="mt-1 text-sm" data-testid="api-ready">
+          api readiness: <Badge tone={ready === "ready" ? "good" : ready === "not_ready" ? "bad" : "warn"} unknown={ready === "unknown"}>{ready === "ready" ? "Ready" : ready === "not_ready" ? "Not ready" : "Unknown"}</Badge>
+        </p>
         {!h.ok ? (
           <div className="mt-2"><ReadFailed what="Health" r={h} /></div>
         ) : (

@@ -208,3 +208,14 @@ export function parseEdition(b: unknown): EditionView | null {
   return { session: b.session, tickers };
 }
 export const readEdition = (day: string) => read(`/api/edition/${encodeURIComponent(day)}`, { kind: "options" }, parseEdition);
+
+/**
+ * The api's own readiness (`GET /readyz`): 200 is ready, 503 is not ready, and anything else (the route missing, a
+ * refused key, no answer) is unknown. Only the status is read: no body text is kept or drawn.
+ */
+export type Readiness = "ready" | "not_ready" | "unknown";
+export async function readReadiness(): Promise<Readiness> {
+  const r = await apiGet("/readyz");
+  if (r.ok) return "ready";
+  return r.status === 503 ? "not_ready" : "unknown";
+}

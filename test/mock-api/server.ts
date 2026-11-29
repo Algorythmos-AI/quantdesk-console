@@ -168,6 +168,7 @@ const server = createServer((req, res) => {
       return send(res, 200, { clients: sseClients.size });
     }
     if (path === "/livez") return send(res, 200, { status: "ok" });
+    if (path === "/readyz") return scenario === "down" ? send(res, 503, { status: "not_ready" }) : send(res, 200, { status: "ready" });
     if (path.startsWith("/control/") && req.method === "POST" && path !== "/control/state") return control(req, res, path.slice("/control/".length));
     if (req.method !== "GET") return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
     if (!verified(req)) return unauthorized(res);
