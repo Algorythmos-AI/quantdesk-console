@@ -15,7 +15,9 @@ RUN pnpm build
 
 FROM node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd
 # Security updates for the final image (Alpine base).
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# The runtime needs only node: the base image's npm, corepack and yarn (with their own dependencies) are not shipped.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 TZ=UTC
 WORKDIR /app
 COPY --from=build /src/.next/standalone ./
