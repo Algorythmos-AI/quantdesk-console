@@ -41,6 +41,11 @@ describe("the seeded fixtures fit the contracts", () => {
       expect(v(o.event), JSON.stringify(v.errors)).toBe(true);
     }
   });
+  it("the options edition", () => {
+    const v = get("ingest_options_edition");
+    const e = (fx.edition as { edition: unknown }).edition;
+    expect(v(e), JSON.stringify(v.errors)).toBe(true);
+  });
   it("engine states, whole snapshots and the arm record", () => {
     const es = get("snapshot", "#/$defs/engine_state");
     for (const e of ["gap_hunter", "options_clone"]) expect(es(engineState(e)), JSON.stringify(es.errors)).toBe(true);

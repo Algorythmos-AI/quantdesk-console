@@ -15,7 +15,7 @@ import { label } from "@/lib/safety";
 const ORDER_LIMIT = 500;
 
 /** One engine's page: what it is doing now, how fresh that is, its day, its positions in R, and its protection record. */
-export async function EnginePage({ engine }: { engine: string }) {
+export async function EnginePage({ engine, extra }: { engine: string; extra?: React.ReactNode }) {
   const [d, orders] = await Promise.all([loadDesk(), readOrders(engine, ORDER_LIMIT)]);
   const view = deskSafety(d);
   const r = d.snapshots[engine];
@@ -121,6 +121,7 @@ export async function EnginePage({ engine }: { engine: string }) {
           </>
         )}
       </Card>
+      {extra}
       <SafetyPanel view={view} />
     </>
   );

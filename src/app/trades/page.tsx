@@ -3,28 +3,34 @@ import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { Card, CardTitle } from "@/components/ui/card";
 import { rMult } from "@/lib/format";
 import { drawableCurve, MIN_TRADES } from "@/lib/r-curve";
-import { readReports } from "@/lib/reads";
-import { tradesFromDrift } from "@/lib/trades";
+import { readTrades } from "@/lib/reads";
+import { tradesFromApi } from "@/lib/trades";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Trades" };
 
+const DAYS_BACK = 90;
+
 export default async function TradesPage() {
-  const drift = await readReports("drift");
-  const trades = drift.ok ? tradesFromDrift(drift.data.rows) : [];
-  const curve = drift.ok ? drawableCurve(trades) : null;
-  const booked = trades.filter((t) => t.booked !== false).length;
+  const t = await readTrades(DAYS_BACK);
+  const trades = t.ok ? tradesFromApi(t.data.trades) : [];
+  const curve = t.ok ? drawableCurve(trades) : null;
+  const priced = trades.filter((x) => x.r !== null).length;
   return (
     <>
       <PageTitle title="Trades" />
-      <p className="text-muted-foreground text-sm">Booked trades only, in R. No symbol is drawn, and nothing is drawn under {MIN_TRADES} trades.</p>
-      {!drift.ok ? (
-        <ReadFailed what="Trades" r={drift} />
-      ) : trades.length === 0 ? (
-        <NotReported what="Trades" why="The api serves no per-trade R yet: the page reads it from drift report rows that carry a live R, and none do." />
-      ) : !curve ? (
-        <NotReported what="R curve" why={`Only ${booked} booked ${booked === 1 ? "trade" : "trades"}: a curve needs at least ${MIN_TRADES}.`} />
-      ) : (
+      <p className="text-muted-foreground text-sm">
+        Booked trades of the last {DAYS_BACK} days, in R. No symbol is drawn, and nothing is drawn under {MIN_TRADES} trades.
+      </p>
+      {!t.ok ? <ReadFailed what="Trades" r={t} /> : null}
+      {t.ok ? (
+        <p className="text-sm" data-testid="trade-counts">
+          {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R)
+        </p>
+      ) : null}
+      {t.ok && trades.length === 0 ? <NotReported what="Trades" why="No trade has closed in this window." /> : null}
+      {t.ok && trades.length > 0 && !curve ? <NotReported what="R curve" why={`Only ${priced} booked ${priced === 1 ? "trade has" : "trades have"} an R: a curve needs at least ${MIN_TRADES}.`} /> : null}
+      {curve ? (
         <>
           <Card aria-labelledby="curve-h">
             <CardTitle id="curve-h">R curve</CardTitle>
@@ -38,7 +44,7 @@ export default async function TradesPage() {
             <RBars curve={curve} />
           </Card>
         </>
-      )}
+      ) : null}
     </>
   );
 }

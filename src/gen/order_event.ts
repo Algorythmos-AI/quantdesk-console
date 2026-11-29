@@ -5,7 +5,7 @@
  */
 export type OrderEvent = {
 schema: "quantdesk/order_event@1"
-event: ("intent_received" | "sent" | "broker_response" | "fill" | "partial_fill" | "cancel_requested" | "cancel_confirmed" | "protected" | "protect_missing" | "rerested" | "rejected" | "pending_unresolved" | "resolved")
+event: ("intent_received" | "sent" | "broker_response" | "fill" | "partial_fill" | "cancel_requested" | "cancel_confirmed" | "cancel_refused" | "protected" | "protect_missing" | "rerested" | "rejected" | "pending_unresolved" | "resolved")
 /**
  * Position of this event in the gateway's journal.
  */

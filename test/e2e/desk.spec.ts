@@ -70,7 +70,8 @@ test.describe("engine pages: #642 now-state, #631 progress strip", () => {
 test.describe("trades: #708 R curve and R bars", () => {
   test("draws booked trades only, with no symbol", async ({ page }) => {
     await page.goto("/trades");
-    await expect(page.getByTestId("curve-summary")).toContainText("4 booked trades");
+    await expect(page.getByTestId("curve-summary")).toContainText("5 booked trades");
+    await expect(page.getByTestId("trade-counts")).toContainText("1 still open");
     await expect(page.getByTestId("r-curve")).toBeVisible();
     await expect(page.getByTestId("r-bars")).toBeVisible();
     expect(await page.locator("svg").first().innerHTML()).not.toMatch(/AAA/);
@@ -83,12 +84,36 @@ test.describe("trades: #708 R curve and R bars", () => {
   });
 });
 
+test.describe("options: the clone's focus and its edition", () => {
+  test("shows the focus names with the edition's numbers beside them", async ({ page }) => {
+    await page.goto("/options");
+    const rows = page.getByTestId("focus-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("AAA");
+    await expect(rows.first()).toContainText("breakout");
+    await expect(rows.first()).toContainText("10.60");
+    await expect(rows.first()).toContainText("PDH 11.00");
+    await expect(page.getByTestId("focus")).toContainText("Today's session");
+  });
+  test("says when the edition for the session is not there", async ({ page, scenario }) => {
+    await scenario("no_edition");
+    await page.goto("/options");
+    await expect(page.getByTestId("focus")).toContainText("From another session");
+    await expect(page.getByTestId("not-reported")).toContainText("no edition for this session");
+  });
+});
+
 test.describe("reports and operations", () => {
   test("TCA and drift show the newest session's figures", async ({ page }) => {
     await page.goto("/tca");
     await expect(page.getByTestId("report-gap_hunter")).toContainText("slippage arrival bps");
+    await expect(page.getByTestId("report-gap_hunter")).not.toContainText("transitions");
     await page.goto("/drift");
     await expect(page.getByTestId("report-gap_hunter")).toContainText("agreement rate");
+    await page.goto("/research");
+    await expect(page.getByText("Replay parity: Gap Hunter")).toBeVisible();
+    await expect(page.getByText("Evidence gates: Gap Hunter")).toBeVisible();
+    await expect(page.getByText("P&L attribution: Gap Hunter")).toBeVisible();
   });
   test("operations shows each app and the audit chain; host says what is not reported", async ({ page }) => {
     await page.goto("/operations");

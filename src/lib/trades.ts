@@ -1,22 +1,15 @@
-import type { Report } from "./types";
+import type { BookedTrade } from "./types";
 import type { RTrade } from "./r-curve";
+import { nyDate } from "./ny";
 
 /**
- * The one place the console learns a trade's R and whether it is booked. quantdesk-api serves no per-trade read yet;
- * the nearest is a drift report, whose rows are decisions. A row counts as a trade when its values carry a numeric
- * `live_r`; `booked` is 1 or 0 (a row with no `booked` is not assumed booked). Every other row is ignored, and a
- * report with none yields none: the page then says "not reported" instead of drawing anything.
- *
- * Rows are keyed by an opaque decision id and the day is the report's session: no symbol is read or kept.
+ * The api's booked trades (`GET /trades`) as the R curve's input. Every trade the api lists is booked: it is closed and
+ * priced against its intent's risk. A trade with no R (no risk on its intent) is left to the curve to skip, never
+ * counted as zero. The symbol never reaches this far (`parseTrades` drops it), and the day is New York's.
+ * Oldest first, as the curve runs forward in time.
  */
-export function tradesFromDrift(reports: readonly Report[]): RTrade[] {
-  const out: RTrade[] = [];
-  for (const rep of [...reports].sort((a, b) => (a.session < b.session ? -1 : a.session > b.session ? 1 : 0))) {
-    for (const row of rep.rows) {
-      const r = row.values.live_r;
-      if (typeof r !== "number" || !Number.isFinite(r)) continue;
-      out.push({ day: rep.session, r, booked: row.values.booked === 1 });
-    }
-  }
-  return out;
+export function tradesFromApi(trades: readonly BookedTrade[]): RTrade[] {
+  return [...trades]
+    .sort((a, b) => (a.closedAt < b.closedAt ? -1 : a.closedAt > b.closedAt ? 1 : 0))
+    .map((t) => ({ day: nyDate(Date.parse(t.closedAt)), r: t.r, booked: true }));
 }

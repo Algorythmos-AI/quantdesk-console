@@ -56,6 +56,7 @@ const EVENT_WORDS: Readonly<Record<OrderEvent["event"], { words: string; tone: T
   partial_fill: { words: "Partly filled", tone: "info" },
   cancel_requested: { words: "Cancel requested", tone: "neutral" },
   cancel_confirmed: { words: "Cancel confirmed", tone: "neutral" },
+  cancel_refused: { words: "Cancel refused by the broker", tone: "warn" },
   protected: { words: "Protected at the broker", tone: "good" },
   protect_missing: { words: "Protection missing", tone: "bad" },
   rerested: { words: "Stop rested again", tone: "warn" },

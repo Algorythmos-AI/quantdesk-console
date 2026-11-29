@@ -79,8 +79,11 @@ export interface Fixtures {
   orders: { id: number; event: Record<string, unknown> }[];
   health: Record<string, unknown>;
   audit: Record<string, unknown>;
-  tca: Record<string, unknown>[];
-  drift: Record<string, unknown>[];
+  /** Newest first, as the api lists them: research's own report documents (`days[]`), and the api-local gate report. */
+  reports: Record<"tca" | "drift" | "attribution" | "replay" | "gates", Record<string, unknown>[]>;
+  trades: Record<string, unknown>;
+  focus: Record<string, unknown>;
+  edition: Record<string, unknown>;
 }
 
 export function buildFixtures(nowMs: number): Fixtures {
@@ -98,28 +101,62 @@ export function buildFixtures(nowMs: number): Fixtures {
   }
   const orders = events.map((event, i) => ({ id: i + 1, event })).reverse();
 
-  const mk = (kind: string, engine: string, back: number, metrics: Record<string, number>, rows: Record<string, unknown>[]) => ({
-    schema: "quantdesk/research_report@1",
+  const dayOf = (back: number) => new Date(nowMs - back * DAY).toISOString().slice(0, 10);
+  const doc = (kind: string, days: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
+    schema: "quantdesk/research-report",
+    schema_version: 1,
     kind,
-    run_id: `${kind}-${engine}-${back}`,
-    as_of: iso(nowMs - back * DAY),
-    session: new Date(nowMs - back * DAY).toISOString().slice(0, 10),
-    engine,
-    metrics,
-    rows,
+    engine: "gap_hunter",
+    generated_at: iso(nowMs - 3_600_000),
+    producer: { name: "quantdesk-research", version: "0.1.0" },
+    days,
+    ...extra,
   });
-  const tca = [3, 2, 1].map((b) => mk("tca", "gap_hunter", b, { slippage_arrival_bps: 1 + b * 0.5, fill_rate: 0.9, seconds_to_first_fill_mean: 2.5 }, []));
-  const drift = [
-    mk("drift", "gap_hunter", 3, { agreement_rate: 0.9 }, [
-      { key: "d-1", values: { live_r: 1.2, booked: 1 } },
-      { key: "d-2", values: { live_r: -1, booked: 1 } },
-    ]),
-    mk("drift", "gap_hunter", 2, { agreement_rate: 0.95 }, [
-      { key: "d-3", values: { live_r: 0.6, booked: 1 } },
-      { key: "d-4", values: { live_r: 2.1, booked: 1 } },
-      { key: "d-5", values: { live_r: -3, booked: 0 } },
-    ]),
-  ];
+  const reports = {
+    tca: [doc("tca", [3, 2, 1].map((b) => ({ day: dayOf(b), orders: 4, fill_rate_orders: 0.9, slippage_arrival_bps: 1 + b * 0.5, seconds_to_first_fill_mean: 2.5, transitions: { a_to_b: 1 } })))],
+    drift: [doc("drift", [3, 2, 1].map((b) => ({ day: dayOf(b), live: 5, paper: 5, identical: 4, unexplained: b === 1 ? 1 : 0, agreement_rate: 0.9 + b * 0.01, transitions: {}, explained_by: {} })))],
+    attribution: [doc("attribution", [3, 2, 1].map((b) => ({ day: dayOf(b), trades: 2, winners: 1, entry: 0.1, exit: 0.2, slippage: -0.05, fees: -0.02, net: 1.5 - b })))],
+    replay: [doc("replay_parity", [3, 2, 1].map((b) => ({ day: dayOf(b), identical: true, passed: true, categories: {} })), { replay: { verdict: "insufficient", required_sessions: 20, sessions_total: 3, sessions_identical: 3, sessions_passed: 3 } })],
+    gates: [{ schema: "quantdesk/research_report@1", kind: "gate", run_id: "gate-1", as_of: iso(nowMs - 3_600_000), session: dayOf(1), engine: "gap_hunter", metrics: { clean_sessions: 4, sessions_needed: 10 }, rows: [] }],
+  };
+  // The api lists newest first.
+  for (const k of Object.keys(reports) as (keyof typeof reports)[]) reports[k].reverse();
+
+  const closed = (n: number, back: number, r: number | null, usd: number) => ({
+    intent_id: intentId("gap_hunter", nowMs - back * DAY, 100 + n),
+    engine: "gap_hunter",
+    asset_class: "stock",
+    symbol: "AAA",
+    side: "buy",
+    qty: 1,
+    entry_avg: 10.5,
+    exit_avg: 10.5 + usd,
+    realised_usd: usd,
+    max_loss_usd: 0.5,
+    r,
+    closed_at: iso(nowMs - back * DAY),
+  });
+  const trades = {
+    since: iso(nowMs - 90 * DAY),
+    trades: [closed(5, 1, 0.4, 0.2), closed(4, 2, 2.1, 1.05), closed(3, 3, 0.6, 0.3), closed(2, 4, -1, -0.5), closed(1, 5, 1.2, 0.6)],
+    open: 1,
+    unpriced: 2,
+  };
+  const session = nyFmt.format(new Date(nowMs)); // the New York session day
+  const focus = { session, items: [{ symbol: "AAA", rank: 1, bias: "breakout" }, { symbol: "MMM", rank: 2, bias: "support" }], as_of: iso(nowMs - 6 * 3_600_000) };
+  const edition = {
+    kind: "options",
+    session,
+    edition: {
+      schema: "stocksdelta/options",
+      session,
+      tickers: [
+        { symbol: "AAA", last: { high: 11, low: 10, close: 10.6 }, atr14: 0.5, expected_move: { day: 0.4, week: 0.9 }, close_strength: { pos: 0.8, chip: "STRONG" }, levels: [{ name: "PDH", price: 11 }, { name: "PDL", price: 10 }] },
+        { symbol: "MMM", last: { high: 21, low: 20, close: 20.4 }, atr14: 0.9, levels: [] },
+      ],
+      focus: { items: [{ symbol: "AAA", rank: 1, bias: "breakout" }] },
+    },
+  };
 
   const check = (name: string, status = "ok", code: string | null = null) => ({ name, status, code });
   const health = {
@@ -164,5 +201,5 @@ export function buildFixtures(nowMs: number): Fixtures {
     window_ok: true,
     rows: [{ seq: 1, ts: iso(nowMs - 3_600_000), actor: "owner", action: "arm", account_ref: ACCOUNT, scope: null, engine: null, payload: "{}", prev_hash: "0".repeat(64), hash: "a".repeat(64) }],
   };
-  return { control, snapshots, orders, health, audit, tca, drift };
+  return { control, snapshots, orders, health, audit, reports, trades, focus, edition };
 }

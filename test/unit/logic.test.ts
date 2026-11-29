@@ -6,7 +6,8 @@ import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
 import { drawableCurve, MIN_TRADES, rCurve } from "@/lib/r-curve";
 import { sloVerdict, SLO_ROWS } from "@/lib/slo";
-import { tradesFromDrift } from "@/lib/trades";
+import { tradesFromApi } from "@/lib/trades";
+import { parseTrades } from "@/lib/reads";
 import type { OrderEvent, SnapshotRow } from "@/lib/types";
 import { buildFixtures, engineState, intentId } from "../fixtures/data";
 
@@ -99,13 +100,21 @@ describe("R curve and the Trades rules", () => {
     expect(drawableCurve([{ day: "d", r: 1 }, { day: "d", r: 2, booked: false }])).toBeNull();
     expect(drawableCurve([{ day: "d", r: 1 }, { day: "d", r: 2 }])?.points).toHaveLength(2);
   });
-  it("reads R from drift rows, never an unbooked one as booked, and keeps no symbol", () => {
-    const t = tradesFromDrift(fx.drift as never);
-    expect(t).toHaveLength(5);
-    expect(t.filter((x) => x.booked)).toHaveLength(4);
-    expect(JSON.stringify(t)).not.toMatch(/AAA|symbol/);
-    expect(drawableCurve(t)?.points).toHaveLength(4);
-    expect(tradesFromDrift([])).toEqual([]);
+  it("reads R from the api's booked trades, keeps no symbol, and skips a trade with no R", () => {
+    const parsed = parseTrades(fx.trades)!;
+    expect(parsed.trades).toHaveLength(5);
+    expect(parsed.open).toBe(1);
+    expect(JSON.stringify(parsed)).not.toMatch(/AAA|symbol/);
+    const t = tradesFromApi(parsed.trades);
+    expect(t.map((x) => x.r)).toEqual([1.2, -1, 0.6, 2.1, 0.4]); // oldest first
+    expect(drawableCurve(t)?.points).toHaveLength(5);
+    const noR = tradesFromApi(parsed.trades.map((x, i) => (i === 0 ? { ...x, r: null } : x)));
+    expect(drawableCurve(noR)?.points).toHaveLength(4);
+    expect(tradesFromApi([])).toEqual([]);
+  });
+  it("refuses a trades answer that does not fit", () => {
+    expect(parseTrades({ trades: "x" })).toBeNull();
+    expect(parseTrades({ trades: [{ intent_id: 1 }], open: 0, unpriced: 0 })?.trades).toEqual([]);
   });
 });
 

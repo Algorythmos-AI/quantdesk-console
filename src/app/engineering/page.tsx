@@ -13,7 +13,10 @@ const FEEDS = [
   ["/orders", "orders", "Order events (without the broker's raw answer)", "engine pages"],
   ["/health", "health", "Every app's heartbeat and the api's own checks", "Today, Operations, Host, Live"],
   ["/audit", "audit", "The control audit chain", "Operations"],
-  ["/tca, /drift", "tca, drift", "Research reports", "TCA, Drift, Research, Trades"],
+  ["/tca, /drift", "tca, drift", "Execution quality and drift reports", "TCA, Drift"],
+  ["/attribution, /replay, /gates", "attribution, replay, gates", "P&L attribution, replay parity, evidence gates", "Research"],
+  ["/trades?since=", "trades", "Booked trades with R, from order events", "Trades"],
+  ["/api/focus, /api/edition/{day}", "focus, edition", "The clone's names and the numbers of the edition behind them", "Options"],
   ["/sse", "sse", "Order and snapshot events, resumable", "every page (refresh trigger)"],
 ] as const;
 

@@ -79,19 +79,55 @@ export interface AuditRow {
   engine: string | null;
 }
 
-/** `GET /tca`, `GET /drift`: the api's research report (api-local contract `quantdesk/research_report@1`). */
-export interface ReportRow {
-  key: string;
+/**
+ * A research report from `GET /tca`, `/drift`, `/attribution`, `/replay` or `/gates`, reduced to what the pages draw: one
+ * row of figures per day (or per session). quantdesk-research's reports carry `days[]`; a gate report carries named
+ * `metrics` for one session, shown here as a single day. Only numbers and short codes are kept.
+ */
+export interface ReportDay {
+  day: string;
   values: Record<string, number | string | null>;
 }
 export interface Report {
   kind: string;
-  run_id: string;
-  as_of: string;
-  session: string;
   engine: string | null;
-  metrics: Record<string, number | null>;
-  rows: ReportRow[];
+  asOf: string;
+  days: ReportDay[];
+  /** Whole-report figures (a replay's summary), when it has any. */
+  summary: Record<string, number | string | null>;
+}
+
+/** `GET /trades`: booked trades, newest close first, from order events. `symbol` is deliberately not kept. */
+export interface BookedTrade {
+  intentId: string;
+  engine: string;
+  r: number | null;
+  realisedUsd: number;
+  closedAt: string;
+}
+export interface TradesView {
+  trades: BookedTrade[];
+  open: number;
+  unpriced: number;
+}
+
+/** `GET /api/focus` and `GET /api/edition/{date}`. */
+export interface Focus {
+  session: string;
+  asOf: string;
+  items: { symbol: string; rank: number; bias: string }[];
+}
+export interface EditionTicker {
+  symbol: string;
+  close: number | null;
+  atr14: number | null;
+  expectedMoveDay: number | null;
+  closeChip: string | null;
+  levels: { name: string; price: number }[];
+}
+export interface EditionView {
+  session: string;
+  tickers: EditionTicker[];
 }
 
 /** A list read where unreadable rows are skipped and counted, never drawn (#727). */

@@ -11,8 +11,8 @@ const port = Number(process.env.MOCK_API_PORT ?? 8100);
 const keyFile = process.env.MOCK_KEY_FILE ?? "";
 const KEY_ID = "console";
 const STEP_UP = "246810";
-const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "health", "sse", "control"]);
-const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/health": "health", "/sse": "sse" };
+const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "attribution", "replay", "gates", "trades", "health", "sse", "control", "focus", "edition"]);
+const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/attribution": "attribution", "/replay": "replay", "/gates": "gates", "/trades": "trades", "/api/focus": "focus", "/health": "health", "/sse": "sse" };
 
 let key = "";
 try {
@@ -22,7 +22,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -98,7 +98,8 @@ function view(): Fixtures {
       row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed; // execution follows the arming it reads
     }
   }
-  if (scenario === "few_trades") f.drift = f.drift.slice(0, 1).map((r) => ({ ...r, rows: (r.rows as unknown[]).slice(0, 1) }));
+  if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
+  if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
     (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });
@@ -173,7 +174,7 @@ const server = createServer((req, res) => {
     log.push({ method: "GET", path: req.url ?? "", headers: {}, body: "" });
     if (scenario === "down") return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
     const f = view();
-    const need = path.startsWith("/snapshot/") ? "snapshot" : READ_OF[path];
+    const need = path.startsWith("/snapshot/") ? "snapshot" : path.startsWith("/api/edition/") ? "edition" : READ_OF[path];
     if (!need) return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
     if (!READS.has(need)) return send(res, 403, { error: "KEY_SCOPE", codes: ["KEY_SCOPE"] });
     if (path === "/sse") {
@@ -199,10 +200,22 @@ const server = createServer((req, res) => {
       const events = f.orders.filter((o) => !engine || (o.event as { engine?: string }).engine === engine);
       return send(res, 200, { events, next_before_id: null });
     }
-    if (path === "/tca" || path === "/drift") {
-      const engine = url.searchParams.get("engine");
-      const list = (path === "/tca" ? f.tca : f.drift).filter((r) => !engine || r.engine === engine);
-      return send(res, 200, { kind: path.slice(1), reports: list.slice().reverse() });
+    if (path === "/trades") {
+      if (!url.searchParams.get("since")?.match(/(Z|[+-]\d\d:\d\d)$/)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+      return send(res, 200, f.trades);
+    }
+    if (path === "/api/focus") return send(res, 200, f.focus);
+    if (path.startsWith("/api/edition/")) {
+      const day = path.slice("/api/edition/".length);
+      return day === (f.edition as { session: string }).session ? send(res, 200, f.edition) : send(res, 404, { error: "NO_EDITION", codes: ["NO_EDITION"] });
+    }
+    {
+      const kind = path.slice(1) as keyof Fixtures["reports"];
+      if (f.reports[kind]) {
+        const engine = url.searchParams.get("engine");
+        const list = f.reports[kind].filter((r) => !engine || r.engine === engine);
+        return send(res, 200, { kind: path.slice(1), reports: list });
+      }
     }
     return send(res, 200, {});
   })().catch(() => send(res, 500, { error: "INTERNAL" }));

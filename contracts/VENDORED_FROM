@@ -1,1 +1,1 @@
-quantdesk-core@528ab2c4a567127880f88854baa0094d2f461d36 contracts/ (copied unchanged; `pnpm contracts:check` checks it against contracts.lock.json and the generated types)
+quantdesk-core@20e56707ae8709ff3baa75767f5d7a3b1840b180 contracts/ (copied unchanged; `pnpm contracts:check` checks it against contracts.lock.json and the generated types)

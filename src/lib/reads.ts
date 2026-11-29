@@ -1,8 +1,8 @@
 import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
-import { isEngineState, isOrderEvent } from "./schemas";
-import type { AuditRow, ControlState, Counted, HealthCheck, HealthView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import { isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
+import type { AuditRow, ControlState, Counted, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -125,25 +125,86 @@ export function parseAudit(b: unknown): (Counted<AuditRow> & { head: { seq: numb
 }
 export const readAudit = (limit = 50) => read("/audit", { limit }, parseAudit);
 
+const flat = (o: Obj): Record<string, number | string | null> => {
+  const out: Record<string, number | string | null> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (isNum(v)) out[k] = v;
+    else if (typeof v === "boolean") out[k] = v ? "yes" : "no";
+    else if (isStr(v) && /^[a-z0-9_-]{1,32}$/.test(v)) out[k] = v;
+    else if (v === null) out[k] = null;
+    // objects and arrays (a transitions table, a list of codes) are not figures: left out
+  }
+  return out;
+};
+
+/** One report document, from the research report contract (`days[]`) or the api-local gate report (`metrics`). */
+function oneReport(r: unknown): Report | null {
+  if (!isObj(r)) return null;
+  if (isStr(r.kind) && isObj(r.metrics) && Array.isArray(r.rows) && isStr(r.session) && isStr(r.as_of)) {
+    return { kind: r.kind, engine: isStr(r.engine) ? r.engine : null, asOf: r.as_of, days: [{ day: r.session, values: flat(r.metrics) }], summary: {} };
+  }
+  if (isStr(r.kind) && Array.isArray(r.days) && isStr(r.generated_at)) {
+    const days: Report["days"] = [];
+    for (const d of r.days) {
+      const day = isObj(d) ? (isStr(d.day) ? d.day : isStr(d.session) ? d.session : null) : null;
+      if (isObj(d) && day) days.push({ day, values: flat(Object.fromEntries(Object.entries(d).filter(([k]) => k !== "day" && k !== "session"))) });
+    }
+    return { kind: r.kind, engine: isStr(r.engine) ? r.engine : null, asOf: r.generated_at, days, summary: isObj(r.replay) ? flat(r.replay) : {} };
+  }
+  return null;
+}
+
 export function parseReports(b: unknown): Counted<Report> | null {
   if (!isObj(b) || !Array.isArray(b.reports)) return null;
   const rows: Report[] = [];
   let skipped = 0;
   for (const r of b.reports) {
-    if (isObj(r) && isStr(r.kind) && isStr(r.run_id) && isStr(r.as_of) && isStr(r.session) && isObj(r.metrics) && Array.isArray(r.rows)) {
-      const metrics: Report["metrics"] = {};
-      for (const [k, v] of Object.entries(r.metrics)) metrics[k] = isNum(v) ? v : null;
-      const rr: Report["rows"] = [];
-      for (const row of r.rows) {
-        if (isObj(row) && isStr(row.key) && isObj(row.values)) {
-          const values: Report["rows"][number]["values"] = {};
-          for (const [k, v] of Object.entries(row.values)) values[k] = isNum(v) || isStr(v) ? v : null;
-          rr.push({ key: row.key, values });
-        }
-      }
-      rows.push({ kind: r.kind, run_id: r.run_id, as_of: r.as_of, session: r.session, engine: isStr(r.engine) ? r.engine : null, metrics, rows: rr });
-    } else skipped += 1;
+    const rep = oneReport(r);
+    if (rep) rows.push(rep);
+    else skipped += 1;
   }
   return { rows, skipped };
 }
-export const readReports = (kind: "tca" | "drift", engine?: string) => read(`/${kind}`, { engine, limit: 30 }, parseReports);
+export type ReportKind = "tca" | "drift" | "attribution" | "replay" | "gates";
+export const readReports = (kind: ReportKind, engine?: string) => read(`/${kind}`, { engine, limit: 30 }, parseReports);
+
+/** `GET /trades?since=`: booked trades. The symbol the api sends is dropped here, so no page can draw it. */
+export function parseTrades(b: unknown): TradesView | null {
+  if (!isObj(b) || !Array.isArray(b.trades) || !isNum(b.open) || !isNum(b.unpriced)) return null;
+  const trades: TradesView["trades"] = [];
+  for (const t of b.trades) {
+    if (isObj(t) && isStr(t.intent_id) && isStr(t.engine) && isNum(t.realised_usd) && isStr(t.closed_at) && (t.r === null || isNum(t.r))) {
+      trades.push({ intentId: t.intent_id, engine: t.engine, r: t.r as number | null, realisedUsd: t.realised_usd, closedAt: t.closed_at });
+    }
+  }
+  return { trades, open: b.open, unpriced: b.unpriced };
+}
+/** `since` is whole days back, taken at the call: the api needs a time with a zone. */
+export const readTrades = (daysBack: number) => read("/trades", { since: new Date(Date.now() - daysBack * 86_400_000).toISOString(), limit: 500 }, parseTrades);
+
+export function parseFocus(b: unknown): Focus | null {
+  if (!isObj(b) || !isStr(b.session) || !isStr(b.as_of) || !Array.isArray(b.items)) return null;
+  const items: Focus["items"] = [];
+  for (const i of b.items) {
+    if (isObj(i) && isStr(i.symbol) && /^[A-Z][A-Z0-9.]{0,9}$/.test(i.symbol) && isNum(i.rank) && isStr(i.bias) && /^[a-z0-9_ -]{1,32}$/.test(i.bias)) items.push({ symbol: i.symbol, rank: i.rank, bias: i.bias });
+  }
+  return { session: b.session, asOf: b.as_of, items: items.sort((a, c) => a.rank - c.rank) };
+}
+export const readFocus = () => read("/api/focus", undefined, parseFocus);
+
+/** The options edition for a day, reduced to numbers and level names: no text the routine wrote is kept. */
+export function parseEdition(b: unknown): EditionView | null {
+  if (!isObj(b) || !isObj(b.edition) || !isStr(b.session) || !Array.isArray(b.edition.tickers)) return null;
+  if (!isEditionDoc(b.edition)) return null;
+  const n = (v: unknown): number | null => (isNum(v) ? v : null);
+  const tickers = (b.edition.tickers as Obj[]).map((t) => ({
+    symbol: t.symbol as string,
+    close: isObj(t.last) ? n(t.last.close) : null,
+    atr14: n(t.atr14),
+    expectedMoveDay: isObj(t.expected_move) ? n(t.expected_move.day) : null,
+    closeChip: isObj(t.close_strength) && isStr(t.close_strength.chip) ? t.close_strength.chip : null,
+    levels: (Array.isArray(t.levels) ? (t.levels as Obj[]) : []).filter((l) => isStr(l.name) && isNum(l.price)).map((l) => ({ name: l.name as string, price: l.price as number })),
+  }));
+  return { session: b.session, tickers };
+}
+export const readEdition = (day: string) => read(`/api/edition/${encodeURIComponent(day)}`, { kind: "options" }, parseEdition);
