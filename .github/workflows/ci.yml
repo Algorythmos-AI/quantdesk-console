@@ -68,9 +68,9 @@ jobs:
       - name: Runs as uid 10011 and answers its health check
         run: |
           test "$(docker run --rm --entrypoint id quantdesk-console:ci -u)" = "10011"
-          docker run -d --name c --read-only --tmpfs /tmp --tmpfs /app/.next/cache:uid=10011,gid=10011 quantdesk-console:ci
+          docker run -d --name qd-console-ci --read-only --tmpfs /tmp --tmpfs /app/.next/cache:uid=10011,gid=10011 quantdesk-console:ci
           for i in $(seq 1 30); do
-            s=$(docker inspect -f '{{.State.Health.Status}}' c); [ "$s" = healthy ] && break; sleep 2
+            s=$(docker inspect -f '{{.State.Health.Status}}' qd-console-ci); [ "$s" = healthy ] && break; sleep 2
           done
           test "$s" = healthy
       - name: No tests and no test doubles in the image
