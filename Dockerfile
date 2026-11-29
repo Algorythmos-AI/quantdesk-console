@@ -3,7 +3,7 @@
 # no key: the console's key arrives as a mounted file (/run/secrets/qd_console_key). The root filesystem is read-only
 # at run time; the only writable places are the tmpfs mounts the compose file gives (/tmp, /app/.next/cache).
 
-FROM node:22.22-alpine AS build
+FROM node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd AS build
 WORKDIR /src
 RUN npm install --global --no-fund --no-audit pnpm@12.23.0
 COPY package.json pnpm-lock.yaml ./
@@ -13,7 +13,9 @@ ARG BUILD_SHA=""
 ENV BUILD_SHA=${BUILD_SHA} NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
-FROM node:22.22-alpine
+FROM node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd
+# Security updates for the final image (Alpine base).
+RUN apk upgrade --no-cache
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 TZ=UTC
 WORKDIR /app
 COPY --from=build /src/.next/standalone ./
