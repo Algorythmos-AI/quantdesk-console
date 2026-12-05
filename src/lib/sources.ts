@@ -38,28 +38,28 @@ export const SOURCES = {
   },
   tca: {
     what: "execution-quality (TCA) reports",
-    sender: "quantdesk-research",
-    phase: "after the first live session (P5), one report per session",
+    sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
   },
   drift: {
     what: "drift reports",
-    sender: "quantdesk-research",
-    phase: "after the first live session (P5)",
+    sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
   },
   attribution: {
     what: "P&L attribution reports",
-    sender: "quantdesk-research",
-    phase: "after the first live session (P5)",
+    sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
   },
   replay: {
     what: "replay-parity reports",
-    sender: "quantdesk-research",
-    phase: "P3, once 20 comparable sessions exist (about 2026-12-18 for the clone)",
+    sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
   },
   gates: {
     what: "evidence-gate reports",
-    sender: "quantdesk-research",
-    phase: "when the clone's evidence gate is pre-registered and first measured",
+    sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
   },
   trades: {
     what: "booked trades",
@@ -90,9 +90,9 @@ export const SOURCES = {
 
 export type SourceKey = keyof typeof SOURCES;
 
-/** "Sent by X; expected from Y." */
+/** "Sent by X; expected from Y." (or "expected when Y"). */
 export function sourceWords(s: Source): string {
-  return `Sent by ${s.sender}; expected from ${s.phase}.`;
+  return `Sent by ${s.sender}; expected ${s.phase.startsWith("when ") ? s.phase : `from ${s.phase}`}.`;
 }
 
 /** The source behind an engine's snapshot. */

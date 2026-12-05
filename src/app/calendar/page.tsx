@@ -1,0 +1,114 @@
+import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
+import { ScrollBox } from "@/components/scroll-box";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
+import { loadDesk } from "@/lib/desk-data";
+import { beforeClose, EXEC_LIMITS } from "@/lib/exec-limits";
+import { words } from "@/lib/format";
+import { nyDate } from "@/lib/ny";
+import { occExpiry } from "@/lib/options-day";
+import { label } from "@/lib/safety";
+import { SOURCES } from "@/lib/sources";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Calendar" };
+
+const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "long" });
+const CLOSES = [
+  { kind: "Full day", close: "16:00" },
+  { kind: "Half day", close: "13:00" },
+] as const;
+
+/**
+ * Session days, half days and expiry days. The session calendar is market-data's, which the api does not relay, so no
+ * open, close, holiday or half day is drawn here from a guess. What is shown: today's New York date, whether
+ * market-data's own calendar check is healthy, the expiry of each contract held, and execution's expiry-day times.
+ */
+export default async function CalendarPage() {
+  const d = await loadDesk();
+  const nowMs = d.now.getTime();
+  const today = nyDate(nowMs);
+  const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;
+  const cal = md?.checks?.find((c) => c.name === "calendar");
+  const held = d.engines.flatMap((e) => {
+    const r = d.snapshots[e];
+    const snap = r && r.ok ? r.data.rows[0] : undefined;
+    return snap ? snap.state.positions.filter((p) => p.occ).map((p) => ({ engine: e, occ: p.occ!, expiry: occExpiry(p.occ) })) : [];
+  });
+  const rules = [
+    { what: "No new openings in a contract that expires today", min: EXEC_LIMITS.optionNoOpenBeforeCloseMin },
+    { what: "Every contract expiring today is flattened", min: EXEC_LIMITS.optionFlatBeforeCloseMin },
+    { what: "Do-not-exercise sent on anything still held", min: EXEC_LIMITS.optionDneBeforeCloseMin },
+    { what: "Flat on every position (intraday only)", min: EXEC_LIMITS.flatBeforeCloseMin },
+  ];
+  return (
+    <>
+      <PageTitle title="Calendar" />
+      <p className="text-muted-foreground text-sm">
+        Session days, half days and expiry days. The session calendar is market-data&apos;s; the api does not relay it, so this page draws no open, close, holiday or half day it cannot read.
+      </p>
+
+      <Card aria-labelledby="today-h" data-testid="calendar-today">
+        <CardTitle id="today-h">Today in New York</CardTitle>
+        <p className="mt-2 text-sm"><strong>{weekday.format(new Date(nowMs))} {today}</strong></p>
+        <div className="mt-2">
+          <NotReported
+            what="Whether the market opens today, and its close"
+            why="Session days and half days come from market-data's calendar, which no api route serves to the console yet."
+            source={{ what: "the session calendar", sender: "market-data (its /calendar route, read by execution and the engines)", phase: "an api route that relays it; listed as an api need" }}
+          />
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="calendar-check">
+          market-data&apos;s calendar check:{" "}
+          {!d.health.ok ? (
+            <ReadFailed what="Health" r={d.health} source={SOURCES["market-data"]} />
+          ) : !md ? (
+            <Badge tone="neutral" unknown>market-data has not reported</Badge>
+          ) : !cal ? (
+            <Badge tone="neutral" unknown>Not reported</Badge>
+          ) : (
+            <>
+              <StatusBadge s={cal.status} />
+              {cal.code ? <span className="text-muted-foreground">{words(cal.code)}</span> : null}
+            </>
+          )}
+        </div>
+        <p className="text-muted-foreground mt-1 text-xs">Execution refuses every entry on a day its calendar does not cover (CALENDAR_NOT_COVERED), so a missing calendar stops trading; it never lets it through.</p>
+      </Card>
+
+      <Card aria-labelledby="exp-h" data-testid="calendar-expiry">
+        <CardTitle id="exp-h">Expiry days</CardTitle>
+        {held.length === 0 ? (
+          <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out, so a contract it holds often expires the same day.</p>
+        ) : (
+          <ul className="mt-2 space-y-1 text-sm">
+            {held.map((h) => (
+              <li key={`${h.engine}-${h.occ}`} className="flex flex-wrap items-center gap-2">
+                <span>{label(h.engine)} · {h.occ}</span>
+                {h.expiry === today ? <Badge tone="warn">Expires today</Badge> : <Badge tone="neutral">Expires {h.expiry ?? "unknown"}</Badge>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card aria-labelledby="rules-h" data-testid="calendar-rules">
+        <CardTitle id="rules-h">Expiry-day and close times, New York</CardTitle>
+        <ScrollBox label="Expiry-day times">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Rule</th>{CLOSES.map((c) => <th key={c.kind} scope="col" className="p-2">{c.kind} (close {c.close})</th>)}</tr></thead>
+            <tbody>
+              {rules.map((r) => (
+                <tr key={r.what} className="border-border border-t">
+                  <th scope="row" className="p-2 font-normal">{r.what}</th>
+                  {CLOSES.map((c) => <td key={c.kind} className="p-2 tabular-nums">{beforeClose(c.close, r.min)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollBox>
+        <p className="text-muted-foreground mt-2 text-xs">Measured back from the session&apos;s close by execution (<code>risk/limits.py</code>). Which close applies on a given day is the calendar&apos;s answer.</p>
+      </Card>
+    </>
+  );
+}

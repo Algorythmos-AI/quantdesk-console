@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { usd } from "@/lib/format";
 
 /**
- * The owner's controls: kill 1/2/3, disarm and arm. Every call goes to the console's own `/api/control/*`, which carries
+ * The owner's controls: kill 1/2/3, clear a kill, disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
  * the Access token the browser already has to the api. Nothing here decides anything: the api's answer, with the
  * audit entry it wrote (or the fact that it could not), is shown as it came. Arming has no default dollar figure: the
  * owner types every one, sees them again in the confirm step, and must give the one-time step-up code.
@@ -20,7 +20,9 @@ export interface ControlBarProps {
 type Pending =
   | { kind: "kill"; state: 1 | 2 | 3 }
   | { kind: "disarm" }
-  | { kind: "arm" };
+  | { kind: "arm" }
+  | { kind: "kill_clear" }
+  | { kind: "close_delivery" };
 
 interface Outcome {
   tone: "good" | "warn" | "bad";
@@ -34,6 +36,11 @@ function describe(action: string, status: number, body: unknown): Outcome {
   const b = (body && typeof body === "object" ? body : {}) as { error?: string; codes?: string[]; audit?: { seq?: number } | null };
   if (status >= 200 && status < 300) {
     const seq = b.audit?.seq;
+    if (action === "close_delivery") {
+      return seq !== undefined
+        ? { tone: "good", headline: "Close asked and audited", detail: `Recorded in the audit log as entry ${seq}. Execution closes the delivered position on its next poll; watch the positions.` }
+        : { tone: "warn", headline: "Close asked, not audited", detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
+    }
     if (action === "kill" || action === "kill_clear") {
       return seq !== undefined
         ? { tone: "good", headline: "Done and audited", detail: `Recorded in the audit log as entry ${seq}.` }
@@ -59,7 +66,7 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
   const [reviewedAt, setReviewedAt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "" });
+  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryEngine: engines[0] ?? "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
 
   const open = (p: Pending) => {
@@ -109,6 +116,11 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
       body = form.scope === "root" ? { scope: "root", state: pending.state, reason_code: form.reason } : { scope: "engine", engine: form.scope, state: pending.state, reason_code: form.reason };
     } else if (pending.kind === "disarm") {
       body = { account_ref: form.account };
+    } else if (pending.kind === "kill_clear") {
+      const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
+      body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
+    } else if (pending.kind === "close_delivery") {
+      body = { engine: form.deliveryEngine, symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
     } else {
       body = armBody(reviewedAt);
       headers["x-qd-step-up"] = form.code.trim();
@@ -128,7 +140,16 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
   };
 
   const problems = pending?.kind === "arm" ? armProblems() : [];
-  const title = pending?.kind === "kill" ? `Kill state ${pending.state}: ${KILL_WORDS[pending.state]}` : pending?.kind === "disarm" ? "Disarm" : "Arm trading";
+  const title =
+    pending?.kind === "kill"
+      ? `Kill state ${pending.state}: ${KILL_WORDS[pending.state]}`
+      : pending?.kind === "disarm"
+        ? "Disarm"
+        : pending?.kind === "kill_clear"
+          ? "Clear a kill"
+          : pending?.kind === "close_delivery"
+            ? "Close a delivered position"
+            : "Arm trading";
 
   return (
     <section aria-labelledby="controls-h" className="border-border bg-card space-y-3 rounded-lg border p-4">
@@ -141,6 +162,8 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
         <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
         <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
         <Button onClick={() => open({ kind: "arm" })}>Arm…</Button>
+        <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
+        <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
       </div>
       <div role="status" aria-live="polite" data-testid="control-result">
         {outcome ? (
@@ -171,6 +194,53 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
             <h3 id="control-dialog-h" className="text-base font-semibold">
               {title}
             </h3>
+            {pending.kind === "kill_clear" ? (
+              <>
+                <label className="block text-sm">
+                  Clear the kill on
+                  <select className={field} value={form.scope} onChange={set("scope")}>
+                    <option value="root">Every engine (root kill)</option>
+                    {engines.map((e) => (
+                      <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Reason code (required: why it is safe to clear)
+                  <input className={field} value={form.clearReason} onChange={set("clearReason")} pattern="[A-Z0-9_]{2,32}" required />
+                </label>
+                <label className="block text-sm">
+                  Clear it, or lower it
+                  <select className={field} value={form.lowerTo} onChange={set("lowerTo")}>
+                    <option value="">Clear it completely</option>
+                    <option value="1">Lower it to kill 1 (no entries)</option>
+                    <option value="2">Lower it to kill 2 (cancel orders)</option>
+                  </select>
+                </label>
+                <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
+              </>
+            ) : null}
+            {pending.kind === "close_delivery" ? (
+              <>
+                <label className="block text-sm">
+                  Engine
+                  <select className={field} value={form.deliveryEngine} onChange={set("deliveryEngine")} required>
+                    {engines.map((e) => (
+                      <option key={e} value={e}>{e.replaceAll("_", " ")}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Delivery id (from execution&apos;s delivery page, never a symbol)
+                  <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required />
+                </label>
+                <label className="block text-sm">
+                  Quantity to close
+                  <input className={field} inputMode="decimal" value={form.deliveryQty} onChange={set("deliveryQty")} pattern="[0-9]+(\.[0-9]+)?" required />
+                </label>
+                <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call.</p>
+              </>
+            ) : null}
             {pending.kind === "kill" ? (
               <>
                 <label className="block text-sm">
@@ -231,8 +301,8 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "arm" || pending.kind === "disarm" ? "default" : "danger"} disabled={busy}>
-                {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : review ? "Arm with these limits" : "Review"}
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={busy}>
+                {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>
           </form>

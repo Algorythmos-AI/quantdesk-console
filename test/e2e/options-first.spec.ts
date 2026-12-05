@@ -1,4 +1,4 @@
-import { expect, PAGES, scan, test } from "./fixtures";
+import { expect, mockLog, PAGES, scan, test } from "./fixtures";
 
 // The options-first desk: the clone is the first engine, Gap Hunter is next phase, and every empty state says what is
 // missing, who sends it and which phase delivers it. "first_live" is the desk as production showed it on 2026-12-05.
@@ -103,4 +103,76 @@ test("Live shows the four dollar limits of the arming record", async ({ page }) 
   await page.goto("/live");
   const l = page.getByTestId("dollar-limits");
   for (const v of ["US$5.00", "US$15.00", "US$30.00", "US$120.00"]) await expect(l).toContainText(v);
+});
+
+test.describe("owner controls: clear a kill, close a delivery", () => {
+  test("a kill set from the phone can be cleared from the phone, with a reason, and is audited", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel(/Reason code/).fill("DRILL_OVER");
+    await dlg.getByRole("button", { name: "Clear the kill" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+    await expect(page.getByTestId("tile-kill-root")).toContainText("Off");
+    const posts = (await mockLog()).filter((l) => l.path === "/control/kill_clear");
+    expect(JSON.parse(posts[0]!.body)).toEqual({ scope: "root", reason_code: "DRILL_OVER" });
+  });
+  test("clearing needs a reason code before it is sent", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Clear the kill" }).click();
+    expect((await mockLog()).filter((l) => l.path === "/control/kill_clear")).toHaveLength(0);
+  });
+  test("closing a delivered position sends the delivery id and quantity, and shows the audit entry", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: "Close delivery…" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Engine").selectOption("options_clone");
+    await dlg.getByLabel(/Delivery id/).fill("dlv-1");
+    await dlg.getByLabel("Quantity to close").fill("100");
+    await dlg.getByRole("button", { name: "Close it" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Close asked and audited");
+    const posts = (await mockLog()).filter((l) => l.path === "/control/close_delivery");
+    expect(JSON.parse(posts[0]!.body)).toEqual({ engine: "options_clone", symbol_ref: "dlv-1", qty: 100 });
+    expect(posts[0]!.headers["x-qd-signature"]).toBeUndefined();
+  });
+});
+
+test.describe("risk and calendar", () => {
+  test("Risk shows the dollar limits and the room left, and the fixed caps", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByTestId("risk-arming").getByTestId("dollar-limits")).toContainText("US$15.00");
+    await expect(page.getByTestId("room")).toContainText("1 of 2");
+    await expect(page.getByTestId("room")).toContainText("US$10.50 of US$120.00");
+    await expect(page.getByTestId("risk-caps")).toContainText("US$1.25 or less");
+  });
+  test("Risk says no dollar limit is in force while not armed, and never shows room it cannot count", async ({ page, scenario }) => {
+    await scenario("first_live");
+    await page.goto("/risk");
+    await expect(page.getByTestId("risk-arming")).toContainText("Not armed");
+    await expect(page.getByTestId("risk-options_clone")).toContainText("Not known");
+  });
+  test("Calendar shows the expiry-day times for full and half days and market-data's calendar check", async ({ page, scenario }) => {
+    await page.goto("/calendar");
+    const rules = page.getByTestId("calendar-rules");
+    for (const t of ["14:30", "14:45", "14:55", "15:50", "11:30", "11:45", "11:55", "12:50"]) await expect(rules).toContainText(t);
+    await expect(page.getByTestId("calendar-check")).toContainText("OK");
+    await scenario("first_live");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("calendar-check")).toContainText("Degraded");
+    await expect(page.getByTestId("calendar-today")).toContainText("no api route serves");
+  });
+  test("Calendar marks a held contract that expires today", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("calendar-expiry")).toContainText("Expires today");
+  });
+  test("TCA says plainly that research reports have no way to the api yet", async ({ page, scenario }) => {
+    await scenario("first_live");
+    await page.goto("/tca");
+    await expect(page.getByTestId("not-reported")).toContainText("no sender or ingest job exists yet");
+  });
 });

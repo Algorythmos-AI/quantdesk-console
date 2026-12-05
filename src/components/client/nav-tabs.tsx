@@ -9,6 +9,8 @@ export const NAV = [
   { href: "/", label: "Today" },
   { href: "/options", label: "Options" },
   { href: "/live", label: "Live" },
+  { href: "/risk", label: "Risk" },
+  { href: "/calendar", label: "Calendar" },
   { href: "/readiness", label: "Readiness" },
   { href: "/trades", label: "Trades" },
   { href: "/tca", label: "TCA" },

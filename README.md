@@ -1,7 +1,7 @@
 # quantdesk-console
 
 The QuantDesk live desk: a Next.js dashboard behind Cloudflare Access. It reads only `quantdesk-api`, and it carries the owner's
-kill 1/2/3, disarm and arm (with a one-time step-up code) to the api, which verifies the owner and writes the audit.
+kill 1/2/3, kill clear (with a reason code), disarm, arm (with a one-time step-up code) and a delivered position's close to the api, which verifies the owner and writes the audit.
 
 ## Pages
 
@@ -10,6 +10,8 @@ kill 1/2/3, disarm and arm (with a one-time step-up code) to the api, which veri
 | `/` Today | Safety tiles (arming and expiry, root kill, per-engine kill, latches): three states, never colour alone, never "all clear" while a source is late, unknown or in dispute. Owner controls. |
 | `/options` | The first live engine. Now (arming, kill, entries-off codes, heartbeat), today's decisions (intents, entries, refusals in words), positions (protected at broker, stop, time in trade, risk to the stop), fills and TCA, an expiry-day banner when a held contract expires today, focus names and the edition, the protection record. |
 | `/live` | The arming record's four dollar limits and the engine budgets, what US$500 means for one contract (`src/lib/capital.ts`), budgets used and left, latches, positions with a "protected at broker" badge, working orders, reconcile state, service levels. Owner controls. |
+| `/risk` | The arming record's dollar limits and the room left (positions, gross), each engine's budget, latches and kill, and execution's fixed caps (`src/lib/exec-limits.ts`). |
+| `/calendar` | Today's New York date, market-data's calendar check, the expiry of each contract held, and the expiry-day and close times for full and half days. No session day is guessed: the api does not relay market-data's calendar. |
 | `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one, else the committed `src/data/readiness.json`, which the owner updates by pull request. The one source that is not the api. |
 | `/gap-hunter` | Labelled next phase. While the api holds no kill file, snapshot or order event for it, a calm "not deployed in this phase" page; otherwise the full engine page (now-state, timeline, R ladder, protection record). |
 | `/trades` | Booked trades as an R curve with drawdown shading and R bars. Nothing under 2 trades, no symbol. |

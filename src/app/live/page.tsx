@@ -1,5 +1,5 @@
 import { ControlBar } from "@/components/client/control-bar";
-import { ProtectedBadge } from "@/components/desk-parts";
+import { ArmLimits, ProtectedBadge } from "@/components/desk-parts";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
@@ -12,36 +12,10 @@ import { accountsOf, deskSafety } from "@/lib/safety-input";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
-import type { ArmRecord } from "@/lib/types";
 import type { SnapshotRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
-
-/** The arming record's dollar limits: per trade, per day, per week and gross, and each engine's budget. */
-function Limits({ rec }: { rec: ArmRecord }) {
-  const rows: [string, string][] = [
-    ["Most lost on one trade", usd(rec.per_trade_max_loss_usd)],
-    ["Most lost in a day", usd(rec.per_day_max_loss_usd)],
-    ["Most lost in a week", usd(rec.per_week_max_loss_usd)],
-    ["Most gross exposure", usd(rec.max_gross_usd)],
-  ];
-  return (
-    <>
-      <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="dollar-limits">
-        {rows.map(([k, v]) => (
-          <div key={k} className="border-border rounded-md border p-2">
-            <dt className="text-muted-foreground text-xs">{k}</dt>
-            <dd className="font-semibold tabular-nums">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="text-muted-foreground mt-2">
-        Budgets: {rec.budgets.map((b) => `${label(b.engine)} ${usd(b.usd)}`).join(", ")}; most positions at once {num(rec.max_positions)}.
-      </p>
-    </>
-  );
-}
 
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
@@ -85,7 +59,7 @@ export default async function LivePage() {
               {a.record ? (
                 <>
                   {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
-                  <Limits rec={a.record} />
+                  <ArmLimits rec={a.record} />
                 </>
               ) : (
                 <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
@@ -207,6 +181,9 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Service levels</h3>
+        {SLO_ROWS.every((row) => s.slo[row.key] === null) ? (
+          <p className="text-muted-foreground mb-1 text-xs" data-testid="slo-none">Execution sends every service level empty today, so none is known and none is read as within its limit.</p>
+        ) : null}
         <ul className="grid gap-1 text-sm sm:grid-cols-2">
           {SLO_ROWS.map((row) => {
             const v = s.slo[row.key];

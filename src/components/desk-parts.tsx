@@ -2,11 +2,12 @@ import { NotReported, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import type { ApiResult } from "@/lib/api";
-import { num } from "@/lib/format";
+import { num, usd } from "@/lib/format";
 import type { TimelineRow } from "@/lib/now-state";
 import { notCleanWords, progressView } from "@/lib/progress-strip";
+import { label } from "@/lib/safety";
 import { SOURCES } from "@/lib/sources";
-import type { Counted, OrderEvent } from "@/lib/types";
+import type { ArmRecord, Counted, OrderEvent } from "@/lib/types";
 
 type Position = { protected_at_broker: boolean; stop_order_ids: string[] };
 
@@ -68,3 +69,29 @@ export function ProtectionRecord({ orders, limit }: { orders: ApiResult<Counted<
     </Card>
   );
 }
+
+/** The arming record's dollar limits: per trade, per day, per week and gross, and each engine's budget. */
+export function ArmLimits({ rec }: { rec: ArmRecord }) {
+  const rows: [string, string][] = [
+    ["Most lost on one trade", usd(rec.per_trade_max_loss_usd)],
+    ["Most lost in a day", usd(rec.per_day_max_loss_usd)],
+    ["Most lost in a week", usd(rec.per_week_max_loss_usd)],
+    ["Most gross exposure", usd(rec.max_gross_usd)],
+  ];
+  return (
+    <>
+      <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="dollar-limits">
+        {rows.map(([k, v]) => (
+          <div key={k} className="border-border rounded-md border p-2">
+            <dt className="text-muted-foreground text-xs">{k}</dt>
+            <dd className="font-semibold tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-muted-foreground mt-2">
+        Budgets: {rec.budgets.map((b) => `${label(b.engine)} ${usd(b.usd)}`).join(", ")}; most positions at once {num(rec.max_positions)}.
+      </p>
+    </>
+  );
+}
+

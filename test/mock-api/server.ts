@@ -131,7 +131,12 @@ function view(): Fixtures {
     h.status = "down";
     h.services = [
       { service: "execution", status: "down", code: "NEVER_REPORTED", expected: true, age_s: null, version: null },
-      { ...h.services[1]!, status: "degraded", code: "CALENDAR_UNREACHABLE" },
+      {
+        ...h.services[1]!,
+        status: "degraded",
+        code: "CALENDAR_UNREACHABLE",
+        checks: ((h.services[1]!.checks as { name: string }[]) ?? []).map((c) => (c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_UNREACHABLE" } : c)),
+      },
     ];
     for (const k of Object.keys(f.reports) as (keyof Fixtures["reports"])[]) f.reports[k] = [];
     (f.trades as { trades: unknown[]; open: number; unpriced: number }).trades = [];
@@ -185,6 +190,19 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     target.state = doc.state;
     for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
+  }
+  if (action === "kill_clear") {
+    if (typeof doc.reason_code !== "string" || !/^[A-Z0-9_]{2,32}$/.test(doc.reason_code)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
+    if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    const lowered = doc.lower_to === 1 || doc.lower_to === 2 ? doc.lower_to : null;
+    target.state = lowered;
+    return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
+  }
+  if (action === "close_delivery") {
+    if (!ctl.kill.engines[String(doc.engine)]) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    if (typeof doc.symbol_ref !== "string" || !(typeof doc.qty === "number" && doc.qty > 0)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    return send(res, 200, { record: { type: "close_delivery", engine: doc.engine }, audit: entry() });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }
