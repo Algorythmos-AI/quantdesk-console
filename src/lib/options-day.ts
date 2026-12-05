@@ -148,11 +148,18 @@ export interface PositionFacts {
   /** (entry − stop) × 100 for one contract, or × 1 for a share: the dollars at risk to the stop. */
   riskUsd: number | null;
   expiry: string | null;
+  /** Execution's mark: the last quote it used for this position (mid), and when that quote was stamped. */
+  mark: number | null;
+  markAt: string | null;
+  /** (mark − entry) × qty × 100 (or × 1): open profit or loss at the mark. */
+  openPnlUsd: number | null;
+  /** Open P&L in units of the risk to the current stop. Null when either is unknown. */
+  rNow: number | null;
 }
 
 export function positionFacts(state: EngineState, index: number, events: readonly OrderEvent[], nowMs: number): PositionFacts {
   const p = state.positions[index];
-  if (!p) return { stop: null, enteredAt: null, inTradeS: null, riskUsd: null, expiry: null };
+  if (!p) return { stop: null, enteredAt: null, inTradeS: null, riskUsd: null, expiry: null, mark: null, markAt: null, openPnlUsd: null, rNow: null };
   const stops = state.working_orders.filter((o) => o.broker_order_id !== null && p.stop_order_ids.includes(o.broker_order_id) && o.stop_price !== null).map((o) => o.stop_price as number);
   const long = p.qty > 0;
   const stop = stops.length ? (long ? Math.max(...stops) : Math.min(...stops)) : null;
@@ -162,12 +169,20 @@ export function positionFacts(state: EngineState, index: number, events: readonl
   const first = entryFills.length ? Math.min(...entryFills) : null;
   const mult = p.asset_class === "option" ? 100 : 1;
   const risk = stop !== null && p.avg_price !== null ? (long ? p.avg_price - stop : stop - p.avg_price) * Math.abs(p.qty) * mult : null;
+  const riskUsd = risk !== null && risk > 0 ? Math.round(risk * 100) / 100 : null;
+  const mark = typeof p.mark_price === "number" ? p.mark_price : null;
+  const pnl = mark !== null && p.avg_price !== null ? (long ? mark - p.avg_price : p.avg_price - mark) * Math.abs(p.qty) * mult : null;
+  const openPnlUsd = pnl === null ? null : Math.round(pnl * 100) / 100;
   return {
     stop,
     enteredAt: first === null ? null : new Date(first).toISOString(),
     inTradeS: first === null ? null : Math.max(0, Math.round((nowMs - first) / 1000)),
-    riskUsd: risk !== null && risk > 0 ? Math.round(risk * 100) / 100 : null,
+    riskUsd,
     expiry: occExpiry(p.occ),
+    mark,
+    markAt: mark !== null && typeof p.mark_at === "string" ? p.mark_at : null,
+    openPnlUsd,
+    rNow: openPnlUsd !== null && riskUsd !== null ? Math.round((openPnlUsd / riskUsd) * 100) / 100 : null,
   };
 }
 

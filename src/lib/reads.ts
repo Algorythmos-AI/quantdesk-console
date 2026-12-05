@@ -2,8 +2,8 @@ import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
-import { isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
-import type { AuditRow, ControlState, Counted, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import { isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
+import type { AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -62,12 +62,55 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   let skipped = 0;
   for (const s of b.snapshots) {
     if (isObj(s) && isStr(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isNum(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
-      rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state });
+      const acct = isObj(s.account) ? s.account : {};
+      const account = { grossUsd: isNum(acct.gross_usd) && acct.gross_usd >= 0 ? acct.gross_usd : null, brokerPositionCount: isNum(acct.broker_position_count) && Number.isInteger(acct.broker_position_count) && acct.broker_position_count >= 0 ? acct.broker_position_count : null };
+      rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account });
     } else skipped += 1;
   }
   return { rows, skipped };
 }
 export const readSnapshot = (engine: string) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots);
+
+/** `GET /deliveries`. One delivery that does not fit fails the whole read: a list to close from is not drawn in part. */
+export function parseDeliveries(b: unknown): DeliveriesView | null {
+  if (!isObj(b) || !Array.isArray(b.deliveries) || !Array.isArray(b.sources)) return null;
+  const deliveries: DeliveriesView["deliveries"] = [];
+  for (const d of b.deliveries) {
+    if (!isObj(d) || !isStr(d.account_ref)) return null;
+    const { account_ref, ...rest } = d;
+    if (!isDelivery(rest)) return null;
+    deliveries.push({ ...rest, account_ref });
+  }
+  const sources: DeliveriesView["sources"] = [];
+  for (const s of b.sources) {
+    if (!isObj(s) || !isStr(s.account_ref) || !isStr(s.as_of) || typeof s.stale !== "boolean" || typeof s.reported !== "boolean") return null;
+    sources.push({ account_ref: s.account_ref, as_of: s.as_of, stale: s.stale, reported: s.reported });
+  }
+  return { deliveries, sources };
+}
+export const readDeliveries = () => read("/deliveries", undefined, parseDeliveries);
+
+const count = (v: unknown): number | null => (isNum(v) && Number.isInteger(v) && v >= 0 ? v : null);
+
+/** `GET /decisions?engine&day`. Candidates and signals stay null ("not in snapshot") while the api sends words for them. */
+export function parseDecisions(b: unknown): DecisionsView | null {
+  if (!isObj(b) || !isStr(b.day) || !isObj(b.refused_by_code)) return null;
+  const n = [b.intents, b.entries, b.accepted, b.filled, b.refused].map(count);
+  if (n.some((x) => x === null)) return null;
+  const byCode: Record<string, number> = {};
+  for (const [k, v] of Object.entries(b.refused_by_code)) {
+    const c = count(v);
+    if (!/^[A-Z0-9_]{2,32}$/.test(k) || c === null) return null;
+    byCode[k] = c;
+  }
+  const [intents, entries, accepted, filled, refused] = n as number[];
+  return { day: b.day, intents: intents!, entries: entries!, accepted: accepted!, filled: filled!, refused: refused!, refusedByCode: byCode, candidates: count(b.candidates), signals: count(b.signals) };
+}
+export const readDecisions = (engine: string, day: string) => read("/decisions", { day, engine }, parseDecisions);
+
+/** `GET /calendar?from&to`: market-data's calendar through the api, as core's calendar@1. */
+export const parseCalendar = (b: unknown): Calendar | null => (isCalendarDoc(b) ? b : null);
+export const readCalendar = (from: string, to: string) => read("/calendar", { from, to }, parseCalendar);
 
 export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> & { next_before_id: number | null }) | null {
   if (!isObj(b) || !Array.isArray(b.events)) return null;

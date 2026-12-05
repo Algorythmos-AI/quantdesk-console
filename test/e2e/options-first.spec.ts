@@ -70,7 +70,16 @@ test.describe("options desk with a contract held on its expiry day", () => {
     await expect(row).toContainText("0.80");
     await expect(row).toContainText("US$30.00");
     await expect(row).toContainText("min");
-    await expect(row).toContainText("Not in snapshot");
+    await expect(row.getByTestId("mark")).toContainText("1.40");
+    await expect(row.getByTestId("open-pnl")).toContainText("+US$30.00");
+    await expect(row.getByTestId("r-now")).toContainText("+1.00 R");
+  });
+  test("lists execution's own entries-off pause and the api's day count", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/options");
+    await expect(page.getByTestId("fact-entries-off")).toContainText("ENTITLEMENT_LOST");
+    await expect(page.getByTestId("fact-candidates")).toContainText("Not in snapshot");
+    await expect(page.getByTestId("decisions-source")).toContainText("The api counts 1 intent, 1 sent to the broker and 0 refused today.");
   });
   test("says a refusal in words and lists the day's fills", async ({ page, scenario }) => {
     await scenario("options_trade");
@@ -140,6 +149,23 @@ test.describe("owner controls: clear a kill, close a delivery", () => {
     expect(JSON.parse(posts[0]!.body)).toEqual({ engine: "execution", symbol_ref: "dlv-1", qty: 100 });
     expect(posts[0]!.headers["x-qd-signature"]).toBeUndefined();
   });
+  test("a delivery listed by the api is closed from its own button, by id, with its quantity filled in", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/live");
+    const rows = page.getByTestId("delivery-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toContainText("Closed");
+    await expect(page.getByTestId("deliveries")).not.toContainText("SPY");
+    await rows.nth(0).getByRole("button", { name: /Close delivery dlv-/ }).click();
+    const dlg = page.getByRole("dialog");
+    await expect(dlg.getByLabel("Quantity to close")).toHaveValue("100");
+    await dlg.getByRole("button", { name: "Close it" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Close asked and audited");
+    const posts = (await mockLog()).filter((l) => l.path === "/control/close_delivery");
+    const body = JSON.parse(posts[0]!.body);
+    expect(body.symbol_ref).toMatch(/^dlv-\d{8}-0001$/);
+    expect(body).toMatchObject({ engine: "execution", qty: 100 });
+  });
 });
 
 test.describe("risk and calendar", () => {
@@ -148,7 +174,7 @@ test.describe("risk and calendar", () => {
     await expect(page.getByTestId("risk-arming").getByTestId("dollar-limits")).toContainText("US$15.00");
     await expect(page.getByTestId("room")).toContainText("Positions held by the engines: 1; the limit is 2");
     await expect(page.getByTestId("room")).toContainText("US$10.50");
-    await expect(page.getByTestId("room")).toContainText("Not in snapshot against a limit of US$120.00");
+    await expect(page.getByTestId("room")).toContainText("US$10.50 against a limit of US$120.00, over 1 position at the broker");
     await expect(page.getByTestId("risk-caps")).toContainText("US$1.25 or less");
   });
   test("Risk says no dollar limit is in force while not armed, and never shows room it cannot count", async ({ page, scenario }) => {
@@ -162,10 +188,13 @@ test.describe("risk and calendar", () => {
     const rules = page.getByTestId("calendar-rules");
     for (const t of ["14:30", "14:45", "14:55", "15:50", "11:30", "11:45", "11:55", "12:50"]) await expect(rules).toContainText(t);
     await expect(page.getByTestId("calendar-check")).toContainText("OK");
+    await expect(page.getByTestId("calendar-session")).toContainText(/Open today|Closed today/);
+    await expect(page.getByTestId("calendar-day")).toHaveCount(15);
     await scenario("first_live");
     await page.goto("/calendar");
     await expect(page.getByTestId("calendar-check")).toContainText("Degraded");
-    await expect(page.getByTestId("calendar-today")).toContainText("no api route serves");
+    await expect(page.getByTestId("calendar-session")).toContainText("market-data has no calendar to give");
+    await expect(page.getByTestId("calendar-days")).toHaveCount(0);
   });
   test("Calendar marks a held contract that expires today", async ({ page, scenario }) => {
     await scenario("options_trade");

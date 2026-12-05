@@ -13,7 +13,7 @@ import { num, price, usd, words } from "@/lib/format";
 import { hero, timeline } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
 import { duration, EXPIRY_RULES, fillsToday, funnel, positionFacts } from "@/lib/options-day";
-import { readOrders, readReports } from "@/lib/reads";
+import { readDecisions, readOrders, readReports } from "@/lib/reads";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource, SOURCES } from "@/lib/sources";
 
@@ -47,6 +47,9 @@ export async function OptionsLive() {
   const stale = isStale(f);
   const nowMs = d.now.getTime();
   const today = nyDate(nowMs);
+  const decisions = await readDecisions(ENGINE, today);
+  const dec = decisions.ok ? decisions.data : null;
+  const offCodes = snap ? [...new Set([...snap.state.latches, ...(snap.state.entries_off_codes ?? []), ...(snap.state.disarmed_codes ?? []), ...snap.state.health.codes])] : [];
   const events = orders.ok ? orders.data.rows : [];
   const fun = orders.ok ? funnel(events, today) : null;
   const fills = orders.ok ? fillsToday(events, today) : [];
@@ -88,14 +91,14 @@ export async function OptionsLive() {
           <Fact term="Kill switch" testId="fact-kill">
             <TileBadge tile={killTile} missing="Unknown" />
           </Fact>
-          <Fact term="Entries off (latches and health codes)" testId="fact-entries-off">
-            {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.latches.length + snap.state.health.codes.length === 0 ? <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge> : [...snap.state.latches, ...snap.state.health.codes].map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
+          <Fact term="Entries off (latches, pauses, disarms, health codes)" testId="fact-entries-off">
+            {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
           </Fact>
           <Fact term="Heartbeat" testId="fact-heartbeat">
             {!snap || snap.state.slo.heartbeat_age_s === null ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.slo.heartbeat_age_s <= HEARTBEAT_MAX_S && !stale ? <Badge tone="good">{describeAge(snap.state.slo.heartbeat_age_s)}</Badge> : <Badge tone="bad">{describeAge(snap.state.slo.heartbeat_age_s)}{stale ? ", snapshot late" : `, over ${HEARTBEAT_MAX_S} s`}</Badge>}
           </Fact>
         </dl>
-        <p className="text-muted-foreground mt-2 text-xs">The clone&apos;s own reasons for holding entries off (a lost page, a failed loop, quotes unfit) are not in the snapshot yet; only execution&apos;s latches and health codes are.</p>
+        <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
         {!snap ? <div className="mt-2">{r && !r.ok && !isNoneYet(r) ? <ReadFailed what="Snapshot" r={r} /> : <NotReported what="Snapshot" why={`Nothing has arrived for ${src.what}.`} source={src} last={null} />}</div> : null}
         {r && r.ok ? <Skipped n={r.data.skipped} /> : null}
       </Card>
@@ -107,14 +110,17 @@ export async function OptionsLive() {
         ) : (
           <>
             <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="funnel">
-              <Fact term="Candidates"><span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span></Fact>
-              <Fact term="Signals"><span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span></Fact>
+              <Fact term="Candidates" testId="fact-candidates">{dec && dec.candidates !== null ? <strong className="tabular-nums">{dec.candidates}</strong> : <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span>}</Fact>
+              <Fact term="Signals" testId="fact-signals">{dec && dec.signals !== null ? <strong className="tabular-nums">{dec.signals}</strong> : <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span>}</Fact>
               <Fact term="Intents sent"><strong className="tabular-nums">{fun.intents}</strong></Fact>
               <Fact term="Entries at broker"><strong className="tabular-nums">{fun.entriesSent}</strong></Fact>
               <Fact term="Entries filled"><strong className="tabular-nums">{fun.entriesFilled}</strong></Fact>
               <Fact term="Refusals"><strong className="tabular-nums">{fun.refusals.length}</strong></Fact>
             </dl>
-            <p className="text-muted-foreground mt-1 text-xs">Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal.</p>
+            <p className="text-muted-foreground mt-1 text-xs" data-testid="decisions-source">
+              Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal.
+              {dec ? ` The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : " The api's day count could not be read."}
+            </p>
             {fun.refusals.length > 0 ? (
               <ul className="mt-3 space-y-2" data-testid="refusals">
                 {fun.refusals.map((x) => (
@@ -152,7 +158,7 @@ export async function OptionsLive() {
           <ScrollBox label="Options Clone positions">
             <table className="w-full min-w-[46rem] text-left text-sm">
               <thead className="bg-muted text-xs">
-                <tr><th scope="col" className="p-2">Contract</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg</th><th scope="col" className="p-2">At broker</th><th scope="col" className="p-2">Stop</th><th scope="col" className="p-2">In trade</th><th scope="col" className="p-2">Risk to stop</th><th scope="col" className="p-2">R now</th></tr>
+                <tr><th scope="col" className="p-2">Contract</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg</th><th scope="col" className="p-2">At broker</th><th scope="col" className="p-2">Stop</th><th scope="col" className="p-2">In trade</th><th scope="col" className="p-2">Risk to stop</th><th scope="col" className="p-2">Mark</th><th scope="col" className="p-2">Open P&amp;L</th><th scope="col" className="p-2">R now</th></tr>
               </thead>
               <tbody>
                 {positions.map(({ p, facts }, i) => (
@@ -164,7 +170,11 @@ export async function OptionsLive() {
                     <td className="p-2 tabular-nums">{facts.stop === null ? <span className="text-muted-foreground">not among working orders</span> : price(facts.stop)}</td>
                     <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : duration(facts.inTradeS)}</td>
                     <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>
-                    <td className="text-muted-foreground p-2">{NOT_IN_SNAPSHOT}</td>
+                    <td className="p-2 tabular-nums" data-testid="mark">
+                      {p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <>{price(facts.mark)}{facts.markAt ? <span className="text-muted-foreground block text-xs">{describeAge(Math.max(0, Math.round((nowMs - Date.parse(facts.markAt)) / 1000)))}</span> : null}</>}
+                    </td>
+                    <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : `${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</td>
+                    <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : `${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -172,7 +182,7 @@ export async function OptionsLive() {
           </ScrollBox>
         )}
         <p className="text-muted-foreground mt-2 text-xs">
-          R now needs a mark price, which the snapshot does not carry. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
+          Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
         </p>
       </Card>
 

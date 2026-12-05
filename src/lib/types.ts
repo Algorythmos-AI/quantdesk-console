@@ -1,7 +1,8 @@
-import type { EngineState } from "@/gen/snapshot";
+import type { Delivery, EngineState } from "@/gen/snapshot";
+import type { MarketCalendar as Calendar } from "@/gen/calendar";
 import type { OrderEvent } from "@/gen/order_event";
 
-export type { EngineState, OrderEvent };
+export type { Calendar, Delivery, EngineState, OrderEvent };
 
 /** `GET /control/state` */
 export interface KillFile {
@@ -42,6 +43,27 @@ export interface SnapshotRow {
   age_s: number;
   stale: boolean;
   state: EngineState;
+  /** The account-level figures of the snapshot this row came from; each null when execution did not send it. */
+  account: { grossUsd: number | null; brokerPositionCount: number | null };
+}
+
+/** `GET /deliveries`: the latest snapshot's deliveries by id, and per account whether the snapshot carried them. */
+export interface DeliveriesView {
+  deliveries: (Delivery & { account_ref: string })[];
+  sources: { account_ref: string; as_of: string; stale: boolean; reported: boolean }[];
+}
+
+/** `GET /decisions?engine&day`: counts from the order events; candidates and signals are numbers once an engine sends them. */
+export interface DecisionsView {
+  day: string;
+  intents: number;
+  entries: number;
+  accepted: number;
+  filled: number;
+  refused: number;
+  refusedByCode: Record<string, number>;
+  candidates: number | null;
+  signals: number | null;
 }
 
 /** `GET /health` */

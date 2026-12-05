@@ -3,7 +3,7 @@ import { ControlBar } from "@/components/client/control-bar";
 import { FreshBadge, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { loadDesk } from "@/lib/desk-data";
+import { deliveryList, loadDesk } from "@/lib/desk-data";
 import { describeAge, freshnessOf } from "@/lib/freshness";
 import { hero } from "@/lib/now-state";
 import { summarise } from "@/lib/readiness";
@@ -91,7 +91,7 @@ export default async function TodayPage() {
       </Card>
 
       {/* Always drawn: a kill must not depend on a read that has just failed. */}
-      <ControlBar accounts={accountsOf(d)} engines={d.engines} />
+      <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
     </>
   );
 }

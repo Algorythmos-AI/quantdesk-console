@@ -12,8 +12,8 @@ const port = Number(process.env.MOCK_API_PORT ?? 8100);
 const keyFile = process.env.MOCK_KEY_FILE ?? "";
 const KEY_ID = "console";
 const STEP_UP = "246810";
-const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "attribution", "replay", "gates", "trades", "health", "sse", "control", "focus", "edition", "readiness"]);
-const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/attribution": "attribution", "/replay": "replay", "/gates": "gates", "/trades": "trades", "/api/focus": "focus", "/health": "health", "/sse": "sse", "/readiness": "readiness" };
+const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "attribution", "replay", "gates", "trades", "health", "sse", "control", "focus", "edition", "readiness", "calendar", "deliveries", "decisions"]);
+const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/attribution": "attribution", "/replay": "replay", "/gates": "gates", "/trades": "trades", "/api/focus": "focus", "/health": "health", "/sse": "sse", "/readiness": "readiness", "/calendar": "calendar", "/deliveries": "deliveries", "/decisions": "decisions" };
 
 let key = "";
 try {
@@ -107,7 +107,8 @@ function view(): Fixtures {
     const id = intentId("options_clone", now2, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
-    st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"] }];
+    st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"], mark_price: 1.4, mark_at: iso(now2 - 4000) }];
+    st.entries_off_codes = ["ENTITLEMENT_LOST"];
     st.working_orders = [{ client_order_id: `${id}-p1`, broker_order_id: "b-ostop", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 0.8, broker_status: "new" }];
     const at = now2 - 30 * 60_000;
     const ev = (seq: number, o: Record<string, unknown>) => orderEvent("options_clone", at + seq * 1000, 900 + seq, 0x77, { intent_id: id, ...o });
@@ -262,10 +263,42 @@ const server = createServer((req, res) => {
       if (!url.searchParams.get("since")?.match(/(Z|[+-]\d\d:\d\d)$/)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
       return send(res, 200, f.trades);
     }
+    if (path === "/deliveries") {
+      if (scenario === "first_live") return send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
+      const deliveries =
+        scenario === "options_trade"
+          ? [
+              { id: `dlv-${nyDay8(Date.now())}-0001`, symbol_ref_only: false, qty: 100, kind: "exercise", date: `${nyDay8(Date.now()).slice(0, 4)}-${nyDay8(Date.now()).slice(4, 6)}-${nyDay8(Date.now()).slice(6)}`, closed: false, account_ref: "live-main" },
+              { id: "dlv-20261120-0001", symbol_ref_only: false, qty: 100, kind: null, date: "2026-11-20", closed: true, account_ref: "live-main" },
+            ]
+          : [];
+      return send(res, 200, { deliveries, sources: [{ account_ref: "live-main", as_of: iso(Date.now() - 3000), age_s: 3, stale: false, reported: true }] });
+    }
+    if (path === "/decisions") {
+      const engine = url.searchParams.get("engine") ?? "";
+      const day = url.searchParams.get("day") ?? "";
+      if (!/^[a-z][a-z0-9_]{1,23}$/.test(engine) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+      const busy = scenario === "options_trade";
+      return send(res, 200, { engine, day, source: "order_events", intents: busy ? 1 : 0, entries: busy ? 1 : 0, accepted: busy ? 1 : 0, filled: busy ? 1 : 0, refused: 0, refused_by_code: {}, candidates: "not in snapshot", signals: "not in snapshot" });
+    }
+    if (path === "/calendar") {
+      // The audited production had no calendar source: market-data's 503, passed through by the api.
+      if (scenario === "first_live") return send(res, 503, { error: "CALENDAR_UNAVAILABLE", codes: ["CALENDAR_UNAVAILABLE", "CALENDAR_NO_SOURCE"] });
+      const from = url.searchParams.get("from") ?? "";
+      const to = url.searchParams.get("to") ?? "";
+      const days = [];
+      for (let t = Date.parse(`${from}T12:00:00Z`); t <= Date.parse(`${to}T12:00:00Z`); t += 86_400_000) {
+        const date = new Date(t).toISOString().slice(0, 10);
+        const wd = new Date(t).getUTCDay();
+        const open = wd !== 0 && wd !== 6;
+        days.push({ date, open: open ? `${date}T09:30:00-05:00` : null, close: open ? `${date}T16:00:00-05:00` : null, half_day: false });
+      }
+      return send(res, 200, { schema: "quantdesk/calendar@1", as_of: iso(Date.now() - 60_000), from, to, days });
+    }
     if (path === "/api/focus") return scenario === "first_live" ? send(res, 404, { error: "NO_EDITION", codes: ["NO_EDITION"] }) : send(res, 200, f.focus);
     if (path === "/readiness") {
-      // The real api has no such route yet: a 404, as FastAPI answers an unknown path. One scenario serves a copy.
-      if (scenario !== "readiness_api") return send(res, 404, { detail: "Not Found" });
+      // The api answers 404 NO_READINESS until the owner puts /data/config/readiness.json on the host. One scenario serves a copy.
+      if (scenario !== "readiness_api") return send(res, 404, { error: "NO_READINESS", codes: ["NO_READINESS"] });
       return send(res, 200, { ...committedReadiness, as_of: "2026-12-06" });
     }
     if (path.startsWith("/api/edition/")) {
