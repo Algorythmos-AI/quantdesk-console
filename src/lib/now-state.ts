@@ -20,7 +20,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** What an engine is doing now, in one sentence. A late or missing snapshot is said first; it is never read as "all well". */
 export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
-  if (!snapshot) return { word: "Not sent", tone: "neutral", line: "The api holds no snapshot for this engine yet." };
+  if (!snapshot) return { word: "No snapshot yet", tone: "neutral", line: "The api holds no snapshot for this engine, so its state is not known." };
   const s: EngineState = snapshot.state;
   const f = freshnessOf({ ageS: snapshot.age_s, stale: snapshot.stale });
   const late = isStale(f);

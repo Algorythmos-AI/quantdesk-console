@@ -51,7 +51,7 @@ export function SafetyPanel({ view }: { view: SafetyView }) {
         {view.sources.map((s, i) => (
           <span key={s.key}>
             {i > 0 ? " · " : ""}
-            {s.label} {s.state === "read" ? (s.fresh ? describeAge(s.fresh.ageS) : "read") : s.state === "no_data" ? "no data" : "unreadable"}
+            {s.label} {s.state === "read" ? (s.fresh ? describeAge(s.fresh.ageS) : "read") : s.state === "no_data" ? "none sent yet" : "unreadable"}
             {s.stale ? " (late)" : ""}
           </span>
         ))}

@@ -52,4 +52,4 @@ export async function mockLog(): Promise<{ method: string; path: string; headers
   return j;
 }
 
-export const PAGES = ["/", "/live", "/gap-hunter", "/options", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;
+export const PAGES = ["/", "/options", "/live", "/risk", "/calendar", "/readiness", "/gap-hunter", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;

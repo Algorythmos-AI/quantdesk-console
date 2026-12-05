@@ -1,6 +1,7 @@
 import { NotReported, PageTitle, ReadFailed, Skipped } from "@/components/panels";
 import { newestByEngine, ReportCard } from "@/components/report-page";
 import { readReports, type ReportKind } from "@/lib/reads";
+import { SOURCES } from "@/lib/sources";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Research" };
@@ -21,12 +22,12 @@ export default async function ResearchPage() {
       </p>
       {KINDS.map(({ kind, title }, i) => {
         const r = reads[i]!;
-        if (!r.ok) return <ReadFailed key={kind} what={title} r={r} />;
+        if (!r.ok) return <ReadFailed key={kind} what={title} r={r} source={SOURCES[kind]} />;
         const newest = newestByEngine(r.data.rows);
         return (
           <section key={kind} aria-label={title} className="space-y-4">
             <Skipped n={r.data.skipped} />
-            {newest.length === 0 ? <NotReported what={title} why="None sent yet." /> : newest.map(([engine, rep]) => <ReportCard key={engine} engine={engine} report={rep} title={title} />)}
+            {newest.length === 0 ? <NotReported what={title} why="None has been sent yet." source={SOURCES[kind]} last={null} /> : newest.map(([engine, rep]) => <ReportCard key={engine} engine={engine} report={rep} title={title} />)}
           </section>
         );
       })}

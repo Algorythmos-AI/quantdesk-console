@@ -7,7 +7,7 @@ const NO_STORE = { "cache-control": "no-store", "content-type": "application/jso
 const refuse = (status: number, code: string) => new Response(JSON.stringify({ error: code, codes: [code] }), { status, headers: NO_STORE });
 
 /**
- * POST /api/control/{arm|disarm|kill|kill_clear}: the owner's controls. The body and the answer are the api's own
+ * POST /api/control/{arm|disarm|kill|kill_clear|close_delivery}: the owner's controls. The body and the answer are the api's own
  * (`POST /control/<action>`); the console adds nothing and decides nothing. Whatever the api answers, including a
  * refusal, goes back to the page as it came, so the page can show the audited result.
  */

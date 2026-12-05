@@ -2,6 +2,7 @@ import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/pa
 import { Card, CardTitle } from "@/components/ui/card";
 import { words } from "@/lib/format";
 import { readHealth } from "@/lib/reads";
+import { serviceSource, sourceWords, SOURCES } from "@/lib/sources";
 import type { HealthService } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +35,15 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
 ];
 
 function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof WANTED)[number] }) {
-  if (!svc) return <NotReported what={spec.service} why="This service has not reported." />;
+  if (!svc) return <NotReported what={spec.service} why="This service has not reported." source={serviceSource(spec.service) ?? undefined} last={null} />;
+  const src = serviceSource(spec.service);
   return (
+    <>
+    {svc.code === "NEVER_REPORTED" && src ? (
+      <p className="text-muted-foreground mt-1 text-sm" data-testid={`never-${spec.service}`}>
+        {spec.service} has never reported, so none of its checks is known. {sourceWords(src)}
+      </p>
+    ) : null}
     <ul className="mt-2 grid gap-2 sm:grid-cols-2">
       {spec.checks.map((c) => {
         const found = svc.checks?.find((x) => x.name === c.name);
@@ -54,6 +62,7 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
         );
       })}
     </ul>
+    </>
   );
 }
 
@@ -63,7 +72,7 @@ export default async function HostPage() {
     <>
       <PageTitle title="Host and data" />
       <p className="text-muted-foreground text-sm">What market-data and execution say about themselves. A check a service does not send reads &quot;Not reported&quot;, never OK.</p>
-      {!h.ok ? <ReadFailed what="Host health" r={h} /> : null}
+      {!h.ok ? <ReadFailed what="Host health" r={h} source={SOURCES["market-data"]} /> : null}
       {h.ok
         ? WANTED.map((spec) => {
             const svc = h.data.services.find((s) => s.service === spec.service);

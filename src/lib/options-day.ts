@@ -1,0 +1,181 @@
+import { MAX_ASK_USD, STARTING_CAPITAL_USD, EQUITY_FRACTION } from "./capital";
+import { beforeClose, EXEC_LIMITS as L } from "./exec-limits";
+import { usd, words } from "./format";
+import { intentDay, nyTime } from "./ny";
+import type { EngineState, OrderEvent } from "./types";
+
+// The Options Clone's day, read from what the api actually holds: order events (execution's journal) and the engine's
+// snapshot. Candidates and signals are the clone's own decisions and are not sent to the api today; the page says so.
+
+export type Leg = "entry" | "protect" | "exit" | "flatten";
+const LEG_OF: Record<string, Leg> = { e: "entry", p: "protect", x: "exit", f: "flatten" };
+
+/** The leg of an order from its client id (`<intent>-e1`, `-p1`, `-x1`, `-f1`; core's `client_order_id`). */
+export function legOf(clientOrderId: string | null): Leg | null {
+  if (!clientOrderId) return null;
+  const m = /-([a-z])\d+$/.exec(clientOrderId);
+  return m ? (LEG_OF[m[1]!] ?? null) : null;
+}
+
+const pct = (f: number) => `${Math.round(f * 100)}%`;
+
+/**
+ * Refusal codes in words. The codes are execution's pre-trade guard (`risk/guard.py`), core's arming checks and the
+ * broker's answers; an unknown code is shown as its own words, never hidden.
+ */
+export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  SIZE_ZERO: `Too dear to size: at ${usd(STARTING_CAPITAL_USD)} one entry may commit ${pct(EQUITY_FRACTION)} of equity, so one contract must ask ${usd(MAX_ASK_USD)} or less.`,
+  NOT_ARMED: "Not armed: the owner has not armed this session.",
+  ARM_EXPIRED: "The arming window had ended.",
+  ARM_NOT_STARTED: "The arming window had not started.",
+  QUOTE_MISSING: "No quote for the contract.",
+  QUOTE_STALE: `The quote was too old (over ${L.maxQuoteAgeOptionS} s for an option).`,
+  QUOTE_FEED_NOT_ALLOWED: "The quote was not from the SIP or OPRA feed.",
+  QUOTE_FUTURE_DATED: "The quote carried a time in the future.",
+  QUOTE_BEFORE_OPEN: "The quote was from before the open.",
+  QUOTE_NOT_USABLE: "The quote could not be used.",
+  QUOTE_CROSSED_OR_LOCKED: "The market was crossed or locked.",
+  SPREAD_TOO_WIDE: `The spread was too wide (over ${L.maxSpreadOptionPct}% for an option).`,
+  PRICE_COLLAR: `The limit was too far from the mid (over ${L.collarOptionPct}% for an option).`,
+  HALTED: "The underlying was halted.",
+  MARKET_WIDE_HALT: "A market-wide halt was in force.",
+  ACCOUNT_UNREADABLE: "The account could not be read for this order.",
+  ACCOUNT_NOT_TRADABLE: "The broker says the account cannot trade.",
+  KILL_1: "Kill 1 was on: no entries.",
+  KILL_2: "Kill 2 was on: orders cancelled.",
+  KILL_3: "Kill 3 was on: flattening.",
+  KILL_UNREADABLE: "The kill file could not be read, so it counts as on.",
+  LEASE_NOT_HELD: "Execution did not hold the account lease.",
+  RECONCILE_UNCLEAN: "The broker reconcile was not clean.",
+  BROKER_VIEW_STALE: "Execution's view of the broker was out of date.",
+  ENGINE_HEARTBEAT_LOST: "The engine's heartbeat was lost.",
+  CALENDAR_NOT_COVERED: "The market calendar did not cover today.",
+  OUTCOME_UNKNOWN: "An earlier order's outcome is still unknown.",
+  ALREADY_HELD: "The account already holds this contract.",
+  ENTRY_NOT_A_BUY: "An entry must be a buy.",
+  ENTRY_WITHOUT_PROTECTION: "The entry came without a protective stop.",
+  MARKET_CLOSED: "The market was closed.",
+  OUTSIDE_ENTRY_WINDOW: "Outside the entry window.",
+  EXPIRY_NO_OPENINGS: `Expiry day: no new openings after ${beforeClose("16:00", L.optionNoOpenBeforeCloseMin)} (earlier on a half day).`,
+  ORDER_RATE: "Too many orders in the last minute.",
+  MAX_POSITIONS: "The most positions at once were already open.",
+  CONCENTRATION: "Too much of the gross limit in one name.",
+  STOP_NOT_RAISED: "The stop was already at or above the asked level, so it stands.",
+  DNE_REFUSED: "The broker refused the do-not-exercise instruction.",
+};
+
+export function refusalWords(code: string | null): string {
+  if (!code) return "No reason code was given.";
+  if (REFUSAL_WORDS[code]) return REFUSAL_WORDS[code]!;
+  if (code.startsWith("LATCH_")) return `A dollar latch was on (${words(code.slice(6))}).`;
+  return `${words(code)} (no plain sentence for this code yet).`;
+}
+
+export interface Refusal {
+  id: string;
+  time: string;
+  leg: Leg | null;
+  code: string | null;
+  words: string;
+}
+
+export interface Funnel {
+  /** Intents the engine sent today (each is a decision to enter or to act on a position). */
+  intents: number;
+  /** Entry orders that reached the broker. */
+  entriesSent: number;
+  /** Entries with a fill. */
+  entriesFilled: number;
+  refusals: Refusal[];
+}
+
+const todays = (events: readonly OrderEvent[], day: string) => events.filter((e) => intentDay(e.intent_id) === day);
+
+export function funnel(events: readonly OrderEvent[], day: string): Funnel {
+  const ev = todays(events, day);
+  const ids = (pred: (e: OrderEvent) => boolean) => new Set(ev.filter(pred).map((e) => e.intent_id)).size;
+  return {
+    intents: ids((e) => e.event === "intent_received"),
+    entriesSent: ids((e) => e.event === "sent" && legOf(e.client_order_id) === "entry"),
+    entriesFilled: ids((e) => (e.event === "fill" || e.event === "partial_fill") && legOf(e.client_order_id) === "entry"),
+    refusals: ev
+      .filter((e) => e.event === "rejected")
+      .sort((a, b) => a.seq - b.seq)
+      .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), code: e.reason_code, words: refusalWords(e.reason_code) })),
+  };
+}
+
+export interface FillRow {
+  id: string;
+  time: string;
+  leg: Leg | null;
+  qty: number | null;
+  price: number | null;
+  partial: boolean;
+}
+
+/** Today's fills, oldest first. A fill event carries the order's running quantity and average price. */
+export function fillsToday(events: readonly OrderEvent[], day: string): FillRow[] {
+  return todays(events, day)
+    .filter((e) => e.event === "fill" || e.event === "partial_fill")
+    .sort((a, b) => a.seq - b.seq)
+    .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), qty: e.qty_filled, price: e.avg_price, partial: e.event === "partial_fill" }));
+}
+
+/** The expiry date inside an OCC code (`ROOT` + YYMMDD + C/P + strike), as YYYY-MM-DD, or null. */
+export function occExpiry(occ: string | null): string | null {
+  const m = occ ? /^[A-Z]{1,6}(\d{2})(\d{2})(\d{2})[CP]\d{8}$/.exec(occ) : null;
+  return m ? `20${m[1]}-${m[2]}-${m[3]}` : null;
+}
+
+/**
+ * Execution's expiry-day rules (`risk/limits.py`, H8 and E9), measured back from the session's close: for a 16:00 close
+ * 14:30, 14:45 and 14:55 New York time; a 13:00 half day moves each by three hours.
+ */
+export const EXPIRY_RULES = [
+  { at: beforeClose("16:00", L.optionNoOpenBeforeCloseMin), minutesBeforeClose: L.optionNoOpenBeforeCloseMin, words: "No new openings in a contract that expires today." },
+  { at: beforeClose("16:00", L.optionFlatBeforeCloseMin), minutesBeforeClose: L.optionFlatBeforeCloseMin, words: "Every contract expiring today is flattened from then on." },
+  { at: beforeClose("16:00", L.optionDneBeforeCloseMin), minutesBeforeClose: L.optionDneBeforeCloseMin, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00)." },
+] as const;
+
+export interface PositionFacts {
+  /** The tightest resting stop among the position's stop orders, or null when none is among the working orders. */
+  stop: number | null;
+  /** When the entry first filled, from the order events of the intent that owns this position's stop. */
+  enteredAt: string | null;
+  /** Seconds since then, at `nowMs`. */
+  inTradeS: number | null;
+  /** (entry − stop) × 100 for one contract, or × 1 for a share: the dollars at risk to the stop. */
+  riskUsd: number | null;
+  expiry: string | null;
+}
+
+export function positionFacts(state: EngineState, index: number, events: readonly OrderEvent[], nowMs: number): PositionFacts {
+  const p = state.positions[index];
+  if (!p) return { stop: null, enteredAt: null, inTradeS: null, riskUsd: null, expiry: null };
+  const stops = state.working_orders.filter((o) => o.broker_order_id !== null && p.stop_order_ids.includes(o.broker_order_id) && o.stop_price !== null).map((o) => o.stop_price as number);
+  const long = p.qty > 0;
+  const stop = stops.length ? (long ? Math.max(...stops) : Math.min(...stops)) : null;
+  // The stop's broker id ties the position to its intent; the intent's first entry fill is when the trade began.
+  const intents = new Set(events.filter((e) => e.broker_order_id !== null && p.stop_order_ids.includes(e.broker_order_id)).map((e) => e.intent_id));
+  const entryFills = events.filter((e) => intents.has(e.intent_id) && (e.event === "fill" || e.event === "partial_fill") && legOf(e.client_order_id) === "entry").map((e) => Date.parse(e.ts)).filter(Number.isFinite);
+  const first = entryFills.length ? Math.min(...entryFills) : null;
+  const mult = p.asset_class === "option" ? 100 : 1;
+  const risk = stop !== null && p.avg_price !== null ? (long ? p.avg_price - stop : stop - p.avg_price) * Math.abs(p.qty) * mult : null;
+  return {
+    stop,
+    enteredAt: first === null ? null : new Date(first).toISOString(),
+    inTradeS: first === null ? null : Math.max(0, Math.round((nowMs - first) / 1000)),
+    riskUsd: risk !== null && risk > 0 ? Math.round(risk * 100) / 100 : null,
+    expiry: occExpiry(p.occ),
+  };
+}
+
+/** "1 h 05 min", "12 min", "40 s". */
+export function duration(s: number | null): string {
+  if (s === null) return "—";
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}

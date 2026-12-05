@@ -5,6 +5,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { describeAge } from "@/lib/freshness";
 import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
+import { SOURCES } from "@/lib/sources";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations" };
@@ -35,7 +36,7 @@ export default async function OperationsPage() {
                       <td className="p-2"><StatusBadge s={s.status} /></td>
                       <td className="p-2">{s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : describeAge(s.age_s)}</td>
                       <td className="p-2 font-mono text-xs">{s.version ?? "—"}</td>
-                      <td className="p-2">{s.code ?? "—"}</td>
+                      <td className="p-2">{s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (s.code ?? "—")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -50,7 +51,7 @@ export default async function OperationsPage() {
         {!audit.ok ? (
           <div className="mt-2"><ReadFailed what="Audit log" r={audit} /></div>
         ) : audit.data.rows.length === 0 ? (
-          <div className="mt-2"><NotReported what="Audit log" why="No control action has been recorded." /></div>
+          <div className="mt-2"><NotReported what="Audit log" why="No control action has been recorded." source={SOURCES.audit} /></div>
         ) : (
           <>
             <p className="mt-1 text-sm">Chain over this window: <Badge tone={audit.data.window_ok ? "good" : "bad"}>{audit.data.window_ok ? "Intact" : "Broken"}</Badge> · head entry {audit.data.head.seq}</p>

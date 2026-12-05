@@ -5,14 +5,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { buildFixtures, iso, type Fixtures } from "../fixtures/data.ts";
+import { buildFixtures, intentId, iso, nyDay8, orderEvent, type Fixtures } from "../fixtures/data.ts";
+import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
 const port = Number(process.env.MOCK_API_PORT ?? 8100);
 const keyFile = process.env.MOCK_KEY_FILE ?? "";
 const KEY_ID = "console";
 const STEP_UP = "246810";
-const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "attribution", "replay", "gates", "trades", "health", "sse", "control", "focus", "edition"]);
-const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/attribution": "attribution", "/replay": "replay", "/gates": "gates", "/trades": "trades", "/api/focus": "focus", "/health": "health", "/sse": "sse" };
+const READS = new Set(["snapshot", "orders", "positions", "audit", "tca", "drift", "attribution", "replay", "gates", "trades", "health", "sse", "control", "focus", "edition", "readiness"]);
+const READ_OF: Record<string, string> = { "/control/state": "control", "/orders": "orders", "/positions": "positions", "/audit": "audit", "/tca": "tca", "/drift": "drift", "/attribution": "attribution", "/replay": "replay", "/gates": "gates", "/trades": "trades", "/api/focus": "focus", "/health": "health", "/sse": "sse", "/readiness": "readiness" };
 
 let key = "";
 try {
@@ -22,7 +23,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -100,6 +101,49 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
+  if (scenario === "options_trade") {
+    // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
+    const now2 = Date.now();
+    const id = intentId("options_clone", now2, 0x77);
+    const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
+    const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
+    st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"] }];
+    st.working_orders = [{ client_order_id: `${id}-p1`, broker_order_id: "b-ostop", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 0.8, broker_status: "new" }];
+    const at = now2 - 30 * 60_000;
+    const ev = (seq: number, o: Record<string, unknown>) => orderEvent("options_clone", at + seq * 1000, 900 + seq, 0x77, { intent_id: id, ...o });
+    const add = [
+      ev(1, { event: "intent_received", client_order_id: null }),
+      ev(2, { event: "rejected", client_order_id: `${id}-e1`, reason_code: "SIZE_ZERO" }),
+      ev(3, { event: "sent", client_order_id: `${id}-e2`, broker_order_id: "b-oe" }),
+      ev(4, { event: "fill", client_order_id: `${id}-e2`, broker_order_id: "b-oe", broker_status: "filled", qty_filled: 1, avg_price: 1.1 }),
+      ev(5, { event: "protected", client_order_id: `${id}-p1`, broker_order_id: "b-ostop" }),
+    ];
+    f.orders.unshift(...add.reverse().map((event, i) => ({ id: 5000 - i, event })));
+  }
+  if (scenario === "first_live") {
+    // What production looked like on the day of the audit: the clone alone in control, not armed, nothing sent yet.
+    const c = f.control as { arms: Record<string, unknown>[]; kill: { engines: Record<string, unknown> } };
+    c.arms = [{ account_ref: "live-main", armed: false, record: null, seq: null }];
+    c.kill.engines = { options_clone: { state: null, unreadable: false, source: null } };
+    f.snapshots = {};
+    f.orders = [];
+    const h = f.health as { status: string; services: Record<string, unknown>[] };
+    h.status = "down";
+    h.services = [
+      { service: "execution", status: "down", code: "NEVER_REPORTED", expected: true, age_s: null, version: null },
+      {
+        ...h.services[1]!,
+        status: "degraded",
+        code: "CALENDAR_UNREACHABLE",
+        checks: ((h.services[1]!.checks as { name: string }[]) ?? []).map((c) => (c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_UNREACHABLE" } : c)),
+      },
+    ];
+    for (const k of Object.keys(f.reports) as (keyof Fixtures["reports"])[]) f.reports[k] = [];
+    (f.trades as { trades: unknown[]; open: number; unpriced: number }).trades = [];
+    (f.trades as { open: number }).open = 0;
+    (f.trades as { unpriced: number }).unpriced = 0;
+    (f.audit as { rows: unknown[] }).rows = [];
+  }
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
     (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });
@@ -146,6 +190,19 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     target.state = doc.state;
     for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
+  }
+  if (action === "kill_clear") {
+    if (typeof doc.reason_code !== "string" || !/^[A-Z0-9_]{2,32}$/.test(doc.reason_code)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
+    if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    const lowered = doc.lower_to === 1 || doc.lower_to === 2 ? doc.lower_to : null;
+    target.state = lowered;
+    return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
+  }
+  if (action === "close_delivery") {
+    if (doc.engine !== "execution" && !ctl.kill.engines[String(doc.engine)]) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    if (typeof doc.symbol_ref !== "string" || !(typeof doc.qty === "number" && doc.qty > 0)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    return send(res, 200, { record: { type: "close_delivery", engine: doc.engine }, audit: entry() });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }
@@ -205,7 +262,12 @@ const server = createServer((req, res) => {
       if (!url.searchParams.get("since")?.match(/(Z|[+-]\d\d:\d\d)$/)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
       return send(res, 200, f.trades);
     }
-    if (path === "/api/focus") return send(res, 200, f.focus);
+    if (path === "/api/focus") return scenario === "first_live" ? send(res, 404, { error: "NO_EDITION", codes: ["NO_EDITION"] }) : send(res, 200, f.focus);
+    if (path === "/readiness") {
+      // The real api has no such route yet: a 404, as FastAPI answers an unknown path. One scenario serves a copy.
+      if (scenario !== "readiness_api") return send(res, 404, { detail: "Not Found" });
+      return send(res, 200, { ...committedReadiness, as_of: "2026-12-06" });
+    }
     if (path.startsWith("/api/edition/")) {
       const day = path.slice("/api/edition/".length);
       return day === (f.edition as { session: string }).session ? send(res, 200, f.edition) : send(res, 404, { error: "NO_EDITION", codes: ["NO_EDITION"] });

@@ -1,0 +1,199 @@
+{
+  "schema": "quantdesk/readiness@1",
+  "as_of": "2026-12-05",
+  "capital_usd": 500,
+  "first_engine": "options_clone",
+  "phases": [
+    {
+      "id": "P0",
+      "name": "Foundation",
+      "status": "done",
+      "owner": "agents",
+      "next": "Owner: add the required ci check, two reviews on core and execution, and protection on main (rulesets).",
+      "evidence": "quantdesk-infra docs/handover/README.md; readiness audit 2026-12-05",
+      "date": "2026-11-29"
+    },
+    {
+      "id": "P1",
+      "name": "Platform",
+      "status": "done",
+      "owner": "owner",
+      "next": "None. Acceptance checks A1 to A4 passed.",
+      "evidence": "quantdesk-infra docs/runbooks/p1-record.md",
+      "date": "2026-12-05"
+    },
+    {
+      "id": "P2",
+      "name": "Market data",
+      "status": "not_started",
+      "owner": "agents",
+      "next": "On the next weekday, call the quote and option-quote routes from inside the network and log entitlement, streams, tape and any 429; then five such sessions.",
+      "evidence": "readiness audit 2026-12-05, section 5",
+      "date": null
+    },
+    {
+      "id": "P3",
+      "name": "Clone readiness",
+      "status": "in_progress",
+      "owner": "agents",
+      "next": "Accept or amend the proposed research records, then run the clone's replay parity (QD-EXP-0002) on 2026-12-18.",
+      "evidence": "p3-result.md; clone review closed",
+      "date": null
+    },
+    {
+      "id": "P4",
+      "name": "Lab experiments",
+      "status": "not_started",
+      "owner": "owner",
+      "next": "Register and run the four option experiments in trading-lab-research: stop rest-and-trigger, kill-3 flatten drill, 404-lag, fill-vs-model slippage.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "P5",
+      "name": "Go-live",
+      "status": "not_started",
+      "owner": "owner",
+      "next": "Ask the broker's support for options Level 2 now; then every checklist item below, then one contract, one session.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "P6",
+      "name": "Scale-up",
+      "status": "not_started",
+      "owner": "owner",
+      "next": "Budget steps by the pre-registered evidence gate, after ten clean sessions.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "P7",
+      "name": "Gap Hunter",
+      "status": "next_phase",
+      "owner": "owner",
+      "next": "Its own readiness phase, same shape, after the clone has a live record.",
+      "evidence": null,
+      "date": null
+    }
+  ],
+  "checklist": [
+    {
+      "id": "phases",
+      "item": "P0 to P4 passed.",
+      "status": "open",
+      "owner": "agents and owner",
+      "next": "Finish P2, P3 and P4 above.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "reconcile_dry_run",
+      "item": "End-of-day broker reconciliation green on a dry run against the empty live account.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Open and fund the live account, then run execution's end-of-day job against it.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "restore_test",
+      "item": "Restore test passed.",
+      "status": "partial",
+      "owner": "owner",
+      "next": "Re-run on the host with real journals before arming; only the owner ticks it.",
+      "evidence": "P1 acceptance A2 passed",
+      "date": "2026-12-05"
+    },
+    {
+      "id": "dead_man",
+      "item": "The off-host dead-man page verified.",
+      "status": "partial",
+      "owner": "owner",
+      "next": "After execution deploys, stop it outside a session and receive its page; only the owner ticks it.",
+      "evidence": "P1 acceptance A3 passed (drill check only)",
+      "date": "2026-12-05"
+    },
+    {
+      "id": "flatten_runbook",
+      "item": "The broker-app flatten runbook is on the owner's phone.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Save kill-and-flatten.md, section Manual fallback, on the phone and walk it once with the app open.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "evidence_gate",
+      "item": "The strategy's own evidence gate is met (owner-chosen, pre-registered).",
+      "status": "open",
+      "owner": "owner",
+      "next": "Name the metric, sample and threshold in quantdesk-research (QD-DEC-0002 template) and set the first measurement date.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "dollar_limits",
+      "item": "Dollar limits set.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Decide the arming record's budget and per-trade, per-day and per-week dollars for US$500, set the api's ceilings (0 today), and decide whether the 25% equity fraction stays (review finding C8).",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "broker_answers",
+      "item": "The broker's support answers received.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Send support the twelve open live-account questions (execution and clone reviews).",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "tax_legal",
+      "item": "The owner's tax and legal check done.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Book the owner's own advisers.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "options_level_2",
+      "item": "Options Level 2 granted on the live account.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Ask support early: a refusal changes the phase order.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "first_stop_seen",
+      "item": "First live contract's stop seen resting at the broker, within the same minute, before any second contract.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Watch Options, Positions, on day one.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "dne_confirmed",
+      "item": "Do-not-exercise confirmed on the real account (API or support).",
+      "status": "open",
+      "owner": "owner",
+      "next": "Ask support, or test once on the live account before an expiry day.",
+      "evidence": null,
+      "date": null
+    },
+    {
+      "id": "gate_registered",
+      "item": "The clone's evidence gate pre-registered and its first measurement date set.",
+      "status": "open",
+      "owner": "owner",
+      "next": "Same record as the evidence-gate item above.",
+      "evidence": null,
+      "date": null
+    }
+  ]
+}

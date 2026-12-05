@@ -5,6 +5,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { num, words } from "@/lib/format";
 import { label } from "@/lib/safety";
 import { readReports, type ReportKind } from "@/lib/reads";
+import { SOURCES } from "@/lib/sources";
 import type { Report } from "@/lib/types";
 
 /** The newest report of each engine. */
@@ -75,9 +76,9 @@ export async function ReportPage({ kind, title, intro }: { kind: ReportKind; tit
     <>
       <PageTitle title={title} />
       <p className="text-muted-foreground text-sm">{intro}</p>
-      {!r.ok ? <ReadFailed what={title} r={r} /> : null}
+      {!r.ok ? <ReadFailed what={title} r={r} source={SOURCES[kind]} /> : null}
       {r.ok ? <Skipped n={r.data.skipped} /> : null}
-      {r.ok && newest.length === 0 ? <NotReported what={title} why="No report has been sent to the api yet." /> : null}
+      {r.ok && newest.length === 0 ? <NotReported what={title} why="No report has been sent to the api yet." source={SOURCES[kind]} last={null} /> : null}
       {newest.map(([engine, rep]) => (
         <ReportCard key={engine} engine={engine} report={rep} title={title} />
       ))}

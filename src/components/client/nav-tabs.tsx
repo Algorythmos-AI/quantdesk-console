@@ -7,9 +7,11 @@ import { cn } from "@/lib/utils";
 
 export const NAV = [
   { href: "/", label: "Today" },
-  { href: "/live", label: "Live" },
-  { href: "/gap-hunter", label: "Gap Hunter" },
   { href: "/options", label: "Options" },
+  { href: "/live", label: "Live" },
+  { href: "/risk", label: "Risk" },
+  { href: "/calendar", label: "Calendar" },
+  { href: "/readiness", label: "Readiness" },
   { href: "/trades", label: "Trades" },
   { href: "/tca", label: "TCA" },
   { href: "/drift", label: "Drift" },
@@ -17,6 +19,8 @@ export const NAV = [
   { href: "/operations", label: "Operations" },
   { href: "/host", label: "Host" },
   { href: "/engineering", label: "Engineering" },
+  // Not deployed in this phase (plan revision 5): last, and labelled so.
+  { href: "/gap-hunter", label: "Gap Hunter (next phase)" },
 ] as const;
 
 /** The one section a path belongs to: the home page exactly, otherwise the longest section the path is under. */

@@ -1,6 +1,6 @@
 import { MACHINE_HEADERS } from "./sign";
 
-export const CONTROL_ACTIONS = ["arm", "disarm", "kill", "kill_clear"] as const;
+export const CONTROL_ACTIONS = ["arm", "disarm", "kill", "kill_clear", "close_delivery"] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 export const CONTROL_MARK_HEADER = "x-qd-console";
 export const MAX_CONTROL_BODY = 16_384;

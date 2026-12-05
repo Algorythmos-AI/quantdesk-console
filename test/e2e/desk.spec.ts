@@ -99,7 +99,7 @@ test.describe("options: the clone's focus and its edition", () => {
     await scenario("no_edition");
     await page.goto("/options");
     await expect(page.getByTestId("focus")).toContainText("From another session");
-    await expect(page.getByTestId("not-reported")).toContainText("no edition for this session");
+    await expect(page.getByTestId("focus").getByTestId("not-reported")).toContainText("no edition for this session");
   });
 });
 

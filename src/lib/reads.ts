@@ -1,6 +1,7 @@
 import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
+import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
 import type { AuditRow, ControlState, Counted, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
@@ -218,4 +219,21 @@ export async function readReadiness(): Promise<Readiness> {
   const r = await apiGet("/readyz");
   if (r.ok) return "ready";
   return r.status === 503 ? "not_ready" : "unknown";
+}
+
+/**
+ * The live-readiness checklist: the api's `GET /readiness` when it serves one that fits, else the committed copy in
+ * `src/data/readiness.json`. `source` says which, so the page can name it. A failed api read that is not a plain 404 is
+ * also named, since the committed copy may then be older than what the api holds.
+ */
+export interface ReadinessRead {
+  doc: ReadinessDoc | null;
+  source: "api" | "committed";
+  /** Why the api's copy was not used, when that was a failure and not "the route does not exist yet". */
+  apiReason: string | null;
+}
+export async function readReadinessDoc(): Promise<ReadinessRead> {
+  const r = await read("/readiness", undefined, parseReadiness);
+  if (r.ok) return { doc: r.data, source: "api", apiReason: null };
+  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason === "not_found" ? null : r.reason };
 }
