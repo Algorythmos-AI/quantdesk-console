@@ -8,8 +8,10 @@ kill 1/2/3, disarm and arm (with a one-time step-up code) to the api, which veri
 | Page | Shows |
 |---|---|
 | `/` Today | Safety tiles (arming and expiry, root kill, per-engine kill, latches): three states, never colour alone, never "all clear" while a source is late, unknown or in dispute. Owner controls. |
-| `/live` | Armed limits, budgets used and left, latches, positions with a "protected at broker" badge, working orders, reconcile state, service levels. Owner controls. |
-| `/gap-hunter`, `/options` | The engine's now-state sentence and freshness badge, today's timeline, positions as an R ladder, the protection-record strip toward go-live. |
+| `/options` | The first live engine. Now (arming, kill, entries-off codes, heartbeat), today's decisions (intents, entries, refusals in words), positions (protected at broker, stop, time in trade, risk to the stop), fills and TCA, an expiry-day banner when a held contract expires today, focus names and the edition, the protection record. |
+| `/live` | The arming record's four dollar limits and the engine budgets, what US$500 means for one contract (`src/lib/capital.ts`), budgets used and left, latches, positions with a "protected at broker" badge, working orders, reconcile state, service levels. Owner controls. |
+| `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one, else the committed `src/data/readiness.json`, which the owner updates by pull request. The one source that is not the api. |
+| `/gap-hunter` | Labelled next phase. While the api holds no kill file, snapshot or order event for it, a calm "not deployed in this phase" page; otherwise the full engine page (now-state, timeline, R ladder, protection record). |
 | `/trades` | Booked trades as an R curve with drawdown shading and R bars. Nothing under 2 trades, no symbol. |
 | `/tca`, `/drift`, `/research` | The api's research reports. |
 | `/operations` | Health and deployed version per app, the control audit log and its chain. |
@@ -45,5 +47,6 @@ deployed by digest with `qd-deploy console <digest>`. It needs `QD_API_URL` and 
 
 ## What it never does
 
-It never places an order, never holds a broker key, never reads a database, never shows data from anywhere but the api, and never
+It never places an order, never holds a broker key, never reads a database, never shows data from anywhere but the api (the committed
+readiness checklist and the capital constants excepted, and labelled so on the page), and never
 shows "ok" for something it could not read.

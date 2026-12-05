@@ -4,6 +4,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { rMult } from "@/lib/format";
 import { drawableCurve, MIN_TRADES } from "@/lib/r-curve";
 import { readTrades } from "@/lib/reads";
+import { SOURCES } from "@/lib/sources";
 import { tradesFromApi } from "@/lib/trades";
 
 export const dynamic = "force-dynamic";
@@ -22,13 +23,13 @@ export default async function TradesPage() {
       <p className="text-muted-foreground text-sm">
         Booked trades of the last {DAYS_BACK} days, in R. No symbol is drawn, and nothing is drawn under {MIN_TRADES} trades.
       </p>
-      {!t.ok ? <ReadFailed what="Trades" r={t} /> : null}
+      {!t.ok ? <ReadFailed what="Trades" r={t} source={SOURCES.trades} /> : null}
       {t.ok ? (
         <p className="text-sm" data-testid="trade-counts">
           {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R)
         </p>
       ) : null}
-      {t.ok && trades.length === 0 ? <NotReported what="Trades" why="No trade has closed in this window." /> : null}
+      {t.ok && trades.length === 0 ? <NotReported what="Trades" why={`No trade has closed in the last ${DAYS_BACK} days.`} source={SOURCES.trades} /> : null}
       {t.ok && trades.length > 0 && !curve ? <NotReported what="R curve" why={`Only ${priced} booked ${priced === 1 ? "trade has" : "trades have"} an R: a curve needs at least ${MIN_TRADES}.`} /> : null}
       {curve ? (
         <>

@@ -1,0 +1,106 @@
+/**
+ * Where each thing the console draws comes from, and which phase of the plan delivers it. Every empty state names its
+ * source here, so "not reported" always says who has not sent what, and when that is expected.
+ *
+ * The phases are the plan's (revision 5, `quantdesk-infra/docs/handover/plan-rev5-clone-first.md`): P2 market data on the
+ * host, P5 go-live (execution and the Options Clone deployed and armed by the owner), P7 Gap Hunter's own phase. The
+ * owner updates these words by pull request when a phase moves.
+ */
+export interface Source {
+  /** What is missing, as a noun phrase. */
+  what: string;
+  /** Who sends it to the api. */
+  sender: string;
+  /** When it is expected to start arriving. */
+  phase: string;
+}
+
+export const SOURCES = {
+  snapshot_options_clone: {
+    what: "the Options Clone's desk snapshot",
+    sender: "execution, every few seconds while it runs",
+    phase: "P5 go-live, when execution and the clone are deployed",
+  },
+  snapshot_gap_hunter: {
+    what: "Gap Hunter's desk snapshot",
+    sender: "execution",
+    phase: "P7, Gap Hunter's own phase after the clone has a live record",
+  },
+  orders: {
+    what: "order events",
+    sender: "execution's journal",
+    phase: "P5 go-live, with the first intent the engine sends",
+  },
+  focus: {
+    what: "the after-close options edition (focus names and levels)",
+    sender: "the after-close cloud routines (their second send target)",
+    phase: "once the owner gives the routines an api key and an ingest route (pending in the P1 record)",
+  },
+  tca: {
+    what: "execution-quality (TCA) reports",
+    sender: "quantdesk-research",
+    phase: "after the first live session (P5), one report per session",
+  },
+  drift: {
+    what: "drift reports",
+    sender: "quantdesk-research",
+    phase: "after the first live session (P5)",
+  },
+  attribution: {
+    what: "P&L attribution reports",
+    sender: "quantdesk-research",
+    phase: "after the first live session (P5)",
+  },
+  replay: {
+    what: "replay-parity reports",
+    sender: "quantdesk-research",
+    phase: "P3, once 20 comparable sessions exist (about 2026-12-18 for the clone)",
+  },
+  gates: {
+    what: "evidence-gate reports",
+    sender: "quantdesk-research",
+    phase: "when the clone's evidence gate is pre-registered and first measured",
+  },
+  trades: {
+    what: "booked trades",
+    sender: "execution's fills",
+    phase: "P5 go-live, after the first closed trade",
+  },
+  audit: {
+    what: "control audit entries",
+    sender: "the api, on every owner arm, disarm or kill",
+    phase: "the first owner control action",
+  },
+  execution: {
+    what: "execution's heartbeat",
+    sender: "execution",
+    phase: "P5 go-live (execution is not deployed before then)",
+  },
+  "market-data": {
+    what: "market-data's heartbeat",
+    sender: "market-data",
+    phase: "P2 market data (deployed at the end of P1)",
+  },
+  reconcile: {
+    what: "the broker reconcile check",
+    sender: "execution's heartbeat",
+    phase: "P5 go-live; a dry run against the empty live account comes first",
+  },
+} as const satisfies Record<string, Source>;
+
+export type SourceKey = keyof typeof SOURCES;
+
+/** "Sent by X; expected from Y." */
+export function sourceWords(s: Source): string {
+  return `Sent by ${s.sender}; expected from ${s.phase}.`;
+}
+
+/** The source behind an engine's snapshot. */
+export function snapshotSource(engine: string): Source {
+  return engine === "gap_hunter" ? SOURCES.snapshot_gap_hunter : engine === "options_clone" ? SOURCES.snapshot_options_clone : { what: `the ${engine} snapshot`, sender: "execution", phase: "that engine's own phase" };
+}
+
+/** The source behind a service's heartbeat. */
+export function serviceSource(service: string): Source | null {
+  return service === "execution" ? SOURCES.execution : service === "market-data" ? SOURCES["market-data"] : null;
+}

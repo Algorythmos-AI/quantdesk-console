@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ProtectionRecord, TimelineList } from "@/components/desk-parts";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, Skipped } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
@@ -7,18 +9,26 @@ import { freshnessOf } from "@/lib/freshness";
 import { num, price, rMult } from "@/lib/format";
 import { hero, ladder, timeline } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
-import { notCleanWords, progressView } from "@/lib/progress-strip";
-import { readOrders } from "@/lib/reads";
+import { readOrders, readSnapshot } from "@/lib/reads";
 import { deskSafety } from "@/lib/safety-input";
 import { label } from "@/lib/safety";
+import { snapshotSource, SOURCES } from "@/lib/sources";
 
 const ORDER_LIMIT = 500;
 
-/** One engine's page: what it is doing now, how fresh that is, its day, its positions in R, and its protection record. */
-export async function EnginePage({ engine, extra }: { engine: string; extra?: React.ReactNode }) {
+/**
+ * One engine's page: what it is doing now, how fresh that is, its day, its positions in R, and its protection record.
+ *
+ * `nextPhase` marks an engine that is not deployed in this phase. Its page is calm (no alarm for data that is not
+ * expected) only while the api confirms there is nothing to show: control does not list the engine, the snapshot read
+ * answers "none" and no order event exists. Anything else draws the full page with its real states (#707).
+ */
+export async function EnginePage({ engine, extra, nextPhase }: { engine: string; extra?: React.ReactNode; nextPhase?: string }) {
   const [d, orders] = await Promise.all([loadDesk(), readOrders(engine, ORDER_LIMIT)]);
   const view = deskSafety(d);
-  const r = d.snapshots[engine];
+  // An engine the control state does not list is not in the desk's reads: ask for its snapshot directly, so "none" is
+  // the api's answer and never an assumption.
+  const r = d.snapshots[engine] ?? (await readSnapshot(engine));
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
   const killRoot = d.control.ok ? d.control.data.kill.root.state !== null || d.control.data.kill.root.unreadable : null;
   const ef = d.control.ok ? d.control.data.kill.engines[engine] : undefined;
@@ -27,39 +37,59 @@ export async function EnginePage({ engine, extra }: { engine: string; extra?: Re
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   const today = nyDate(d.now.getTime());
   const rows = orders.ok ? timeline(orders.data.rows, today) : [];
-  const progress = orders.ok ? progressView(orders.data.rows, undefined, orders.data.rows.length + orders.data.skipped >= ORDER_LIMIT) : null;
+  const src = snapshotSource(engine);
+  const dormant =
+    nextPhase !== undefined &&
+    d.control.ok &&
+    !(engine in d.control.data.kill.engines) &&
+    !r.ok &&
+    r.reason === "not_found" &&
+    orders.ok &&
+    orders.data.rows.length === 0 &&
+    orders.data.skipped === 0;
+  if (dormant) {
+    return (
+      <>
+        <PageTitle title={label(engine)}>
+          <Badge tone="neutral">Next phase</Badge>
+        </PageTitle>
+        <Card aria-labelledby="next-h" data-testid="next-phase">
+          <CardTitle id="next-h">Not deployed in this phase</CardTitle>
+          <p className="mt-2 text-sm">{nextPhase}</p>
+          <p className="text-muted-foreground mt-2 text-sm">
+            Nothing is expected from it yet, so nothing here is a fault: the api lists no kill file, no snapshot and no order event for it. If any of those
+            arrives, this page shows the engine in full. Phase status is on <Link href="/readiness" className="text-primary underline">Readiness</Link>.
+          </p>
+        </Card>
+      </>
+    );
+  }
   return (
     <>
       <PageTitle title={label(engine)}>
-        <FreshBadge f={f} />
+        <span className="flex flex-wrap items-center gap-2">
+          {nextPhase ? <Badge tone="neutral">Next phase</Badge> : null}
+          <FreshBadge f={f} />
+        </span>
       </PageTitle>
       <Card aria-labelledby="now-h" data-testid="now-state">
         <CardTitle id="now-h">Now</CardTitle>
         <p className="mt-2 flex flex-wrap items-center gap-2">
-          <Badge tone={h.tone} unknown={h.word === "Not sent"}>{h.word}</Badge>
+          <Badge tone={h.tone} unknown={h.word === "No snapshot yet"}>{h.word}</Badge>
           <span className="text-sm">{h.line}</span>
         </p>
-        {r && !r.ok ? <div className="mt-2"><ReadFailed what="Snapshot" r={r} /></div> : null}
+        {r && !r.ok ? <div className="mt-2"><ReadFailed what="Snapshot" r={r} source={src} /></div> : null}
         {r && r.ok ? <Skipped n={r.data.skipped} /> : null}
       </Card>
 
       <Card aria-labelledby="day-h">
         <CardTitle id="day-h">Today, New York time</CardTitle>
         {!orders.ok ? (
-          <div className="mt-2"><ReadFailed what="Order events" r={orders} /></div>
+          <div className="mt-2"><ReadFailed what="Order events" r={orders} source={SOURCES.orders} /></div>
         ) : rows.length === 0 ? (
           <p className="text-muted-foreground mt-2 text-sm">No order event today.</p>
         ) : (
-          <ol className="mt-2 space-y-1" data-testid="timeline">
-            {rows.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <time className="text-muted-foreground font-mono text-xs tabular-nums">{t.time}</time>
-                <Badge tone={t.tone}>{t.words}</Badge>
-                {t.code ? <span className="text-muted-foreground text-xs">{t.code}</span> : null}
-                {t.qty ? <span className="text-xs tabular-nums">qty {num(t.qty)}</span> : null}
-              </li>
-            ))}
-          </ol>
+          <TimelineList rows={rows} />
         )}
         {orders.ok ? <Skipped n={orders.data.skipped} /> : null}
       </Card>
@@ -67,7 +97,7 @@ export async function EnginePage({ engine, extra }: { engine: string; extra?: Re
       <Card aria-labelledby="ladder-h">
         <CardTitle id="ladder-h">Positions in R</CardTitle>
         {!snap ? (
-          <div className="mt-2"><NotReported what="Positions" why="There is no snapshot to read them from." /></div>
+          <div className="mt-2"><NotReported what="Positions" why="There is no snapshot to read them from." source={src} /></div>
         ) : snap.state.positions.length === 0 ? (
           <p className="text-muted-foreground mt-2 text-sm">No open position.</p>
         ) : (
@@ -96,31 +126,7 @@ export async function EnginePage({ engine, extra }: { engine: string; extra?: Re
         )}
       </Card>
 
-      <Card aria-labelledby="prog-h" data-testid="progress-strip">
-        <CardTitle id="prog-h">Protection record toward go-live</CardTitle>
-        {!progress ? (
-          <div className="mt-2"><ReadFailed what="Protection record" r={orders.ok ? { ok: false, reason: "invalid" } : orders} /></div>
-        ) : (
-          <>
-            <p className="mt-1 text-sm">
-              <strong>{progress.clean}</strong> of {progress.needed} clean sessions in a row.
-            </p>
-            <p className="text-muted-foreground text-xs">
-              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip.
-            </p>
-            <ol className="mt-2 flex flex-wrap gap-2" aria-label="Recent sessions, oldest first">
-              {progress.marks.slice(-progress.needed).map((m) => (
-                <li key={m.session} className="border-border rounded-md border p-2 text-xs">
-                  <p className="font-mono tabular-nums">{m.session}</p>
-                  <Badge tone={m.mark === "clean" ? "good" : "bad"}>{m.mark === "clean" ? "Clean" : "Not clean"}</Badge>
-                  {m.reasons.map((x) => <p key={x} className="text-muted-foreground mt-1">{notCleanWords(x)}</p>)}
-                </li>
-              ))}
-              {progress.marks.length === 0 ? <li className="text-muted-foreground text-sm">No session recorded yet.</li> : null}
-            </ol>
-          </>
-        )}
-      </Card>
+      <ProtectionRecord orders={orders} limit={ORDER_LIMIT} />
       {extra}
       <SafetyPanel view={view} />
     </>

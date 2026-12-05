@@ -35,8 +35,8 @@ describe("freshness", () => {
 });
 
 describe("now-state sentence", () => {
-  it("says not sent with no snapshot, and a late snapshot first", () => {
-    expect(hero({ snapshot: null, killRoot: null, killEngine: null }).word).toBe("Not sent");
+  it("says there is no snapshot yet, and a late snapshot first", () => {
+    expect(hero({ snapshot: null, killRoot: null, killEngine: null }).word).toBe("No snapshot yet");
     expect(hero({ snapshot: snapRow("gap_hunter", { stale: true, age_s: 100 }), killRoot: false, killEngine: false }).word).toBe("Snapshot late");
   });
   it("reads a kill, a latch, an unprotected position, a trade, flat", () => {

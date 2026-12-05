@@ -1,4 +1,5 @@
 import { ControlBar } from "@/components/client/control-bar";
+import { ProtectedBadge } from "@/components/desk-parts";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
@@ -8,11 +9,39 @@ import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { label } from "@/lib/safety";
 import { accountsOf, deskSafety } from "@/lib/safety-input";
+import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
+import { snapshotSource, SOURCES } from "@/lib/sources";
+import type { ArmRecord } from "@/lib/types";
 import type { SnapshotRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
+
+/** The arming record's dollar limits: per trade, per day, per week and gross, and each engine's budget. */
+function Limits({ rec }: { rec: ArmRecord }) {
+  const rows: [string, string][] = [
+    ["Most lost on one trade", usd(rec.per_trade_max_loss_usd)],
+    ["Most lost in a day", usd(rec.per_day_max_loss_usd)],
+    ["Most lost in a week", usd(rec.per_week_max_loss_usd)],
+    ["Most gross exposure", usd(rec.max_gross_usd)],
+  ];
+  return (
+    <>
+      <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="dollar-limits">
+        {rows.map(([k, v]) => (
+          <div key={k} className="border-border rounded-md border p-2">
+            <dt className="text-muted-foreground text-xs">{k}</dt>
+            <dd className="font-semibold tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-muted-foreground mt-2">
+        Budgets: {rec.budgets.map((b) => `${label(b.engine)} ${usd(b.usd)}`).join(", ")}; most positions at once {num(rec.max_positions)}.
+      </p>
+    </>
+  );
+}
 
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
@@ -42,19 +71,38 @@ export default async function LivePage() {
       <ControlBar accounts={accountsOf(d)} engines={d.engines} />
 
       <Card aria-labelledby="limits-h">
-        <CardTitle id="limits-h">Armed limits (dollar latches)</CardTitle>
+        <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
         {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
-        {arm.map((a) => (
-          <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
-            <p className="font-medium">{a.account_ref}: {a.armed && a.record ? <>armed until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></> : "not armed"}</p>
-            {a.armed && a.record ? (
-              <ul className="text-muted-foreground list-disc pl-5">
-                <li>Most lost on one trade {usd(a.record.per_trade_max_loss_usd)}, in a day {usd(a.record.per_day_max_loss_usd)}, in a week {usd(a.record.per_week_max_loss_usd)}</li>
-                <li>Most gross exposure {usd(a.record.max_gross_usd)}; most positions {num(a.record.max_positions)}</li>
-              </ul>
-            ) : null}
-          </div>
-        ))}
+        {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
+        {arm.map((a) => {
+          const live = a.armed && a.record !== null && Date.parse(a.record.expires_at) > d.now.getTime();
+          return (
+            <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
+              <p className="flex flex-wrap items-center gap-2 font-medium">
+                {a.account_ref}
+                {live && a.record ? <><Badge tone="info">Armed</Badge><span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : <Badge tone="neutral">Not armed</Badge>}
+              </p>
+              {a.record ? (
+                <>
+                  {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
+                  <Limits rec={a.record} />
+                </>
+              ) : (
+                <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
+              )}
+            </div>
+          );
+        })}
+      </Card>
+
+      <Card aria-labelledby="cap-h" data-testid="capital-note">
+        <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+          <li>Day one is {DAY_ONE_CONTRACTS} contract, armed for one session.</li>
+          <li>One entry may commit at most {Math.round(EQUITY_FRACTION * 100)}% of equity: {usd(MAX_ENTRY_USD)}. One contract is 100 × its ask, so the gateway sizes a contract only when its ask is <strong>{usd(MAX_ASK_USD)} or less</strong>; a dearer one is refused with SIZE_ZERO.</li>
+          <li>Under US$2,000 of equity the broker gives 1x buying power and no shorting.</li>
+        </ul>
+        <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
       </Card>
 
       {d.engines.map((e) => {
@@ -64,9 +112,9 @@ export default async function LivePage() {
           <Card key={e} aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
             <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
             {!r || !r.ok ? (
-              <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} /></div>
+              <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
             ) : !snap ? (
-              <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." /></div>
+              <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
             ) : (
               <EnginePanel snap={snap} />
             )}
@@ -77,11 +125,11 @@ export default async function LivePage() {
       <Card aria-labelledby="rec-h">
         <CardTitle id="rec-h">Reconcile</CardTitle>
         {!d.health.ok ? (
-          <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} /></div>
+          <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
         ) : !exec ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." /></div>
+          <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
         ) : !reconcile ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." /></div>
+          <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
         ) : (
           <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
         )}
@@ -123,15 +171,7 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
                     <td className="p-2">
-                      {stale ? (
-                        <Badge tone="warn" unknown>Unknown, snapshot late</Badge>
-                      ) : p.protected_at_broker && p.stop_order_ids.length === 0 ? (
-                        <Badge tone="warn" unknown>Unknown, no stop id</Badge>
-                      ) : p.protected_at_broker ? (
-                        <Badge tone="good">Protected · {p.stop_order_ids.length} stop{p.stop_order_ids.length === 1 ? "" : "s"}</Badge>
-                      ) : (
-                        <Badge tone="bad">Not protected</Badge>
-                      )}
+                      <ProtectedBadge p={p} stale={stale} />
                     </td>
                   </tr>
                 ))}
