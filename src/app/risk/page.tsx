@@ -31,6 +31,8 @@ export default async function RiskPage() {
   const openPositions = known.reduce((a, x) => a + x.snap!.state.positions.length, 0);
   const usedGross = known.reduce((a, x) => a + x.snap!.state.used_usd, 0);
   const allKnown = known.length === snaps.length && snaps.length > 0;
+  // Gross and the broker's position count are account-wide: the newest snapshot that carries them speaks for the account.
+  const acct = known.map((x) => x.snap!).sort((a, b) => a.age_s - b.age_s).map((s) => s.account).find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);
   return (
     <>
       <PageTitle title="Risk" />
@@ -54,7 +56,8 @@ export default async function RiskPage() {
                 Committed by the engines (held and working entries): {allKnown ? <strong className="tabular-nums">{usd(usedGross)}</strong> : <Badge tone="warn" unknown>not known</Badge>}.
               </li>
               <li>
-                Gross exposure as execution counts it (every position at the broker, at its entry price): <Badge tone="neutral" unknown>Not in snapshot</Badge> against a limit of {usd(live.record.max_gross_usd)}.
+                Gross exposure as execution counts it (every position at the broker, at its entry price): {acct?.grossUsd != null ? <strong className="tabular-nums">{usd(acct.grossUsd)}</strong> : <Badge tone="neutral" unknown>Not in snapshot</Badge>} against a limit of {usd(live.record.max_gross_usd)}
+                {acct?.brokerPositionCount != null ? <>, over <strong className="tabular-nums">{acct.brokerPositionCount}</strong> position{acct.brokerPositionCount === 1 ? "" : "s"} at the broker</> : null}.
               </li>
             </ul>
             {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing: a total over some engines would read as more room than there is.</p> : null}

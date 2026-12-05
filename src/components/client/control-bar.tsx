@@ -12,9 +12,20 @@ import { usd } from "@/lib/format";
  * audit entry it wrote (or the fact that it could not), is shown as it came. Arming has no default dollar figure: the
  * owner types every one, sees them again in the confirm step, and must give the one-time step-up code.
  */
+/** A delivery as the api lists it (`GET /deliveries`): an id, never a symbol. */
+export interface DeliveryItem {
+  id: string;
+  qty: number;
+  kind: "exercise" | "assignment" | null;
+  date: string;
+  closed: boolean;
+}
+
 export interface ControlBarProps {
   accounts: string[];
   engines: string[];
+  /** null: the list could not be read, or the snapshot does not carry it; the dialog then takes a typed id. */
+  deliveries?: DeliveryItem[] | null;
 }
 
 type Pending =
@@ -58,7 +69,7 @@ function describe(action: string, status: number, body: unknown): Outcome {
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 
-export function ControlBar({ accounts, engines }: ControlBarProps) {
+export function ControlBar({ accounts, engines, deliveries = null }: ControlBarProps) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -78,6 +89,10 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
     dialog.current?.close();
     setPending(null);
     setReview(false);
+  };
+  const closeDelivery = (d: DeliveryItem) => {
+    setForm((f) => ({ ...f, deliveryRef: d.id, deliveryQty: String(Math.abs(d.qty)) }));
+    open({ kind: "close_delivery" });
   };
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
 
@@ -166,6 +181,31 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
         <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
         <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
       </div>
+      {deliveries === null ? null : (
+        <div data-testid="deliveries">
+          <h3 className="text-sm font-medium">Delivered shares (exercise or assignment)</h3>
+          {deliveries.length === 0 ? (
+            <p className="text-muted-foreground text-sm">None recorded by execution.</p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {deliveries.map((x) => (
+                <li key={x.id} className="flex flex-wrap items-center gap-2 text-sm" data-testid="delivery-row">
+                  <code className="text-xs">{x.id}</code>
+                  <span className="tabular-nums">{x.qty < 0 ? `short ${Math.abs(x.qty)}` : x.qty} shares</span>
+                  <span className="text-muted-foreground">{x.kind ?? "kind not said"}, {x.date}</span>
+                  {x.closed ? (
+                    <Badge tone="neutral">Closed</Badge>
+                  ) : x.qty < 0 ? (
+                    <Badge tone="bad">Short: the owner closes it at the broker</Badge>
+                  ) : (
+                    <Button variant="outline" onClick={() => closeDelivery(x)} aria-label={`Close delivery ${x.id}`}>Close…</Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div role="status" aria-live="polite" data-testid="control-result">
         {outcome ? (
           <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -231,7 +271,7 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
                   Quantity to close
                   <input className={field} inputMode="decimal" value={form.deliveryQty} onChange={set("deliveryQty")} pattern="[0-9]+(\.[0-9]+)?" required />
                 </label>
-                <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call. Execution pages OPTION_DELIVERY when it records one, but does not yet publish the delivery id to the api: it is in execution&apos;s deliveries file on the host.</p>
+                <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call. The ids come from execution&apos;s snapshot (the list above); execution closes only a long delivery that is still open, with a collared limit while the stock trades.</p>
               </>
             ) : null}
             {pending.kind === "kill" ? (

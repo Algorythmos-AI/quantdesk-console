@@ -25,8 +25,10 @@ export function engineState(engine: string, over: Record<string, unknown> = {}):
     used_usd: gap ? 10.5 : 0,
     left_usd: gap ? 39.5 : 70,
     latches: [],
+    entries_off_codes: [],
+    disarmed_codes: [],
     positions: gap
-      ? [{ asset_class: "stock", symbol: "AAA", occ: null, qty: 1, avg_price: 10.5, protected_at_broker: true, stop_order_ids: ["b-stop-1"] }]
+      ? [{ asset_class: "stock", symbol: "AAA", occ: null, qty: 1, avg_price: 10.5, protected_at_broker: true, stop_order_ids: ["b-stop-1"], mark_price: null, mark_at: null }]
       : [],
     working_orders: gap
       ? [{ client_order_id: `qd-gap_hunter-20261201-0000000000000001-p1`, broker_order_id: "b-stop-1", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 10, broker_status: "new" }]
@@ -194,7 +196,7 @@ export function buildFixtures(nowMs: number): Fixtures {
     audit_head: { seq: 1, hash: "a".repeat(64) },
   };
   const snapshots = Object.fromEntries(
-    ENGINES.map((e) => [e, { snapshots: [{ account_ref: ACCOUNT, engine: e, as_of: iso(nowMs - 3000), age_s: 3, stale: false, state: engineState(e) }] }]),
+    ENGINES.map((e) => [e, { snapshots: [{ account_ref: ACCOUNT, engine: e, as_of: iso(nowMs - 3000), age_s: 3, stale: false, state: engineState(e), account: { gross_usd: 10.5, broker_position_count: 1 } }] }]),
   );
   const audit = {
     head: { seq: 1, hash: "a".repeat(64) },

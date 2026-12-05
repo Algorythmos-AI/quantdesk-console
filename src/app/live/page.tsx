@@ -4,7 +4,7 @@ import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadg
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { loadDesk } from "@/lib/desk-data";
+import { deliveryList, loadDesk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { label } from "@/lib/safety";
@@ -42,7 +42,7 @@ export default async function LivePage() {
     <>
       <PageTitle title="Live" />
       <SafetyPanel view={view} />
-      <ControlBar accounts={accountsOf(d)} engines={d.engines} />
+      <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
 
       <Card aria-labelledby="limits-h">
         <CardTitle id="limits-h">Arming and dollar limits</CardTitle>

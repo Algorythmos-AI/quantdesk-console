@@ -8,6 +8,7 @@ import { words } from "@/lib/format";
 import { nyDate } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
+import { readCalendar } from "@/lib/reads";
 import { SOURCES } from "@/lib/sources";
 
 export const dynamic = "force-dynamic";
@@ -19,15 +20,23 @@ const CLOSES = [
   { kind: "Half day", close: "13:00" },
 ] as const;
 
+/** The session's open or close as New York HH:MM: the calendar's times carry their New York offset. */
+const hhmm = (ts: string | null): string | null => (ts && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ts) ? ts.slice(11, 16) : null);
+const DAYS_AHEAD = 14;
+
 /**
- * Session days, half days and expiry days. The session calendar is market-data's, which the api does not relay, so no
- * open, close, holiday or half day is drawn here from a guess. What is shown: today's New York date, whether
- * market-data's own calendar check is healthy, the expiry of each contract held, and execution's expiry-day times.
+ * Session days, half days and expiry days. The session calendar is market-data's, relayed by the api's `GET /calendar`;
+ * when it cannot be read, no open, close, holiday or half day is drawn from a guess. Also shown: market-data's own
+ * calendar check, the expiry of each contract held, and execution's expiry-day times.
  */
 export default async function CalendarPage() {
   const d = await loadDesk();
   const nowMs = d.now.getTime();
   const today = nyDate(nowMs);
+  const until = nyDate(nowMs + DAYS_AHEAD * 86_400_000);
+  const calendar = await readCalendar(today, until);
+  const todayRow = calendar.ok ? calendar.data.days.find((x) => x.date === today) : undefined;
+  const todayClose = hhmm(todayRow?.close ?? null);
   const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;
   const cal = md?.checks?.find((c) => c.name === "calendar");
   const held = d.engines.flatMap((e) => {
@@ -45,18 +54,34 @@ export default async function CalendarPage() {
     <>
       <PageTitle title="Calendar" />
       <p className="text-muted-foreground text-sm">
-        Session days, half days and expiry days. The session calendar is market-data&apos;s; the api does not relay it, so this page draws no open, close, holiday or half day it cannot read.
+        Session days, half days and expiry days, from market-data&apos;s calendar as the api relays it. When it cannot be read, this page draws no open, close, holiday or half day.
       </p>
 
       <Card aria-labelledby="today-h" data-testid="calendar-today">
         <CardTitle id="today-h">Today in New York</CardTitle>
         <p className="mt-2 text-sm"><strong>{weekday.format(new Date(nowMs))} {today}</strong></p>
-        <div className="mt-2">
-          <NotReported
-            what="Whether the market opens today, and its close"
-            why="Session days and half days come from market-data's calendar, which no api route serves to the console yet."
-            source={{ what: "the session calendar", sender: "market-data (its /calendar route, read by execution and the engines)", phase: "an api route that relays it; listed as an api need" }}
-          />
+        <div className="mt-2" data-testid="calendar-session">
+          {!calendar.ok ? (
+            calendar.status === 503 ? (
+              <NotReported
+                what="Whether the market opens today, and its close"
+                why={`market-data has no calendar to give (${words(calendar.code ?? "CALENDAR_UNAVAILABLE")}).`}
+                source={{ what: "the session calendar", sender: "market-data (its /calendar route, relayed by the api)", phase: "P2 market data on the host" }}
+              />
+            ) : (
+              <ReadFailed what="Calendar" r={calendar} />
+            )
+          ) : !todayRow ? (
+            <Badge tone="warn" unknown>Today is not in the calendar&apos;s answer</Badge>
+          ) : todayRow.open === null ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm"><Badge tone="neutral">Closed today</Badge> No session in New York today.</p>
+          ) : (
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <Badge tone={todayRow.half_day ? "warn" : "info"}>{todayRow.half_day ? "Half day" : "Open today"}</Badge>
+              {hhmm(todayRow.open)} to {todayClose} New York
+              {todayClose ? <span className="text-muted-foreground">· options flat by {beforeClose(todayClose, EXEC_LIMITS.optionFlatBeforeCloseMin)}, do-not-exercise by {beforeClose(todayClose, EXEC_LIMITS.optionDneBeforeCloseMin)}</span> : null}
+            </p>
+          )}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="calendar-check">
           market-data&apos;s calendar check:{" "}
@@ -75,6 +100,28 @@ export default async function CalendarPage() {
         </div>
         <p className="text-muted-foreground mt-1 text-xs">Execution refuses every entry on a day its calendar does not cover (CALENDAR_NOT_COVERED), so a missing calendar stops trading; it never lets it through.</p>
       </Card>
+
+      {calendar.ok ? (
+        <Card aria-labelledby="next-h" data-testid="calendar-days">
+          <CardTitle id="next-h">The next {DAYS_AHEAD} days</CardTitle>
+          <ScrollBox label="Session days">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Date</th><th scope="col" className="p-2">Session</th><th scope="col" className="p-2">Open</th><th scope="col" className="p-2">Close</th></tr></thead>
+              <tbody>
+                {calendar.data.days.map((x) => (
+                  <tr key={x.date} className="border-border border-t" data-testid="calendar-day">
+                    <th scope="row" className="p-2 font-normal tabular-nums">{x.date}</th>
+                    <td className="p-2">{x.open === null ? "Closed" : x.half_day ? <Badge tone="warn">Half day</Badge> : "Full day"}</td>
+                    <td className="p-2 tabular-nums">{hhmm(x.open) ?? "—"}</td>
+                    <td className="p-2 tabular-nums">{hhmm(x.close) ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollBox>
+          <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <time dateTime={calendar.data.as_of}>{calendar.data.as_of}</time>.</p>
+        </Card>
+      ) : null}
 
       <Card aria-labelledby="exp-h" data-testid="calendar-expiry">
         <CardTitle id="exp-h">Expiry days</CardTitle>

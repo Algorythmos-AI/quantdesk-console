@@ -33,6 +33,20 @@ kill_state: KillState
  * @maxItems 16
  */
 engines: EngineState[]
+/**
+ * Optional. Gross exposure in dollars over every position at the broker (all engines and any delivery), from the positions read of this poll.
+ */
+gross_usd?: number
+/**
+ * Optional. How many positions the broker holds on the account, from the same read.
+ */
+broker_position_count?: number
+/**
+ * Optional. Stock delivered by an option exercise or assignment, by id only: the symbol stays in execution's journal.
+ *
+ * @maxItems 64
+ */
+deliveries?: Delivery[]
 }
 export interface EngineState {
 engine: Engine
@@ -53,6 +67,18 @@ positions: Position[]
  * @maxItems 500
  */
 working_orders: WorkingOrder[]
+/**
+ * Optional. Why this engine's entries are off now (empty when they are on).
+ *
+ * @maxItems 32
+ */
+entries_off_codes?: ReasonCode[]
+/**
+ * Optional. Why the desk was last disarmed this session (empty when it was not).
+ *
+ * @maxItems 32
+ */
+disarmed_codes?: ReasonCode[]
 health: {
 status: Status
 /**
@@ -81,6 +107,14 @@ protected_at_broker: boolean
  * @maxItems 8
  */
 stop_order_ids: BrokerOrderId[]
+/**
+ * Optional. The price of the last quote the gateway used for this position (an option's mid may be 0); null when it has none.
+ */
+mark_price?: (number | null)
+/**
+ * Optional. When that quote was stamped; null with a null mark.
+ */
+mark_at?: (Ts | null)
 }
 export interface WorkingOrder {
 client_order_id: string
@@ -92,4 +126,30 @@ qty: number
 limit_price: (Price | null)
 stop_price: (Price | null)
 broker_status: (string | null)
+}
+export interface Delivery {
+/**
+ * The handle the owner's close_delivery control names.
+ */
+id: string
+/**
+ * Always false: the entry carries neither the symbol nor a reference that decodes to it; the id is the only handle.
+ */
+symbol_ref_only: false
+/**
+ * Shares delivered; negative for a short delivery.
+ */
+qty: number
+/**
+ * exercise or assignment, from the day's option activities; null when they did not say which.
+ */
+kind: ("exercise" | "assignment" | null)
+/**
+ * The New York session date of the delivery.
+ */
+date: string
+/**
+ * True once the delivered position is flat.
+ */
+closed: boolean
 }
