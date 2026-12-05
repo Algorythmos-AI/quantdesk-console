@@ -54,7 +54,7 @@
       "name": "Go-live",
       "status": "not_started",
       "owner": "owner",
-      "next": "Ask the broker's support for options Level 2 now; then every checklist item below, then one contract, one session.",
+      "next": "Level 2 is granted. Next: deposit the US$500, decide the dollar numbers, get the broker's support answers, then every checklist item below, then one contract, one session.",
       "evidence": null,
       "date": null
     },
@@ -135,11 +135,11 @@
     {
       "id": "dollar_limits",
       "item": "Dollar limits set.",
-      "status": "open",
+      "status": "partial",
       "owner": "owner",
       "next": "Decide the arming record's budget and per-trade, per-day and per-week dollars for US$500, set the api's ceilings (0 today), and decide whether the 25% equity fraction stays (review finding C8).",
-      "evidence": null,
-      "date": null
+      "evidence": "Account settings set by the owner on 2026-12-05: short selling off, maximum margin multiplier 1x (cash-only buying power). The dollar numbers themselves are not yet decided.",
+      "date": "2026-12-05"
     },
     {
       "id": "broker_answers",
@@ -162,11 +162,11 @@
     {
       "id": "options_level_2",
       "item": "Options Level 2 granted on the live account.",
-      "status": "open",
+      "status": "done",
       "owner": "owner",
-      "next": "Ask support early: a refusal changes the phase order.",
-      "evidence": null,
-      "date": null
+      "next": "None for this item. The DNE confirmation and the support answers are separate items below.",
+      "evidence": "Read by the owner in the broker dashboard on 2026-12-05: Level 2 options approval shown on the live account; the Algo Trader Plus data plan (SIP and OPRA) active on the login.",
+      "date": "2026-12-05"
     },
     {
       "id": "first_stop_seen",

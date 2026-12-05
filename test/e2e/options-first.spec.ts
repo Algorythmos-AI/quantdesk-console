@@ -100,7 +100,8 @@ test.describe("readiness", () => {
     await page.goto("/readiness");
     await expect(page.getByTestId("readiness-source")).toContainText("committed copy");
     await expect(page.getByTestId("item-restore_test")).toContainText("Partly shown");
-    await expect(page.getByTestId("item-options_level_2")).toContainText("Open");
+    await expect(page.getByTestId("item-options_level_2")).toContainText("Done");
+    await expect(page.getByTestId("item-dollar_limits")).toContainText("Partly shown");
     await expect(page.getByTestId("phase-P7")).toContainText("Next phase");
   });
   test("prefers the api's checklist when it serves one", async ({ page, scenario }) => {
