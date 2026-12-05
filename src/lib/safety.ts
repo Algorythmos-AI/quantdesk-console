@@ -11,7 +11,7 @@ export interface SafetyTile {
   label: string;
   /** true = on (kill or latch in force, or armed), false = off, null = not sent or in dispute. */
   on: boolean | null;
-  /** The headline word: "Armed", "Not armed", "Off", "On", "Latched", "Clear", "Not sent". Never colour alone. */
+  /** The headline word: "Armed", "Not armed", "Off", "On", "Latched", "Clear", "No snapshot yet", "Unknown". Never colour alone. */
   word: string;
   tone: Tone;
   detail: string | null;
@@ -39,7 +39,8 @@ export interface SafetyView {
   overall: "on" | "unknown" | "stale" | "clear";
 }
 
-export type Read<T> = { ok: true; data: T } | { ok: false };
+/** A failed read; `missing` is the api's own "none sent yet" answer (e.g. NO_SNAPSHOT), which is not a failure. */
+export type Read<T> = { ok: true; data: T } | { ok: false; missing?: boolean };
 
 export interface SafetyInput {
   control: Read<ControlState>;
@@ -58,7 +59,7 @@ function inForce(f: KillFile): boolean {
 
 function killTile(key: string, label: string, f: KillFile | null, snapKill: number | null): SafetyTile {
   if (f === null) {
-    return { key, kind: "kill", label, on: null, word: "Not sent", tone: "neutral", detail: null, source: "control", stale: false, conflict: false };
+    return { key, kind: "kill", label, on: null, word: "Unknown", tone: "warn", detail: "The control state could not be read, so this kill is not known.", source: "control", stale: false, conflict: false };
   }
   const on = inForce(f);
   const state = f.unreadable ? 1 : (f.state ?? 0);
@@ -124,9 +125,9 @@ export function safetyView(input: SafetyInput): SafetyView {
         conflict,
       });
     }
-    if (c.arms.length === 0) tiles.push({ key: "arm-none", kind: "arm", label: "Arming", on: null, word: "Not sent", tone: "neutral", detail: null, source: "control", stale: false, conflict: false });
+    if (c.arms.length === 0) tiles.push({ key: "arm-none", kind: "arm", label: "Arming", on: null, word: "No account", tone: "neutral", detail: "The api lists no account to arm.", source: "control", stale: false, conflict: false });
   } else {
-    tiles.push({ key: "arm-unknown", kind: "arm", label: "Arming", on: null, word: "Not sent", tone: "neutral", detail: null, source: "control", stale: false, conflict: false });
+    tiles.push({ key: "arm-unknown", kind: "arm", label: "Arming", on: null, word: "Unknown", tone: "warn", detail: "The control state could not be read, so arming is not known.", source: "control", stale: false, conflict: false });
   }
 
   // The root kill covers every engine (#709).
@@ -146,9 +147,22 @@ export function safetyView(input: SafetyInput): SafetyView {
     const r = snapshots[e];
     const f = snap ? freshnessOf({ ageS: snap.age_s, stale: snap.stale }) : null;
     const stale = f ? isStale(f) : false;
-    sources.push({ key: `snap-${e}`, label: `${label(e)} snapshot`, state: snap ? "read" : r && r.ok ? "no_data" : "unreadable", fresh: f, stale });
+    const missing = !snap && (!r || (r.ok ? true : r.missing === true));
+    sources.push({ key: `snap-${e}`, label: `${label(e)} snapshot`, state: snap ? "read" : missing ? "no_data" : "unreadable", fresh: f, stale });
     if (!snap) {
-      tiles.push({ key: `latch-${e}`, kind: "latch", label: `${label(e)} latch`, on: null, word: "Not sent", tone: "neutral", detail: null, source: "snapshot", stale: false, conflict: false });
+      // Never "clear" without a snapshot: the latch is not known. Said as "none sent yet" or "unreadable", with why.
+      tiles.push({
+        key: `latch-${e}`,
+        kind: "latch",
+        label: `${label(e)} latch`,
+        on: null,
+        word: missing ? "No snapshot yet" : "Unknown",
+        tone: missing ? "neutral" : "warn",
+        detail: missing ? "Execution has sent no snapshot for this engine, so its latches are not known." : "The snapshot could not be read, so its latches are not known.",
+        source: "snapshot",
+        stale: false,
+        conflict: false,
+      });
       continue;
     }
     const latched = snap.state.latches.length > 0;

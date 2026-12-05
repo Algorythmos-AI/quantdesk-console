@@ -200,7 +200,7 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
   }
   if (action === "close_delivery") {
-    if (!ctl.kill.engines[String(doc.engine)]) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    if (doc.engine !== "execution" && !ctl.kill.engines[String(doc.engine)]) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     if (typeof doc.symbol_ref !== "string" || !(typeof doc.qty === "number" && doc.qty > 0)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     return send(res, 200, { record: { type: "close_delivery", engine: doc.engine }, audit: entry() });
   }

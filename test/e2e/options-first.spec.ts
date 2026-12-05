@@ -19,6 +19,8 @@ test.describe("first live day: nothing sent yet", () => {
     await expect(page.getByTestId("health-reasons")).toContainText("execution: has never reported");
     await expect(page.getByTestId("health-reasons")).toContainText("P5 go-live");
     await expect(page.getByTestId("today-options")).toContainText("No snapshot yet");
+    await expect(page.getByTestId("tile-latch-options_clone")).toContainText("No snapshot yet");
+    await expect(page.getByTestId("safety-panel")).toContainText("none sent yet");
     await page.getByTestId("today-readiness").getByRole("link").click();
     await expect(page).toHaveURL(/\/readiness$/);
   });
@@ -88,7 +90,7 @@ test.describe("readiness", () => {
   test("draws the committed checklist and says so while the api has none", async ({ page }) => {
     await page.goto("/readiness");
     await expect(page.getByTestId("readiness-source")).toContainText("committed copy");
-    await expect(page.getByTestId("item-restore_test")).toContainText("Done");
+    await expect(page.getByTestId("item-restore_test")).toContainText("Partly shown");
     await expect(page.getByTestId("item-options_level_2")).toContainText("Open");
     await expect(page.getByTestId("phase-P7")).toContainText("Next phase");
   });
@@ -130,13 +132,12 @@ test.describe("owner controls: clear a kill, close a delivery", () => {
     await page.goto("/live");
     await page.getByRole("button", { name: "Close delivery…" }).click();
     const dlg = page.getByRole("dialog");
-    await dlg.getByLabel("Engine").selectOption("options_clone");
     await dlg.getByLabel(/Delivery id/).fill("dlv-1");
     await dlg.getByLabel("Quantity to close").fill("100");
     await dlg.getByRole("button", { name: "Close it" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Close asked and audited");
     const posts = (await mockLog()).filter((l) => l.path === "/control/close_delivery");
-    expect(JSON.parse(posts[0]!.body)).toEqual({ engine: "options_clone", symbol_ref: "dlv-1", qty: 100 });
+    expect(JSON.parse(posts[0]!.body)).toEqual({ engine: "execution", symbol_ref: "dlv-1", qty: 100 });
     expect(posts[0]!.headers["x-qd-signature"]).toBeUndefined();
   });
 });
@@ -145,8 +146,9 @@ test.describe("risk and calendar", () => {
   test("Risk shows the dollar limits and the room left, and the fixed caps", async ({ page }) => {
     await page.goto("/risk");
     await expect(page.getByTestId("risk-arming").getByTestId("dollar-limits")).toContainText("US$15.00");
-    await expect(page.getByTestId("room")).toContainText("1 of 2");
-    await expect(page.getByTestId("room")).toContainText("US$10.50 of US$120.00");
+    await expect(page.getByTestId("room")).toContainText("Positions held by the engines: 1; the limit is 2");
+    await expect(page.getByTestId("room")).toContainText("US$10.50");
+    await expect(page.getByTestId("room")).toContainText("Not in snapshot against a limit of US$120.00");
     await expect(page.getByTestId("risk-caps")).toContainText("US$1.25 or less");
   });
   test("Risk says no dollar limit is in force while not armed, and never shows room it cannot count", async ({ page, scenario }) => {

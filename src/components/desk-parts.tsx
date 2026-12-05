@@ -5,9 +5,20 @@ import type { ApiResult } from "@/lib/api";
 import { num, usd } from "@/lib/format";
 import type { TimelineRow } from "@/lib/now-state";
 import { notCleanWords, progressView } from "@/lib/progress-strip";
-import { label } from "@/lib/safety";
+import { label, type SafetyTile } from "@/lib/safety";
 import { SOURCES } from "@/lib/sources";
 import type { ArmRecord, Counted, OrderEvent } from "@/lib/types";
+
+/** One safety tile as a badge and its detail: the same word, tone and dispute rule as the safety panel (#707). */
+export function TileBadge({ tile, missing }: { tile: SafetyTile | undefined; missing: string }) {
+  if (!tile) return <Badge tone="warn" unknown>{missing}</Badge>;
+  return (
+    <>
+      <Badge tone={tile.tone} unknown={tile.on === null}>{tile.word}</Badge>
+      {tile.detail ? <span className="text-xs">{tile.detail}</span> : null}
+    </>
+  );
+}
 
 type Position = { protected_at_broker: boolean; stop_order_ids: string[] };
 

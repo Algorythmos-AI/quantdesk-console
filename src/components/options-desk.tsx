@@ -6,7 +6,7 @@ import { num, price } from "@/lib/format";
 import { nyDate } from "@/lib/ny";
 import { stampNow } from "@/lib/stamp";
 import { readEdition, readFocus } from "@/lib/reads";
-import { SOURCES } from "@/lib/sources";
+import { isNoneYet, SOURCES } from "@/lib/sources";
 
 /**
  * The options clone's names for the session and, beside each, the numbers of the after-close edition they come from.
@@ -21,7 +21,7 @@ export async function OptionsDesk() {
     <Card aria-labelledby="focus-h" data-testid="focus">
       <CardTitle id="focus-h">Focus names and the edition behind them</CardTitle>
       {!focus.ok ? (
-        focus.reason === "not_found" ? (
+        isNoneYet(focus) ? (
           <div className="mt-2"><NotReported what="Focus names" why="No options edition has been sent to the api yet." source={SOURCES.focus} last={null} /></div>
         ) : (
           <div className="mt-2"><ReadFailed what="Focus" r={focus} source={SOURCES.focus} /></div>
@@ -62,7 +62,7 @@ export async function OptionsDesk() {
             </ScrollBox>
           )}
           {edition && !edition.ok ? (
-            <div className="mt-2">{edition.reason === "not_found" ? <NotReported what="Edition numbers" why="The api has no edition for this session." source={SOURCES.focus} /> : <ReadFailed what="Edition numbers" r={edition} />}</div>
+            <div className="mt-2">{isNoneYet(edition) ? <NotReported what="Edition numbers" why="The api has no edition for this session." source={SOURCES.focus} /> : <ReadFailed what="Edition numbers" r={edition} />}</div>
           ) : null}
         </>
       )}

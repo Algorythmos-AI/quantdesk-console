@@ -72,7 +72,7 @@ describe("readiness checklist", () => {
     expect(COMMITTED_READINESS).not.toBeNull();
     const s = summarise(COMMITTED_READINESS!);
     expect(s.total).toBeGreaterThan(9);
-    expect(s.done).toBeLessThan(s.total);
+    expect(s.done).toBe(0); // only the owner ticks an item, and none is ticked
     expect(s.current?.id).toBe("P2");
   });
   it("refuses a document with a bad row, markup or a denylisted key", () => {

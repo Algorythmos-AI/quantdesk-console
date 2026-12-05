@@ -79,7 +79,7 @@ export default async function CalendarPage() {
       <Card aria-labelledby="exp-h" data-testid="calendar-expiry">
         <CardTitle id="exp-h">Expiry days</CardTitle>
         {held.length === 0 ? (
-          <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out, so a contract it holds often expires the same day.</p>
+          <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out (its universe config), so a contract it holds often expires the same day.</p>
         ) : (
           <ul className="mt-2 space-y-1 text-sm">
             {held.map((h) => (

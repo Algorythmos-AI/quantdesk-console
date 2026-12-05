@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ProtectedBadge, ProtectionRecord, TimelineList } from "@/components/desk-parts";
+import { ProtectedBadge, ProtectionRecord, TileBadge, TimelineList } from "@/components/desk-parts";
 import { OptionsDesk } from "@/components/options-desk";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, Skipped } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { MAX_ASK_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk } from "@/lib/desk-data";
+import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { describeAge, freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { hero, timeline } from "@/lib/now-state";
@@ -14,13 +15,12 @@ import { nyDate } from "@/lib/ny";
 import { duration, EXPIRY_RULES, fillsToday, funnel, positionFacts } from "@/lib/options-day";
 import { readOrders, readReports } from "@/lib/reads";
 import { deskSafety } from "@/lib/safety-input";
-import { snapshotSource, SOURCES } from "@/lib/sources";
+import { isNoneYet, snapshotSource, SOURCES } from "@/lib/sources";
 
 const ENGINE = "options_clone";
 const ORDER_LIMIT = 500;
-/** Execution's heartbeat limit (`risk/limits.py` `heartbeat_max_s`): past it, entries stop. */
-const HEARTBEAT_MAX_S = 30;
-const KILL_WORDS: Record<number, string> = { 1: "on, state 1: no entries", 2: "on, state 2: cancelling orders", 3: "on, state 3: flattening" };
+/** Execution's heartbeat limit: past it, entries stop. */
+const HEARTBEAT_MAX_S = EXEC_LIMITS.heartbeatMaxS;
 
 function Fact({ term, children, testId }: { term: string; children: React.ReactNode; testId?: string }) {
   return (
@@ -51,8 +51,9 @@ export async function OptionsLive() {
   const fun = orders.ok ? funnel(events, today) : null;
   const fills = orders.ok ? fillsToday(events, today) : [];
   const rows = orders.ok ? timeline(events, today) : [];
-  const arm = d.control.ok ? d.control.data.arms.find((a) => a.armed && a.record && a.record.budgets.some((b) => b.engine === ENGINE)) ?? d.control.data.arms[0] : undefined;
-  const armedUntil = arm && arm.armed && arm.record && Date.parse(arm.record.expires_at) > nowMs ? arm.record.expires_at : null;
+  // Arming and kill come from the safety tiles: the same words, and the same "in dispute" when control and the snapshot disagree.
+  const armTile = view.tiles.find((t) => t.kind === "arm" && (snap ? t.key === `arm-${snap.account_ref}` : true));
+  const killTile = view.tiles.find((t) => t.key === `kill-${ENGINE}`);
   const positions = snap ? snap.state.positions.map((p, i) => ({ p, facts: positionFacts(snap.state, i, events, nowMs) })) : [];
   const expiringToday = positions.filter((x) => x.facts.expiry === today);
   const lastEvent = events.length ? events.reduce((a, b) => (a.ts > b.ts ? a : b)).ts : null;
@@ -65,6 +66,7 @@ export async function OptionsLive() {
       <PageTitle title="Options Clone">
         <span className="flex flex-wrap items-center gap-2">
           <Badge tone="info">First live engine</Badge>
+          {expiringToday.length > 0 ? <a href="#expiry-h" className="no-underline"><Badge tone="warn">Expiry day</Badge></a> : null}
           <FreshBadge f={f} />
         </span>
       </PageTitle>
@@ -72,18 +74,6 @@ export async function OptionsLive() {
         The engine that goes live first: single-leg long options, one contract at a time, on {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
         <Link href="/readiness" className="text-primary underline">Readiness</Link>; its limits are on <Link href="/live" className="text-primary underline">Live</Link>.
       </p>
-
-      {expiringToday.length > 0 ? (
-        <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
-          <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>
-          <ul className="mt-2 space-y-1 text-sm">
-            {EXPIRY_RULES.map((x) => (
-              <li key={x.at}><strong className="tabular-nums">{x.at} New York</strong>: {x.words}</li>
-            ))}
-          </ul>
-          <p className="text-muted-foreground mt-2 text-xs">Execution applies these itself. On a 13:00 half day each time is three hours earlier.</p>
-        </section>
-      ) : null}
 
       <Card aria-labelledby="now-h" data-testid="now-state">
         <CardTitle id="now-h">Now</CardTitle>
@@ -93,10 +83,10 @@ export async function OptionsLive() {
         </p>
         <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <Fact term="Arming" testId="fact-arming">
-            {!d.control.ok ? <Badge tone="warn" unknown>Unknown</Badge> : armedUntil ? <><Badge tone="info">Armed</Badge><span className="text-xs">until <time dateTime={armedUntil}>{armedUntil}</time></span></> : <><Badge tone="neutral">Not armed</Badge><span className="text-xs">The owner arms on Live.</span></>}
+            <TileBadge tile={armTile} missing="Unknown" />
           </Fact>
           <Fact term="Kill switch" testId="fact-kill">
-            {!d.control.ok || !ef ? <Badge tone="warn" unknown>Unknown</Badge> : ef.unreadable ? <Badge tone="bad">Unreadable, counts as on</Badge> : ef.state ? <Badge tone="bad">{KILL_WORDS[ef.state] ?? `on, state ${ef.state}`}</Badge> : <Badge tone="good">Off</Badge>}
+            <TileBadge tile={killTile} missing="Unknown" />
           </Fact>
           <Fact term="Entries off (latches and health codes)" testId="fact-entries-off">
             {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.latches.length + snap.state.health.codes.length === 0 ? <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge> : [...snap.state.latches, ...snap.state.health.codes].map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
@@ -106,7 +96,7 @@ export async function OptionsLive() {
           </Fact>
         </dl>
         <p className="text-muted-foreground mt-2 text-xs">The clone&apos;s own reasons for holding entries off (a lost page, a failed loop, quotes unfit) are not in the snapshot yet; only execution&apos;s latches and health codes are.</p>
-        {!snap ? <div className="mt-2">{r && !r.ok && r.reason !== "not_found" ? <ReadFailed what="Snapshot" r={r} /> : <NotReported what="Snapshot" why={`Nothing has arrived for ${src.what}.`} source={src} last={null} />}</div> : null}
+        {!snap ? <div className="mt-2">{r && !r.ok && !isNoneYet(r) ? <ReadFailed what="Snapshot" r={r} /> : <NotReported what="Snapshot" why={`Nothing has arrived for ${src.what}.`} source={src} last={null} />}</div> : null}
         {r && r.ok ? <Skipped n={r.data.skipped} /> : null}
       </Card>
 
@@ -224,6 +214,18 @@ export async function OptionsLive() {
         </div>
         <p className="text-muted-foreground mt-2 text-xs">The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).</p>
       </Card>
+
+      {expiringToday.length > 0 ? (
+        <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
+          <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>
+          <ul className="mt-2 space-y-1 text-sm">
+            {EXPIRY_RULES.map((x) => (
+              <li key={x.at}><strong className="tabular-nums">{x.at} New York</strong>: {x.words}</li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground mt-2 text-xs">Execution applies these itself. On a 13:00 half day each time is three hours earlier.</p>
+        </section>
+      ) : null}
 
       <OptionsDesk />
       <ProtectionRecord orders={orders} limit={ORDER_LIMIT} />

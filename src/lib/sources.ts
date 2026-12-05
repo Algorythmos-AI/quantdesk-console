@@ -104,3 +104,12 @@ export function snapshotSource(engine: string): Source {
 export function serviceSource(service: string): Source | null {
   return service === "execution" ? SOURCES.execution : service === "market-data" ? SOURCES["market-data"] : null;
 }
+
+/**
+ * The api's own "nothing sent yet" answer: a 404 with a code the api uses for an empty store. A bare 404 (no code, or
+ * another one) stays a failed read: it may be a wrong route or a proxy, and is never taken as "never arrived".
+ */
+export const NONE_YET_CODES: readonly string[] = ["NO_SNAPSHOT", "NO_EDITION"];
+export function isNoneYet(r: { ok: boolean; reason?: string; code?: string | null }): boolean {
+  return !r.ok && r.reason === "not_found" && typeof r.code === "string" && NONE_YET_CODES.includes(r.code);
+}

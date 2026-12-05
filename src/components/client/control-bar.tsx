@@ -66,7 +66,7 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
   const [reviewedAt, setReviewedAt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryEngine: engines[0] ?? "", deliveryRef: "", deliveryQty: "" });
+  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
 
   const open = (p: Pending) => {
@@ -120,7 +120,8 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
       const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
     } else if (pending.kind === "close_delivery") {
-      body = { engine: form.deliveryEngine, symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
+      // Execution acts only on requests addressed to itself (gateway `close_deliveries`: engine "execution").
+      body = { engine: "execution", symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
     } else {
       body = armBody(reviewedAt);
       headers["x-qd-step-up"] = form.code.trim();
@@ -223,22 +224,14 @@ export function ControlBar({ accounts, engines }: ControlBarProps) {
             {pending.kind === "close_delivery" ? (
               <>
                 <label className="block text-sm">
-                  Engine
-                  <select className={field} value={form.deliveryEngine} onChange={set("deliveryEngine")} required>
-                    {engines.map((e) => (
-                      <option key={e} value={e}>{e.replaceAll("_", " ")}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-sm">
-                  Delivery id (from execution&apos;s delivery page, never a symbol)
+                  Delivery id (dlv-YYYYMMDD-NNNN, never a symbol)
                   <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required />
                 </label>
                 <label className="block text-sm">
                   Quantity to close
                   <input className={field} inputMode="decimal" value={form.deliveryQty} onChange={set("deliveryQty")} pattern="[0-9]+(\.[0-9]+)?" required />
                 </label>
-                <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call.</p>
+                <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call. Execution pages OPTION_DELIVERY when it records one, but does not yet publish the delivery id to the api: it is in execution&apos;s deliveries file on the host.</p>
               </>
             ) : null}
             {pending.kind === "kill" ? (

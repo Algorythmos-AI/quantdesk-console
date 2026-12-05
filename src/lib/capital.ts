@@ -1,3 +1,5 @@
+import { EXEC_LIMITS } from "./exec-limits";
+
 /**
  * What the starting capital means for one entry. These are constants in the console, not values read from the gateway:
  * when the owner changes the capital or execution's equity fraction, this file changes in the same pull request.
@@ -8,7 +10,7 @@
  * with SIZE_ZERO). Plan revision 5 sets US$500 and one contract on day one.
  */
 export const STARTING_CAPITAL_USD = 500;
-export const EQUITY_FRACTION = 0.25;
+export const EQUITY_FRACTION = EXEC_LIMITS.equityFraction;
 export const CONTRACT_MULTIPLIER = 100;
 export const DAY_ONE_CONTRACTS = 1;
 

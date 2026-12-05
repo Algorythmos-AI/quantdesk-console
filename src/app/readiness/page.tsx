@@ -24,7 +24,7 @@ export default async function ReadinessPage() {
     <>
       <PageTitle title="Readiness" />
       <p className="text-muted-foreground text-sm">
-        The plan&apos;s live-readiness checklist and phase status. Every item must be true before the first arming; only the owner ticks an item, arms or sets a limit.
+        The plan&apos;s live-readiness checklist and phase status. Every item must be true before the first arming; only the owner ticks an item, arms or sets a limit. &quot;Partly shown&quot; means evidence exists but the item is not met or not ticked.
       </p>
       {!doc ? (
         <NotReported what="Readiness checklist" why="Neither the api nor the console's committed copy has a checklist that fits its shape." />
@@ -81,7 +81,7 @@ export default async function ReadinessPage() {
               {doc.checklist.map((c) => (
                 <li key={c.id} className="border-border rounded-md border p-3" data-testid={`item-${c.id}`}>
                   <p className="flex flex-wrap items-start gap-2 text-sm">
-                    <Badge tone={c.status === "done" ? "good" : "neutral"}>{c.status === "done" ? "Done" : "Open"}</Badge>
+                    <Badge tone={c.status === "done" ? "good" : c.status === "partial" ? "warn" : "neutral"}>{c.status === "done" ? "Done" : c.status === "partial" ? "Partly shown" : "Open"}</Badge>
                     <span className="font-medium">{c.item}</span>
                   </p>
                   <p className="text-muted-foreground mt-1 text-xs">

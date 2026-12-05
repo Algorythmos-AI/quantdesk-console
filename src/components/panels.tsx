@@ -5,14 +5,15 @@ import { Badge } from "@/components/ui/badge";
 import { describeAge, type Freshness } from "@/lib/freshness";
 import { stampNow } from "@/lib/stamp";
 import { failureWords } from "@/lib/desk-data";
-import { sourceWords, type Source } from "@/lib/sources";
+import { isNoneYet, sourceWords, type Source } from "@/lib/sources";
 import type { Tone, SafetyView } from "@/lib/safety";
 import type { Status } from "@/lib/types";
 
 /** A read that failed: said in words, drawn as unknown, never as "ok" and never as "nothing there". */
-export function ReadFailed({ what, r, source }: { what: string; r: { ok: false; reason: string }; source?: Source }) {
-  // A 404 is "never arrived", which is not a failure: said as not reported, with its source and phase.
-  if (r.reason === "not_found" && source) return <NotReported what={what} why="Nothing has arrived yet." source={source} />;
+export function ReadFailed({ what, r, source }: { what: string; r: { ok: false; reason: string; code?: string | null }; source?: Source }) {
+  // The api's own "none sent yet" 404 (NO_SNAPSHOT, NO_EDITION) is not a failure: said as not reported, with its source.
+  // A bare 404 stays unknown.
+  if (isNoneYet(r) && source) return <NotReported what={what} why="Nothing has arrived yet." source={source} />;
   return (
     <p role="status" data-testid="read-failed" className="border-warn bg-warn-bg text-warn rounded-md border p-3 text-sm">
       <strong>{what}: unknown.</strong> {failureWords(r)} It is not known whether anything has arrived.

@@ -1,4 +1,4 @@
-import { ArmLimits } from "@/components/desk-parts";
+import { ArmLimits, TileBadge } from "@/components/desk-parts";
 import { FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
@@ -9,16 +9,17 @@ import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
 import { label } from "@/lib/safety";
-import { snapshotSource } from "@/lib/sources";
+import { deskSafety } from "@/lib/safety-input";
+import { isNoneYet, snapshotSource } from "@/lib/sources";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Risk" };
 
-const KILL: Record<number, string> = { 1: "On, state 1: no entries", 2: "On, state 2: cancelling orders", 3: "On, state 3: flattening" };
 
 /** Dollar limits, latches, kills and caps in one place: what may stop an entry, and how much room is left. */
 export default async function RiskPage() {
   const d = await loadDesk();
+  const view = deskSafety(d);
   const nowMs = d.now.getTime();
   const arm = d.control.ok ? d.control.data.arms : [];
   const live = arm.find((a) => a.armed && a.record && Date.parse(a.record.expires_at) > nowMs);
@@ -47,13 +48,16 @@ export default async function RiskPage() {
             <ArmLimits rec={live.record} />
             <ul className="mt-2 space-y-1" data-testid="room">
               <li>
-                Positions open: {allKnown ? <strong className="tabular-nums">{openPositions}</strong> : <Badge tone="warn" unknown>not known</Badge>} of {num(live.record.max_positions)}
+                Positions held by the engines: {allKnown ? <strong className="tabular-nums">{openPositions}</strong> : <Badge tone="warn" unknown>not known</Badge>}; the limit is {num(live.record.max_positions)}, counted by execution over every position at the broker.
               </li>
               <li>
-                Committed across engines: {allKnown ? <strong className="tabular-nums">{usd(usedGross)}</strong> : <Badge tone="warn" unknown>not known</Badge>} of {usd(live.record.max_gross_usd)} gross
+                Committed by the engines (held and working entries): {allKnown ? <strong className="tabular-nums">{usd(usedGross)}</strong> : <Badge tone="warn" unknown>not known</Badge>}.
+              </li>
+              <li>
+                Gross exposure as execution counts it (every position at the broker, at its entry price): <Badge tone="neutral" unknown>Not in snapshot</Badge> against a limit of {usd(live.record.max_gross_usd)}.
               </li>
             </ul>
-            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Room left is not shown while any engine&apos;s snapshot is missing: a total over some engines would read as more room than there is.</p> : null}
+            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing: a total over some engines would read as more room than there is.</p> : null}
           </div>
         ) : (
           <div className="mt-2">
@@ -70,14 +74,13 @@ export default async function RiskPage() {
             <tbody>
               {snaps.map(({ e, snap }) => {
                 const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
-                const kf = d.control.ok ? d.control.data.kill.engines[e] : undefined;
                 return (
                   <tr key={e} className="border-border border-t" data-testid={`risk-${e}`}>
                     <th scope="row" className="p-2 font-medium">{label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
                     <td className="p-2 tabular-nums">{snap ? `${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}` : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Badge tone={isStale(f) ? "warn" : "good"}>{isStale(f) ? "None, but late" : "None"}</Badge>}</td>
-                    <td className="p-2">{!kf ? <Badge tone="warn" unknown>Unknown</Badge> : kf.unreadable ? <Badge tone="bad">Unreadable, counts as on</Badge> : kf.state ? <Badge tone="bad">{KILL[kf.state] ?? `On, state ${kf.state}`}</Badge> : <Badge tone="good">Off</Badge>}</td>
+                    <td className="p-2"><span className="flex flex-wrap items-center gap-1"><TileBadge tile={view.tiles.find((t) => t.key === `kill-${e}`)} missing="Unknown" /></span></td>
                   </tr>
                 );
               })}
@@ -86,7 +89,7 @@ export default async function RiskPage() {
         </ScrollBox>
         {snaps.filter((x) => !x.snap).map(({ e, r }) => (
           <div key={e} className="mt-2">
-            {r && !r.ok && r.reason !== "not_found" ? <ReadFailed what={`${label(e)} snapshot`} r={r} /> : <NotReported what={`${label(e)} snapshot`} why="Budget and latches are not known without it." source={snapshotSource(e)} />}
+            {r && !r.ok && !isNoneYet(r) ? <ReadFailed what={`${label(e)} snapshot`} r={r} /> : <NotReported what={`${label(e)} snapshot`} why="Budget and latches are not known without it." source={snapshotSource(e)} />}
           </div>
         ))}
       </Card>

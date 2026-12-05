@@ -7,7 +7,8 @@ import { findDenied } from "./denylist";
  * request. Either way the document is checked here, and anything that does not fit is not drawn.
  */
 export type PhaseStatus = "done" | "in_progress" | "not_started" | "next_phase";
-export type ItemStatus = "done" | "open";
+/** "partial": evidence exists but the item is not met or not ticked; only the owner ticks an item. */
+export type ItemStatus = "done" | "partial" | "open";
 
 export interface Phase {
   id: string;
@@ -42,7 +43,7 @@ const text = (v: unknown, max = 300): v is string => typeof v === "string" && v.
 const textOrNull = (v: unknown): v is string | null => v === null || text(v);
 const day = (v: unknown): v is string | null => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v));
 const PHASE_STATUS: readonly string[] = ["done", "in_progress", "not_started", "next_phase"];
-const ITEM_STATUS: readonly string[] = ["done", "open"];
+const ITEM_STATUS: readonly string[] = ["done", "partial", "open"];
 
 function common(v: Obj): boolean {
   return text(v.id, 40) && text(v.owner, 60) && text(v.next) && textOrNull(v.evidence) && day(v.date);

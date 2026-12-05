@@ -12,7 +12,7 @@ import { nyDate } from "@/lib/ny";
 import { readOrders, readSnapshot } from "@/lib/reads";
 import { deskSafety } from "@/lib/safety-input";
 import { label } from "@/lib/safety";
-import { snapshotSource, SOURCES } from "@/lib/sources";
+import { isNoneYet, snapshotSource, SOURCES } from "@/lib/sources";
 
 const ORDER_LIMIT = 500;
 
@@ -42,8 +42,7 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
     nextPhase !== undefined &&
     d.control.ok &&
     !(engine in d.control.data.kill.engines) &&
-    !r.ok &&
-    r.reason === "not_found" &&
+    isNoneYet(r) &&
     orders.ok &&
     orders.data.rows.length === 0 &&
     orders.data.skipped === 0;

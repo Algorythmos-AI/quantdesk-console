@@ -1,4 +1,5 @@
 import { MAX_ASK_USD, STARTING_CAPITAL_USD, EQUITY_FRACTION } from "./capital";
+import { beforeClose, EXEC_LIMITS as L } from "./exec-limits";
 import { usd, words } from "./format";
 import { intentDay, nyTime } from "./ny";
 import type { EngineState, OrderEvent } from "./types";
@@ -28,14 +29,14 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   ARM_EXPIRED: "The arming window had ended.",
   ARM_NOT_STARTED: "The arming window had not started.",
   QUOTE_MISSING: "No quote for the contract.",
-  QUOTE_STALE: "The quote was too old (over 5 s for an option).",
+  QUOTE_STALE: `The quote was too old (over ${L.maxQuoteAgeOptionS} s for an option).`,
   QUOTE_FEED_NOT_ALLOWED: "The quote was not from the SIP or OPRA feed.",
   QUOTE_FUTURE_DATED: "The quote carried a time in the future.",
   QUOTE_BEFORE_OPEN: "The quote was from before the open.",
   QUOTE_NOT_USABLE: "The quote could not be used.",
   QUOTE_CROSSED_OR_LOCKED: "The market was crossed or locked.",
-  SPREAD_TOO_WIDE: "The spread was too wide (over 15% for an option).",
-  PRICE_COLLAR: "The limit was too far from the mid (over 10% for an option).",
+  SPREAD_TOO_WIDE: `The spread was too wide (over ${L.maxSpreadOptionPct}% for an option).`,
+  PRICE_COLLAR: `The limit was too far from the mid (over ${L.collarOptionPct}% for an option).`,
   HALTED: "The underlying was halted.",
   MARKET_WIDE_HALT: "A market-wide halt was in force.",
   ACCOUNT_UNREADABLE: "The account could not be read for this order.",
@@ -55,7 +56,7 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   ENTRY_WITHOUT_PROTECTION: "The entry came without a protective stop.",
   MARKET_CLOSED: "The market was closed.",
   OUTSIDE_ENTRY_WINDOW: "Outside the entry window.",
-  EXPIRY_NO_OPENINGS: "Expiry day: no new openings after 14:30.",
+  EXPIRY_NO_OPENINGS: `Expiry day: no new openings after ${beforeClose("16:00", L.optionNoOpenBeforeCloseMin)} (earlier on a half day).`,
   ORDER_RATE: "Too many orders in the last minute.",
   MAX_POSITIONS: "The most positions at once were already open.",
   CONCENTRATION: "Too much of the gross limit in one name.",
@@ -132,9 +133,9 @@ export function occExpiry(occ: string | null): string | null {
  * 14:30, 14:45 and 14:55 New York time; a 13:00 half day moves each by three hours.
  */
 export const EXPIRY_RULES = [
-  { at: "14:30", minutesBeforeClose: 90, words: "No new openings in a contract that expires today." },
-  { at: "14:45", minutesBeforeClose: 75, words: "Every contract expiring today is flattened from then on." },
-  { at: "14:55", minutesBeforeClose: 65, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00)." },
+  { at: beforeClose("16:00", L.optionNoOpenBeforeCloseMin), minutesBeforeClose: L.optionNoOpenBeforeCloseMin, words: "No new openings in a contract that expires today." },
+  { at: beforeClose("16:00", L.optionFlatBeforeCloseMin), minutesBeforeClose: L.optionFlatBeforeCloseMin, words: "Every contract expiring today is flattened from then on." },
+  { at: beforeClose("16:00", L.optionDneBeforeCloseMin), minutesBeforeClose: L.optionDneBeforeCloseMin, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00)." },
 ] as const;
 
 export interface PositionFacts {
