@@ -5,6 +5,7 @@
   "type": "module",
   "description": "The QuantDesk live desk: a read-mostly console that reads only quantdesk-api.",
   "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "https://github.com/Algorythmos-AI/quantdesk-console.git" },
   "packageManager": "pnpm@12.23.0",
   "engines": { "node": ">=22.12.0" },
   "scripts": {

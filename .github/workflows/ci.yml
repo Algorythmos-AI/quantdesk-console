@@ -1,8 +1,7 @@
 name: ci
 
-# NOTE: GitHub Actions is billing-blocked for this organisation (since 2026-11-18): these jobs do not start. The local
-# `make ci` and `pnpm test:e2e` are the gate until that is fixed; this file is what runs once it is. This repo needs no
-# repository secret: the contracts are vendored, so nothing here reads the private quantdesk-core repository.
+# The required checks are the jobs `test` and `image` below. This repo needs no repository secret: the contracts are
+# vendored, so nothing here reads the quantdesk-core repository.
 
 on:
   pull_request:

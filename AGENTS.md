@@ -35,5 +35,9 @@ deployed console, and no test or script does either except against the local moc
 8. **Controls show what happened.** Every control shows the api's answer and its audit entry, or says it took effect and was not audited,
    or that it was not confirmed. The arm form has no default dollar figure.
 9. **Pages and logs carry no secret, no account number, no signature.** Chart components draw no symbol.
-10. **Branches.** Branch from `origin/integration`, open the PR into `integration` only when `pnpm check` and `pnpm test:e2e` pass.
-    The owner merges. GitHub Actions is billing-blocked; the local run is the gate and the PR body says so.
+10. **Branches and releases.** `integration` is the default branch: branch from `origin/integration`, run `pnpm check` and
+    `pnpm test:e2e`, open the PR into `integration`, let the required `ci` checks `test` and `image` pass, squash-merge.
+    `main` is the release branch: it takes only a release PR from `integration`, merged by the owner with a merge commit, never
+    squashed. No release has been cut yet (`main` holds the initial commit). The host deploys by image digest from the
+    integration `ci` run, so `main` does not change what runs; the first release waits on the `qd-deploy-notify` decision in
+    quantdesk-infra (it compares the host against the `:main` tag).
