@@ -17,7 +17,8 @@ issue and do not put details in a commit message.
 - Owner controls go through `/api/control/*`, which accepts only same-origin calls from the console's own page, forwards the
   Cloudflare Access token (and the arm step-up code) and never a machine header. The api verifies the owner and writes the audit.
 - Every api answer is checked against the vendored contracts and the data-class denylist before it is drawn; a row that does
-  not fit is skipped and counted.
+  not fit is skipped and counted. An `account_ref` that fails core's pattern (a run of four digits, an account tail) is such a
+  row: it is never drawn.
 - The console does not verify the Access token itself; Cloudflare Access at the edge and the api do. `proxy.ts` only refuses a
   request that did not pass through Access.
 - Pages carry no account number. The image holds no tests, no fixtures and no key, and runs as uid 10011 on a read-only root.

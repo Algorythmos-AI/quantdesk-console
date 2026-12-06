@@ -2,11 +2,16 @@ import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
-import { isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
+import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
 import type { AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
+//
+// Every `account_ref` is checked against core's `$defs/account_ref` pattern (`isAccountRef`) before a page can draw
+// it: a label that holds a run of four digits or an account tail is not an account_ref. In a counted list (snapshots,
+// audit rows) such a row is skipped and counted like any unreadable row; in a list drawn whole (the arms of the control
+// state, the deliveries) it fails the read, since an arm left out could draw an armed account as not armed.
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -44,9 +49,10 @@ export function parseControlState(b: unknown): ControlState | null {
   }
   const arms: ControlState["arms"] = [];
   for (const a of b.arms) {
-    if (!isObj(a) || !isStr(a.account_ref) || typeof a.armed !== "boolean") return null;
+    if (!isObj(a) || !isAccountRef(a.account_ref) || typeof a.armed !== "boolean") return null;
     const rec = isObj(a.record) && isStr(a.record.expires_at) && Array.isArray(a.record.budgets) ? (a.record as unknown as ControlState["arms"][number]["record"]) : null;
     if (a.armed && rec === null) return null; // armed with no record to show is not a state we can draw
+    if (rec !== null && !isAccountRef(rec.account_ref)) return null; // the record's own copy of the label is checked too
     arms.push({ account_ref: a.account_ref, armed: a.armed, record: rec, seq: isNum(a.seq) ? a.seq : null });
   }
   const h = b.audit_head;
@@ -61,7 +67,7 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   const rows: SnapshotRow[] = [];
   let skipped = 0;
   for (const s of b.snapshots) {
-    if (isObj(s) && isStr(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isNum(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
+    if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isNum(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
       const acct = isObj(s.account) ? s.account : {};
       const account = { grossUsd: isNum(acct.gross_usd) && acct.gross_usd >= 0 ? acct.gross_usd : null, brokerPositionCount: isNum(acct.broker_position_count) && Number.isInteger(acct.broker_position_count) && acct.broker_position_count >= 0 ? acct.broker_position_count : null };
       rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account });
@@ -76,14 +82,14 @@ export function parseDeliveries(b: unknown): DeliveriesView | null {
   if (!isObj(b) || !Array.isArray(b.deliveries) || !Array.isArray(b.sources)) return null;
   const deliveries: DeliveriesView["deliveries"] = [];
   for (const d of b.deliveries) {
-    if (!isObj(d) || !isStr(d.account_ref)) return null;
+    if (!isObj(d) || !isAccountRef(d.account_ref)) return null;
     const { account_ref, ...rest } = d;
     if (!isDelivery(rest)) return null;
     deliveries.push({ ...rest, account_ref });
   }
   const sources: DeliveriesView["sources"] = [];
   for (const s of b.sources) {
-    if (!isObj(s) || !isStr(s.account_ref) || !isStr(s.as_of) || typeof s.stale !== "boolean" || typeof s.reported !== "boolean") return null;
+    if (!isObj(s) || !isAccountRef(s.account_ref) || !isStr(s.as_of) || typeof s.stale !== "boolean" || typeof s.reported !== "boolean") return null;
     sources.push({ account_ref: s.account_ref, as_of: s.as_of, stale: s.stale, reported: s.reported });
   }
   return { deliveries, sources };
@@ -161,8 +167,10 @@ export function parseAudit(b: unknown): (Counted<AuditRow> & { head: { seq: numb
   const rows: AuditRow[] = [];
   let skipped = 0;
   for (const r of b.rows) {
-    if (isObj(r) && isNum(r.seq) && isStr(r.ts) && isStr(r.actor) && isStr(r.action)) {
-      rows.push({ seq: r.seq, ts: r.ts, actor: r.actor, action: r.action, account_ref: isStr(r.account_ref) ? r.account_ref : null, scope: isStr(r.scope) ? r.scope : null, engine: isStr(r.engine) ? r.engine : null });
+    // account_ref is optional on an audit row (absent or null for a root kill); one that is present must be an account_ref.
+    const noRef = isObj(r) && (r.account_ref === undefined || r.account_ref === null);
+    if (isObj(r) && isNum(r.seq) && isStr(r.ts) && isStr(r.actor) && isStr(r.action) && (noRef || isAccountRef(r.account_ref))) {
+      rows.push({ seq: r.seq, ts: r.ts, actor: r.actor, action: r.action, account_ref: noRef ? null : (r.account_ref as string), scope: isStr(r.scope) ? r.scope : null, engine: isStr(r.engine) ? r.engine : null });
     } else skipped += 1;
   }
   return { rows, skipped, head: { seq: b.head.seq, hash: b.head.hash }, window_ok: b.window_ok };
@@ -266,17 +274,27 @@ export async function readReadiness(): Promise<Readiness> {
 
 /**
  * The live-readiness checklist: the api's `GET /readiness` when it serves one that fits, else the committed copy in
- * `src/data/readiness.json`. `source` says which, so the page can name it. A failed api read that is not a plain 404 is
- * also named, since the committed copy may then be older than what the api holds.
+ * `src/data/readiness.json`. `source` says which, so the page can name it.
+ *
+ * The committed copy stands in only when the api itself says it holds no checklist: a 404 whose body carries the code
+ * `NO_READINESS` (the api's answer until the owner's `readiness.json` is on the host). Any other 404 (a proxy, a wrong
+ * route, another code) is a failed read with no document: it is drawn as unknown, never as the committed copy, since
+ * a bare 404 does not say the api has nothing. A failure that is not a 404 (503, a refused key, a body that does not
+ * fit) keeps the committed copy and names the failure, since the copy may then be older than what the api holds.
  */
+export const NO_READINESS_CODE = "NO_READINESS";
 export interface ReadinessRead {
   doc: ReadinessDoc | null;
   source: "api" | "committed";
-  /** Why the api's copy was not used, when that was a failure and not "the route does not exist yet". */
+  /** Why the api's copy was not used, when that was a failure and not "the api holds no checklist yet". */
   apiReason: string | null;
 }
 export async function readReadinessDoc(): Promise<ReadinessRead> {
   const r = await read("/readiness", undefined, parseReadiness);
   if (r.ok) return { doc: r.data, source: "api", apiReason: null };
-  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason === "not_found" ? null : r.reason };
+  if (r.reason === "not_found") {
+    if (r.code === NO_READINESS_CODE) return { doc: COMMITTED_READINESS, source: "committed", apiReason: null };
+    return { doc: null, source: "api", apiReason: r.reason };
+  }
+  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason };
 }

@@ -12,7 +12,7 @@ kill 1/2/3, kill clear (with a reason code), disarm, arm (with a one-time step-u
 | `/live` | The arming record's four dollar limits and the engine budgets, what US$500 means for one contract (`src/lib/capital.ts`), delivered shares by id from `GET /deliveries` with a Close button on each open one, budgets used and left, latches, positions with a "protected at broker" badge, working orders, reconcile state, service levels. Owner controls. |
 | `/risk` | The arming record's dollar limits and the room left (positions, gross exposure and the broker's position count from execution's snapshot), each engine's budget, latches and kill, and execution's fixed caps (`src/lib/exec-limits.ts`). |
 | `/calendar` | Today's session (open, close, half day) and the next 14 days from the api's `GET /calendar` (market-data's calendar, relayed), market-data's calendar check, the expiry of each contract held, and the expiry-day and close times for full and half days. When the calendar cannot be read, no session day is guessed. |
-| `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one, else the committed `src/data/readiness.json`, which the owner updates by pull request. The one source that is not the api. |
+| `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one; the committed `src/data/readiness.json` (which the owner updates by pull request) stands in only when the api answers its own `404 NO_READINESS`, never on a bare 404. The one source that is not the api. |
 | `/gap-hunter` | Labelled next phase. While the api holds no kill file, snapshot or order event for it, a calm "not deployed in this phase" page; otherwise the full engine page (now-state, timeline, R ladder, protection record). |
 | `/trades` | Booked trades as an R curve with drawdown shading and R bars. Nothing under 2 trades, no symbol. |
 | `/tca`, `/drift`, `/research` | The api's research reports. |
@@ -25,7 +25,8 @@ kill 1/2/3, kill clear (with a reason code), disarm, arm (with a one-time step-u
 - `src/lib/api.ts` is the one client: a GET signed over `GET /path?query` with core's headers, key from
   `/run/secrets/qd_console_key` (or `QD_SECRETS_DIR`), api at `QD_API_URL` (`http://api:8000` in compose). It never throws.
 - `src/lib/reads.ts` checks each answer against the vendored contracts (`contracts/`, pinned by `CORE_SHA`, locked by
-  `contracts.lock.json`) and the data-class denylist. Unreadable rows are skipped and counted.
+  `contracts.lock.json`) and the data-class denylist; every `account_ref` must match core's `$defs/account_ref` pattern (no run
+  of four digits, no account tail). Unreadable rows are skipped and counted.
 - `/api/stream` relays the api's `/sse` with the console's key; `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 
