@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseAudit, parseControlState, parseEdition, parseFocus, parseHealth, parseOrders, parseReports, parseSnapshots } from "@/lib/reads";
+import snapshotSchema from "@contracts/snapshot.schema.json";
+import { parseAudit, parseControlState, parseDeliveries, parseEdition, parseFocus, parseHealth, parseOrders, parseReports, parseSnapshots } from "@/lib/reads";
+import { isAccountRef } from "@/lib/schemas";
 import { buildFixtures } from "../fixtures/data";
 
 const fx = buildFixtures(Date.UTC(2026, 11, 1, 15, 0, 0));
@@ -45,5 +47,57 @@ describe("typed reads", () => {
     const c = structuredClone(fx.control) as { arms: { record: unknown }[] };
     c.arms[0]!.record = null;
     expect(parseControlState(c)).toBeNull();
+  });
+});
+
+describe("account_ref is checked against core's $defs/account_ref pattern (R-console-1)", () => {
+  const snapshotRow = (account_ref: unknown) => ({ ...(fx.snapshots.gap_hunter as { snapshots: Record<string, unknown>[] }).snapshots[0]!, account_ref });
+  const auditRow = (account_ref: unknown) => ({ ...(fx.audit as { rows: Record<string, unknown>[] }).rows[0]!, seq: 2, account_ref });
+  // Synthetic labels only: a run of four digits, an account tail, an upper-case word, an empty word.
+  const BAD = ["live-1234", "live-...xyz", "live-…XYZ", "Live-Main", "l", ""];
+
+  it("takes the pattern from the vendored snapshot contract, not from a copy", () => {
+    const pattern = (snapshotSchema as { $defs: { account_ref: { pattern: string } } }).$defs.account_ref.pattern;
+    const re = new RegExp(pattern, "u");
+    for (const v of ["live-main", "acct-2", "a1", ...BAD]) expect(isAccountRef(v)).toBe(re.test(v));
+    expect(isAccountRef(42)).toBe(false);
+    expect(isAccountRef(null)).toBe(false);
+  });
+  it("renders a conforming ref", () => {
+    const s = parseSnapshots({ snapshots: [snapshotRow("live-main")] })!;
+    expect(s.rows.map((r) => r.account_ref)).toEqual(["live-main"]);
+    expect(s.skipped).toBe(0);
+    const a = parseAudit({ ...fx.audit, rows: [auditRow("live-main"), auditRow(null), auditRow(undefined)] })!;
+    expect(a.rows.map((r) => r.account_ref)).toEqual(["live-main", null, null]);
+    expect(a.skipped).toBe(0);
+  });
+  it("skips and counts a snapshot row whose ref holds four digits or an account tail, and never renders it", () => {
+    for (const bad of BAD) {
+      const s = parseSnapshots({ snapshots: [snapshotRow("live-main"), snapshotRow(bad)] })!;
+      expect([s.rows.length, s.skipped]).toEqual([1, 1]);
+      expect(s.rows.map((r) => r.account_ref)).toEqual(["live-main"]);
+    }
+  });
+  it("skips and counts an audit row with such a ref", () => {
+    for (const bad of BAD) {
+      const a = parseAudit({ ...fx.audit, rows: [auditRow(bad), auditRow("live-main")] })!;
+      expect([a.rows.length, a.skipped]).toEqual([1, 1]);
+      expect(a.rows[0]!.account_ref).toBe("live-main");
+    }
+  });
+  it("fails the whole read for an arm or a delivery with such a ref (a list drawn whole is not drawn in part)", () => {
+    for (const bad of BAD) {
+      const c = structuredClone(fx.control) as { arms: { account_ref: unknown }[] };
+      c.arms[0]!.account_ref = bad;
+      expect(parseControlState(c)).toBeNull();
+      const r = structuredClone(fx.control) as { arms: { record: { account_ref: unknown } }[] };
+      r.arms[0]!.record.account_ref = bad; // the arming record carries its own copy of the label
+      expect(parseControlState(r)).toBeNull();
+      const d = { deliveries: [{ id: "dlv-20261130-0001", symbol_ref_only: false, qty: 100, kind: "exercise", date: "2026-11-30", closed: false, account_ref: bad }], sources: [] };
+      expect(parseDeliveries(d)).toBeNull();
+      const src = { deliveries: [], sources: [{ account_ref: bad, as_of: "2026-12-01T14:59:57Z", stale: false, reported: true }] };
+      expect(parseDeliveries(src)).toBeNull();
+    }
+    expect(parseDeliveries({ deliveries: [], sources: [{ account_ref: "live-main", as_of: "2026-12-01T14:59:57Z", stale: false, reported: true }] })?.sources).toHaveLength(1);
   });
 });

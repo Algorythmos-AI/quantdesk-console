@@ -1,4 +1,4 @@
-import { NotReported, PageTitle } from "@/components/panels";
+import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,13 @@ export default async function ReadinessPage() {
         The plan&apos;s live-readiness checklist and phase status. Every item must be true before the first arming; only the owner ticks an item, arms or sets a limit. &quot;Partly shown&quot; means evidence exists but the item is not met or not ticked.
       </p>
       {!doc ? (
-        <NotReported what="Readiness checklist" why="Neither the api nor the console's committed copy has a checklist that fits its shape." />
+        apiReason ? (
+          // The api's copy could not be used and the committed copy does not stand in: a 404 without the NO_READINESS
+          // code (a proxy or a wrong route may be in the way), or another failure met by a committed copy that does not fit.
+          <ReadFailed what="Readiness checklist" r={{ ok: false, reason: apiReason }} />
+        ) : (
+          <NotReported what="Readiness checklist" why="Neither the api nor the console's committed copy has a checklist that fits its shape." />
+        )
       ) : (
         <>
           <p className="text-sm" data-testid="readiness-source">
