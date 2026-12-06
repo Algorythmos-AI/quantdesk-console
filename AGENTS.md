@@ -38,6 +38,6 @@ deployed console, and no test or script does either except against the local moc
 10. **Branches and releases.** `integration` is the default branch: branch from `origin/integration`, run `pnpm check` and
     `pnpm test:e2e`, open the PR into `integration`, let the required `ci` checks `test` and `image` pass, squash-merge.
     `main` is the release branch: it takes only a release PR from `integration`, merged by the owner with a merge commit, never
-    squashed. No release has been cut yet (`main` holds the initial commit). The host deploys by image digest from the
-    integration `ci` run, so `main` does not change what runs; the first release waits on the `qd-deploy-notify` decision in
-    quantdesk-infra (it compares the host against the `:main` tag).
+    squashed. The first release (#8, 2026-12-06) is on `main`. The host deploys by image digest, so a merge to `main`
+    changes nothing that runs until the owner's `qd-deploy`; `qd-deploy-notify` in quantdesk-infra pages when `main`'s image
+    is newer than the host's.
