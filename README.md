@@ -47,6 +47,14 @@ Image `ghcr.io/algorythmos-ai/quantdesk-console` (Dockerfile: standalone output,
 deployed by digest with `qd-deploy console <digest>`. It needs `QD_API_URL` and the secret file `qd_console_key` (register it in
 `quantdesk-infra` `docs/secrets.md` and the compose file; the key id is `console`, scope per `scopes.json`).
 
+## Branches and releases
+
+`integration` is the default branch: branch from `origin/integration`, open the PR into `integration`, let the `ci` checks `test` and
+`image` pass, squash-merge. `main` is the release branch: it takes only a release PR from `integration`, merged by the owner with a merge
+commit, never squashed. No release has been cut yet (`main` holds the initial commit). The host deploys by image digest from the
+integration `ci` run, so `main` does not change what runs; the first release waits on the `qd-deploy-notify` decision in quantdesk-infra
+(it compares the host against the `:main` tag).
+
 ## What it never does
 
 It never places an order, never holds a broker key, never reads a database, never shows data from anywhere but the api (the committed
