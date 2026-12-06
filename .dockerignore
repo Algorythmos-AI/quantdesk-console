@@ -1,0 +1,15 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!tsconfig.json
+!postcss.config.mjs
+!eslint.config.mjs
+!components.json
+!LICENSE
+!CORE_SHA
+!src/
+!public/
+!contracts/
+**/.DS_Store

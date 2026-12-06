@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import snapshotSchema from "@contracts/snapshot.schema.json";
+import { parseAudit, parseControlState, parseDeliveries, parseEdition, parseFocus, parseHealth, parseOrders, parseReports, parseSnapshots } from "@/lib/reads";
+import { isAccountRef } from "@/lib/schemas";
+import { buildFixtures } from "../fixtures/data";
+
+const fx = buildFixtures(Date.UTC(2026, 11, 1, 15, 0, 0));
+
+describe("typed reads", () => {
+  it("accept what the api sends", () => {
+    expect(parseControlState(fx.control)).not.toBeNull();
+    expect(parseHealth(fx.health)).not.toBeNull();
+    expect(parseAudit(fx.audit)?.rows).toHaveLength(1);
+    expect(parseSnapshots(fx.snapshots.gap_hunter)?.rows).toHaveLength(1);
+    expect(parseReports({ reports: fx.reports.tca })?.rows).toHaveLength(1);
+    expect(parseFocus(fx.focus)?.items.map((i) => i.symbol)).toEqual(["AAA", "MMM"]);
+    expect(parseEdition(fx.edition)?.tickers[0]).toMatchObject({ symbol: "AAA", close: 10.6, atr14: 0.5, expectedMoveDay: 0.4, closeChip: "STRONG" });
+  });
+  it("skip and count unreadable rows instead of drawing them (#727)", () => {
+    const bad = { events: [...fx.orders.slice(0, 2), { id: 5, event: { schema: "quantdesk/order_event@1", event: "nonsense" } }], next_before_id: null };
+    const o = parseOrders(bad)!;
+    expect(o.rows).toHaveLength(2);
+    expect(o.skipped).toBe(1);
+    const s = parseSnapshots({ snapshots: [...(fx.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots, { broken: true }] })!;
+    expect([s.rows.length, s.skipped]).toEqual([1, 1]);
+  });
+  it("reads research's days[] reports and the gate report, keeping figures and dropping tables", () => {
+    const tca = parseReports({ reports: fx.reports.tca })!.rows[0]!;
+    expect(tca.days).toHaveLength(3);
+    expect(Object.keys(tca.days[0]!.values)).not.toContain("transitions");
+    expect(tca.days[0]!.values.fill_rate_orders).toBe(0.9);
+    const replay = parseReports({ reports: fx.reports.replay })!.rows[0]!;
+    expect(replay.days[0]!.values.passed).toBe("yes");
+    expect(replay.summary.verdict).toBe("insufficient");
+    const gate = parseReports({ reports: fx.reports.gates })!.rows[0]!;
+    expect(gate.days[0]!.values.clean_sessions).toBe(4);
+    expect(parseReports({ reports: [{ nonsense: 1 }] })).toEqual({ rows: [], skipped: 1 });
+  });
+  it("refuse an edition that is not the contract, so no routine text is drawn", () => {
+    const bad = structuredClone(fx.edition) as { edition: { tickers: Record<string, unknown>[] } };
+    bad.edition.tickers[0]!.surprise = "free text";
+    expect(parseEdition(bad)).toBeNull();
+  });
+  it("refuse a shape that does not fit, and an armed state with no record", () => {
+    expect(parseControlState({})).toBeNull();
+    expect(parseHealth({ as_of: "x" })).toBeNull();
+    const c = structuredClone(fx.control) as { arms: { record: unknown }[] };
+    c.arms[0]!.record = null;
+    expect(parseControlState(c)).toBeNull();
+  });
+});
+
+describe("account_ref is checked against core's $defs/account_ref pattern (R-console-1)", () => {
+  const snapshotRow = (account_ref: unknown) => ({ ...(fx.snapshots.gap_hunter as { snapshots: Record<string, unknown>[] }).snapshots[0]!, account_ref });
+  const auditRow = (account_ref: unknown) => ({ ...(fx.audit as { rows: Record<string, unknown>[] }).rows[0]!, seq: 2, account_ref });
+  // Synthetic labels only: a run of four digits, an account tail, an upper-case word, an empty word.
+  const BAD = ["live-1234", "live-...xyz", "live-…XYZ", "Live-Main", "l", ""];
+
+  it("takes the pattern from the vendored snapshot contract, not from a copy", () => {
+    const pattern = (snapshotSchema as { $defs: { account_ref: { pattern: string } } }).$defs.account_ref.pattern;
+    const re = new RegExp(pattern, "u");
+    for (const v of ["live-main", "acct-2", "a1", ...BAD]) expect(isAccountRef(v)).toBe(re.test(v));
+    expect(isAccountRef(42)).toBe(false);
+    expect(isAccountRef(null)).toBe(false);
+  });
+  it("renders a conforming ref", () => {
+    const s = parseSnapshots({ snapshots: [snapshotRow("live-main")] })!;
+    expect(s.rows.map((r) => r.account_ref)).toEqual(["live-main"]);
+    expect(s.skipped).toBe(0);
+    const a = parseAudit({ ...fx.audit, rows: [auditRow("live-main"), auditRow(null), auditRow(undefined)] })!;
+    expect(a.rows.map((r) => r.account_ref)).toEqual(["live-main", null, null]);
+    expect(a.skipped).toBe(0);
+  });
+  it("skips and counts a snapshot row whose ref holds four digits or an account tail, and never renders it", () => {
+    for (const bad of BAD) {
+      const s = parseSnapshots({ snapshots: [snapshotRow("live-main"), snapshotRow(bad)] })!;
+      expect([s.rows.length, s.skipped]).toEqual([1, 1]);
+      expect(s.rows.map((r) => r.account_ref)).toEqual(["live-main"]);
+    }
+  });
+  it("skips and counts an audit row with such a ref", () => {
+    for (const bad of BAD) {
+      const a = parseAudit({ ...fx.audit, rows: [auditRow(bad), auditRow("live-main")] })!;
+      expect([a.rows.length, a.skipped]).toEqual([1, 1]);
+      expect(a.rows[0]!.account_ref).toBe("live-main");
+    }
+  });
+  it("fails the whole read for an arm or a delivery with such a ref (a list drawn whole is not drawn in part)", () => {
+    for (const bad of BAD) {
+      const c = structuredClone(fx.control) as { arms: { account_ref: unknown }[] };
+      c.arms[0]!.account_ref = bad;
+      expect(parseControlState(c)).toBeNull();
+      const r = structuredClone(fx.control) as { arms: { record: { account_ref: unknown } }[] };
+      r.arms[0]!.record.account_ref = bad; // the arming record carries its own copy of the label
+      expect(parseControlState(r)).toBeNull();
+      const d = { deliveries: [{ id: "dlv-20261130-0001", symbol_ref_only: false, qty: 100, kind: "exercise", date: "2026-11-30", closed: false, account_ref: bad }], sources: [] };
+      expect(parseDeliveries(d)).toBeNull();
+      const src = { deliveries: [], sources: [{ account_ref: bad, as_of: "2026-12-01T14:59:57Z", stale: false, reported: true }] };
+      expect(parseDeliveries(src)).toBeNull();
+    }
+    expect(parseDeliveries({ deliveries: [], sources: [{ account_ref: "live-main", as_of: "2026-12-01T14:59:57Z", stale: false, reported: true }] })?.sources).toHaveLength(1);
+  });
+});

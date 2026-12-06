@@ -1,2 +1,63 @@
 # quantdesk-console
-QuantDesk: console — the live desk's dashboard behind Cloudflare Access; reads only quantdesk-api (Next.js)
+
+The QuantDesk live desk: a Next.js dashboard behind Cloudflare Access. It reads only `quantdesk-api`, and it carries the owner's
+kill 1/2/3, kill clear (with a reason code), disarm, arm (with a one-time step-up code) and a delivered position's close to the api, which verifies the owner and writes the audit.
+
+## Pages
+
+| Page | Shows |
+|---|---|
+| `/` Today | Safety tiles (arming and expiry, root kill, per-engine kill, latches): three states, never colour alone, never "all clear" while a source is late, unknown or in dispute. Owner controls. |
+| `/options` | The first live engine. Now (arming, kill, entries-off codes including execution's pauses and disarm codes, heartbeat), today's decisions (intents, entries, refusals in words, and the api's day count from `GET /decisions`), positions (protected at broker, stop, time in trade, risk to the stop, execution's mark, open P&L and R now), fills and TCA, an expiry-day banner when a held contract expires today, focus names and the edition, the protection record. |
+| `/live` | The arming record's four dollar limits and the engine budgets, what US$500 means for one contract (`src/lib/capital.ts`), delivered shares by id from `GET /deliveries` with a Close button on each open one, budgets used and left, latches, positions with a "protected at broker" badge, working orders, reconcile state, service levels. Owner controls. |
+| `/risk` | The arming record's dollar limits and the room left (positions, gross exposure and the broker's position count from execution's snapshot), each engine's budget, latches and kill, and execution's fixed caps (`src/lib/exec-limits.ts`). |
+| `/calendar` | Today's session (open, close, half day) and the next 14 days from the api's `GET /calendar` (market-data's calendar, relayed), market-data's calendar check, the expiry of each contract held, and the expiry-day and close times for full and half days. When the calendar cannot be read, no session day is guessed. |
+| `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one; the committed `src/data/readiness.json` (which the owner updates by pull request) stands in only when the api answers its own `404 NO_READINESS`, never on a bare 404. The one source that is not the api. |
+| `/gap-hunter` | Labelled next phase. While the api holds no kill file, snapshot or order event for it, a calm "not deployed in this phase" page; otherwise the full engine page (now-state, timeline, R ladder, protection record). |
+| `/trades` | Booked trades as an R curve with drawdown shading and R bars. Nothing under 2 trades, no symbol. |
+| `/tca`, `/drift`, `/research` | The api's research reports. |
+| `/operations` | Health and deployed version per app, the control audit log and its chain. |
+| `/host` | Data entitlement, streams, rate budget and the other checks market-data and execution report. |
+| `/engineering` | How the console gets its data, and this build's commit, core pin and contract digest. |
+
+## How it works
+
+- `src/lib/api.ts` is the one client: a GET signed over `GET /path?query` with core's headers, key from
+  `/run/secrets/qd_console_key` (or `QD_SECRETS_DIR`), api at `QD_API_URL` (`http://api:8000` in compose). It never throws.
+- `src/lib/reads.ts` checks each answer against the vendored contracts (`contracts/`, pinned by `CORE_SHA`, locked by
+  `contracts.lock.json`) and the data-class denylist; every `account_ref` must match core's `$defs/account_ref` pattern (no run
+  of four digits, no account tail). Unreadable rows are skipped and counted.
+- `/api/stream` relays the api's `/sse` with the console's key; `/api/control/*` forwards the Access token the browser already has.
+- `/api/livez` is the container health check; it touches neither the api nor the key.
+
+## Run and test
+
+```
+pnpm install
+pnpm check            # contracts, doubles, lint, types, unit tests, build
+pnpm exec playwright install chromium   # once
+pnpm test:e2e         # the built server against a local mock api (test/mock-api), phone accessibility on every page
+```
+
+There is no fixture mode in the app. The seeded desk exists only under `test/`.
+The mock api verifies signatures and refuses machine headers on control routes, as the real api does.
+
+## Deploy
+
+Image `ghcr.io/algorythmos-ai/quantdesk-console` (Dockerfile: standalone output, uid 10011, port 3000, `HEALTHCHECK` on `/api/livez`),
+deployed by digest with `qd-deploy console <digest>`. It needs `QD_API_URL` and the secret file `qd_console_key` (register it in
+`quantdesk-infra` `docs/secrets.md` and the compose file; the key id is `console`, scope per `scopes.json`).
+
+## Branches and releases
+
+`integration` is the default branch: branch from `origin/integration`, open the PR into `integration`, let the `ci` checks `test` and
+`image` pass, squash-merge. `main` is the release branch: it takes only a release PR from `integration`, merged by the owner with a merge
+commit, never squashed. No release has been cut yet (`main` holds the initial commit). The host deploys by image digest from the
+integration `ci` run, so `main` does not change what runs; the first release waits on the `qd-deploy-notify` decision in quantdesk-infra
+(it compares the host against the `:main` tag).
+
+## What it never does
+
+It never places an order, never holds a broker key, never reads a database, never shows data from anywhere but the api (the committed
+readiness checklist and the capital constants excepted, and labelled so on the page), and never
+shows "ok" for something it could not read.

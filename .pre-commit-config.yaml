@@ -1,0 +1,18 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: contracts
+        name: contracts match their lock and the generated types
+        entry: pnpm contracts:check
+        language: system
+        pass_filenames: false
+        files: ^(contracts/|src/gen/)
+      - id: lint
+        name: eslint
+        entry: pnpm lint
+        language: system
+        pass_filenames: false
