@@ -1,6 +1,6 @@
 {
   "schema": "quantdesk/readiness@1",
-  "as_of": "2026-12-05",
+  "as_of": "2026-12-07",
   "capital_usd": 500,
   "first_engine": "options_clone",
   "phases": [
@@ -25,11 +25,11 @@
     {
       "id": "P2",
       "name": "Market data",
-      "status": "not_started",
+      "status": "in_progress",
       "owner": "agents",
-      "next": "On the next weekday, call the quote and option-quote routes from inside the network and log entitlement, streams, tape and any 429; then five such sessions.",
-      "evidence": "readiness audit 2026-12-05, section 5",
-      "date": null
+      "next": "Session 1 of 5 is 2026-12-07; sessions 2 to 5 follow on the next weekdays. After 20:00 New York, fill each session's row in the P2 record; a session counts only if it is clean.",
+      "evidence": "quantdesk-infra docs/runbooks/p2-record.md",
+      "date": "2026-12-07"
     },
     {
       "id": "P3",
