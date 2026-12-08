@@ -1,8 +1,7 @@
-import { NotReported, PageTitle, ReadFailed, Skipped, StatusBadge } from "@/components/panels";
+import { Age, NotReported, PageTitle, ReadFailed, Skipped, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { describeAge } from "@/lib/freshness";
 import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
 import { SOURCES } from "@/lib/sources";
@@ -34,7 +33,7 @@ export default async function OperationsPage() {
                     <tr key={s.service} className="border-border border-t" data-testid={`app-${s.service}`}>
                       <th scope="row" className="p-2 font-normal">{s.service}</th>
                       <td className="p-2"><StatusBadge s={s.status} /></td>
-                      <td className="p-2">{s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : describeAge(s.age_s)}</td>
+                      <td className="p-2">{s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}</td>
                       <td className="p-2 font-mono text-xs">{s.version ?? "—"}</td>
                       <td className="p-2">{s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (s.code ?? "—")}</td>
                     </tr>

@@ -29,6 +29,14 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   of four digits, no account tail). Unreadable rows are skipped and counted.
 - `/api/stream` relays the api's `/sse` with the console's key; `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
+- Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since that draw
+  on one shared one-second clock (`src/components/client/use-now.ts`), so a freshness badge turns late, the safety panel stops
+  saying "all clear", and an open P&L is dimmed as an "old mark" when a limit passes, without waiting for the next redraw. The
+  control state's age comes from its own `as_of`.
+- Each data panel of Today, Live and Options is drawn inside its own boundary (`src/components/client/pane-boundary.tsx`): one
+  that throws says it is unknown in its place, and the safety panel and the owner controls stay on the page.
+- Every page carries a Content-Security-Policy made in `src/proxy.ts` with a nonce for that request (`src/lib/csp.ts`): the
+  console's own origin only, scripts by nonce only. Answers under `/api` get a fixed policy from `next.config.ts` that loads nothing.
 
 ## Run and test
 

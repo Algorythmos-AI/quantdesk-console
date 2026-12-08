@@ -3,7 +3,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { describeAge } from "@/lib/freshness";
-import type { SafetyView, Tone } from "@/lib/safety";
+import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
 import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 
 const OVERALL: Record<SafetyView["overall"] | "not_current", { tone: Tone; word: string; line: string }> = {
@@ -16,11 +16,13 @@ const OVERALL: Record<SafetyView["overall"] | "not_current", { tone: Tone; word:
 
 /**
  * The safety tiles: three states, never colour alone, and never "all clear" while a source is stale, unknown or in
- * dispute (#707), nor once the page itself has stopped being redrawn. A "switch is on" stays shown: a stopped page
+ * dispute (#707), nor once the page itself has stopped being redrawn. The sources' ages count on in the browser. A "switch is on" stays shown: a stopped page
  * never hides a kill, it only stops claiming that nothing is wrong.
  */
-export function SafetyPanel({ view }: { view: SafetyView }) {
+export function SafetyPanel({ view: drawn }: { view: SafetyView }) {
   const age = useAgeS();
+  // Every source is as old as the server found it plus the time since: one that passes its limit here turns late here.
+  const view = ageSafetyView(drawn, age);
   const stalled = age > NOT_CURRENT_AFTER_S;
   const overall = stalled && view.overall !== "on" ? "not_current" : view.overall;
   const o = OVERALL[overall];
@@ -51,7 +53,7 @@ export function SafetyPanel({ view }: { view: SafetyView }) {
         {view.sources.map((s, i) => (
           <span key={s.key}>
             {i > 0 ? " · " : ""}
-            {s.label} {s.state === "read" ? (s.fresh ? describeAge(s.fresh.ageS) : "read") : s.state === "no_data" ? "none sent yet" : "unreadable"}
+            {s.label} {s.state === "read" ? (s.fresh && s.fresh.state !== "unknown" ? describeAge(s.fresh.ageS) : "read, age unknown") : s.state === "no_data" ? "none sent yet" : "unreadable"}
             {s.stale ? " (late)" : ""}
           </span>
         ))}

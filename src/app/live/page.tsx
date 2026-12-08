@@ -1,10 +1,11 @@
 import { ControlBar } from "@/components/client/control-bar";
+import { PaneBoundary } from "@/components/client/pane-boundary";
 import { ArmLimits, ProtectedBadge } from "@/components/desk-parts";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { deliveryList, loadDesk } from "@/lib/desk-data";
+import { deliveryList, loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { label } from "@/lib/safety";
@@ -35,39 +36,16 @@ function Budget({ s }: { s: SnapshotRow }) {
 export default async function LivePage() {
   const d = await loadDesk();
   const view = deskSafety(d);
-  const arm = d.control.ok ? d.control.data.arms : [];
-  const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
-  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
   return (
     <>
       <PageTitle title="Live" />
       <SafetyPanel view={view} />
       <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
 
-      <Card aria-labelledby="limits-h">
-        <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
-        {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
-        {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
-        {arm.map((a) => {
-          const live = a.armed && a.record !== null && Date.parse(a.record.expires_at) > d.now.getTime();
-          return (
-            <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
-              <p className="flex flex-wrap items-center gap-2 font-medium">
-                {a.account_ref}
-                {live && a.record ? <><Badge tone="info">Armed</Badge><span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : <Badge tone="neutral">Not armed</Badge>}
-              </p>
-              {a.record ? (
-                <>
-                  {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
-                  <ArmLimits rec={a.record} />
-                </>
-              ) : (
-                <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
-              )}
-            </div>
-          );
-        })}
-      </Card>
+      {/* Each data panel is drawn on its own: one that throws says so in its place, and the safety panel and the controls above stay. */}
+      <PaneBoundary name="Arming and dollar limits">
+        <Limits d={d} />
+      </PaneBoundary>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
         <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
@@ -79,36 +57,82 @@ export default async function LivePage() {
         <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
       </Card>
 
-      {d.engines.map((e) => {
-        const r = d.snapshots[e];
-        const snap = r && r.ok ? r.data.rows[0] : undefined;
+      {d.engines.map((e) => (
+        <PaneBoundary key={e} name={label(e)}>
+          <EngineCard d={d} e={e} />
+        </PaneBoundary>
+      ))}
+
+      <PaneBoundary name="Reconcile">
+        <Reconcile d={d} />
+      </PaneBoundary>
+    </>
+  );
+}
+
+function Limits({ d }: { d: Desk }) {
+  const arm = d.control.ok ? d.control.data.arms : [];
+  return (
+    <Card aria-labelledby="limits-h">
+      <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
+      {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
+      {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
+      {arm.map((a) => {
+        const live = a.armed && a.record !== null && Date.parse(a.record.expires_at) > d.now.getTime();
         return (
-          <Card key={e} aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
-            <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
-            {!r || !r.ok ? (
-              <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
-            ) : !snap ? (
-              <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
+          <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
+            <p className="flex flex-wrap items-center gap-2 font-medium">
+              {a.account_ref}
+              {live && a.record ? <><Badge tone="info">Armed</Badge><span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : <Badge tone="neutral">Not armed</Badge>}
+            </p>
+            {a.record ? (
+              <>
+                {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
+                <ArmLimits rec={a.record} />
+              </>
             ) : (
-              <EnginePanel snap={snap} />
+              <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
             )}
-          </Card>
+          </div>
         );
       })}
+    </Card>
+  );
+}
 
-      <Card aria-labelledby="rec-h">
-        <CardTitle id="rec-h">Reconcile</CardTitle>
-        {!d.health.ok ? (
-          <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
-        ) : !exec ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
-        ) : !reconcile ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
-        ) : (
-          <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
-        )}
-      </Card>
-    </>
+function EngineCard({ d, e }: { d: Desk; e: string }) {
+  const r = d.snapshots[e];
+  const snap = r && r.ok ? r.data.rows[0] : undefined;
+  return (
+    <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
+      <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
+      {!r || !r.ok ? (
+        <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
+      ) : !snap ? (
+        <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
+      ) : (
+        <EnginePanel snap={snap} />
+      )}
+    </Card>
+  );
+}
+
+function Reconcile({ d }: { d: Desk }) {
+  const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
+  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
+  return (
+    <Card aria-labelledby="rec-h">
+      <CardTitle id="rec-h">Reconcile</CardTitle>
+      {!d.health.ok ? (
+        <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
+      ) : !exec ? (
+        <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
+      ) : !reconcile ? (
+        <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
+      ) : (
+        <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
+      )}
+    </Card>
   );
 }
 

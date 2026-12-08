@@ -1,0 +1,70 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { Badge } from "@/components/ui/badge";
+import { agedBy, describeAge, duration, heartbeatView, isStale, markAge, type Freshness } from "@/lib/freshness";
+import type { Tone } from "@/lib/safety";
+import { useAgeS } from "./currency";
+
+// Ages that keep counting in the browser. The server draws each one from the api's own figure; from then on the
+// browser adds the seconds that have passed since this draw reached it (`useAgeS`, one shared tick for the page), so
+// an age grows and a badge passes its limit between two redraws. Each is mounted with a `key` that changes on every
+// server draw (panels.tsx), which is what restarts the count. The server's value is what is drawn first.
+
+const FRESH_WORDS = { fresh: "Fresh", late: "Late", stopped: "Stopped", unknown: "Unknown" } as const;
+const FRESH_TONE: Record<Freshness["state"], Tone> = { fresh: "good", late: "warn", stopped: "bad", unknown: "neutral" };
+
+/** How fresh a feed is, as a badge: it turns late, then stopped, in the browser when its limit passes. */
+export function LiveFreshBadge({ f }: { f: Freshness }) {
+  const now = agedBy(f, useAgeS());
+  return (
+    <span className="inline-flex" data-testid="fresh-badge" data-fresh={now.state}>
+      <Badge tone={FRESH_TONE[now.state]} unknown={now.state === "unknown"}>
+        {now.state === "unknown" ? "No data yet" : `${FRESH_WORDS[now.state]} · ${describeAge(now.ageS)}`}
+      </Badge>
+    </span>
+  );
+}
+
+/** "12 s ago", counting. `ageS` null is "not sent". */
+export function LiveAge({ ageS }: { ageS: number | null }) {
+  const more = useAgeS();
+  return <span data-testid="live-age">{describeAge(ageS === null ? null : ageS + more)}</span>;
+}
+
+/** A length of time that is still running ("In trade"), counting. */
+export function LiveDuration({ s }: { s: number }) {
+  const more = useAgeS();
+  return <>{duration(s + more)}</>;
+}
+
+/** An engine's heartbeat: good only while it is within `maxS` and its snapshot is not late, judged on every tick. */
+export function LiveHeartbeat({ ageS, maxS, snapshot }: { ageS: number; maxS: number; snapshot: Freshness }) {
+  const more = useAgeS();
+  const age = ageS + more;
+  const v = heartbeatView(age, maxS, isStale(agedBy(snapshot, more)));
+  return (
+    <Badge tone={v.ok ? "good" : "bad"}>
+      {describeAge(age)}
+      {v.note ? `, ${v.note}` : ""}
+    </Badge>
+  );
+}
+
+/**
+ * A figure that rests on a position's mark: the mark itself, the open P&L, R now. While the mark is current it is drawn
+ * as it is. Once the snapshot is late or the quote behind the mark is older than the limit, it is dimmed and labelled
+ * "old mark", so it is not read as a current number.
+ */
+export function MarkFigure({ markAgeS, snapshot, showAge, children }: { markAgeS: number | null; snapshot: Freshness; showAge?: boolean; children: ReactNode }) {
+  const more = useAgeS();
+  const age = markAgeS === null ? null : markAgeS + more;
+  const state = markAge({ markAgeS: age, snapshotLate: isStale(agedBy(snapshot, more)) });
+  return (
+    <span data-mark={state}>
+      <span className={state === "current" ? undefined : "text-muted-foreground"}>{children}</span>
+      {state !== "current" ? <span className="text-warn block text-xs font-semibold">{state === "old" ? "old mark" : "old mark, no time sent"}</span> : null}
+      {showAge && age !== null ? <span className="text-muted-foreground block text-xs">{describeAge(age)}</span> : null}
+    </span>
+  );
+}

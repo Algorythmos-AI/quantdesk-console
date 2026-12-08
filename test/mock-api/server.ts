@@ -23,7 +23,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -68,8 +68,11 @@ function view(): Fixtures {
   const now = Date.now();
   for (const [e, v] of Object.entries(f.snapshots)) {
     const row = (v as { snapshots: Record<string, unknown>[] }).snapshots[0]!;
-    row.as_of = iso(now - 3000);
-    row.age_s = scenario === "stale" ? 200 : 3;
+    // "aging": a snapshot three seconds short of its 30 s limit and not flagged stale, the same on every read, so
+    // only the browser's own count can take it past the limit.
+    const age = scenario === "stale" ? 200 : scenario === "aging" ? 27 : 3;
+    row.as_of = iso(now - age * 1000);
+    row.age_s = age;
     row.stale = scenario === "stale";
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
@@ -84,7 +87,11 @@ function view(): Fixtures {
       st.working_orders = [];
     }
   }
-  (f.control as { as_of: string }).as_of = iso(now);
+  // "control_old": a control document two minutes old, as a cache or a stalled api would hand over.
+  (f.control as { as_of: string }).as_of = iso(scenario === "control_old" ? now - 120_000 : now);
+  // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read accepts
+  // the record, and the panel that draws its limits cannot.
+  if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
   // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
   // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.
   const k = (f.control as { kill: { root: { state: number | null }; engines: Record<string, { state: number | null; source: string | null }> } }).kill;
@@ -101,13 +108,13 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
-  if (scenario === "options_trade") {
+  if (scenario === "options_trade" || scenario === "old_mark") {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
     const now2 = Date.now();
     const id = intentId("options_clone", now2, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
-    st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"], mark_price: 1.4, mark_at: iso(now2 - 4000) }];
+    st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"], mark_price: 1.4, mark_at: iso(now2 - (scenario === "old_mark" ? 300_000 : 4000)) }];
     st.entries_off_codes = ["ENTITLEMENT_LOST"];
     st.working_orders = [{ client_order_id: `${id}-p1`, broker_order_id: "b-ostop", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 0.8, broker_status: "new" }];
     const at = now2 - 30 * 60_000;

@@ -21,6 +21,23 @@ export function freshnessOf(src: { ageS: number | null; stale?: boolean | null; 
   return { state: "fresh", ageS: age };
 }
 
+/**
+ * The same reading `elapsedS` seconds later, with nothing new heard since: the age has grown by that much, and a
+ * reading that was already late stays late. The browser uses it between two redraws, so a badge passes its limit
+ * when the limit passes, not when the page is next refreshed.
+ */
+export function agedBy(f: Freshness, elapsedS: number, lateAfterS?: number): Freshness {
+  if (f.state === "unknown" || f.ageS === null) return f;
+  const more = Number.isFinite(elapsedS) && elapsedS > 0 ? elapsedS : 0;
+  return freshnessOf({ ageS: f.ageS + more, stale: f.state !== "fresh", lateAfterS });
+}
+
+/** Whole seconds from `sinceMs` to `nowMs` on one clock; zero before the clock is known and never negative. */
+export function elapsedS(nowMs: number | null, sinceMs: number): number {
+  if (nowMs === null || !Number.isFinite(nowMs) || !Number.isFinite(sinceMs)) return 0;
+  return Math.max(0, Math.floor((nowMs - sinceMs) / 1000));
+}
+
 /** A source whose "off" may no longer hold. */
 export const isStale = (f: Freshness): boolean => f.state === "late" || f.state === "stopped";
 
@@ -33,4 +50,38 @@ export function describeAge(ageS: number | null): string {
   if (m < 60) return `${m} min ago`;
   const h = Math.floor(m / 60);
   return h < 48 ? `${h} h ${m % 60} min ago` : `${Math.floor(h / 24)} days ago`;
+}
+
+/**
+ * An engine's heartbeat as the desk states it: good only while it is within execution's limit and the snapshot that
+ * carries it is not late. `note` says which of the two failed.
+ */
+export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean): { ok: boolean; note: string | null } {
+  if (snapshotLate) return { ok: false, note: "snapshot late" };
+  if (ageS > maxS) return { ok: false, note: `over ${maxS} s` };
+  return { ok: true, note: null };
+}
+
+/** "1 h 05 min", "12 min", "40 s". */
+export function duration(s: number | null): string {
+  if (s === null) return "—";
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+/** A mark older than this is not a current price: the same limit as a snapshot's. */
+export const MARK_OLD_AFTER_S = SNAPSHOT_LATE_AFTER_S;
+
+export type MarkAge = "current" | "old" | "undated";
+
+/**
+ * Whether a position's mark, and the open P&L and R worked out from it, may be shown as current figures. Not when the
+ * snapshot that carries the mark is late, not when the quote behind it is older than the limit, and not when the
+ * snapshot gives the mark no time at all ("undated"): those are drawn dimmed and labelled as an old mark.
+ */
+export function markAge(m: { markAgeS: number | null; snapshotLate: boolean; limitS?: number }): MarkAge {
+  if (m.markAgeS === null || !Number.isFinite(m.markAgeS) || m.markAgeS < 0) return "undated";
+  return m.snapshotLate || m.markAgeS > (m.limitS ?? MARK_OLD_AFTER_S) ? "old" : "current";
 }

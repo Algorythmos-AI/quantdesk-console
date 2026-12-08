@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import { LiveLink } from "@/components/client/live-link";
 import { NavTabs } from "@/components/client/nav-tabs";
 import "./globals.css";
@@ -10,7 +11,10 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Every document is drawn for its own request, the not-found page included: the script policy admits only scripts
+  // that carry the request's nonce (src/proxy.ts), and a page built ahead of time would carry none.
+  await connection();
   return (
     <html lang="en">
       <body className="min-h-screen">

@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import { agedBy, freshnessOf, heartbeatView, markAge, MARK_OLD_AFTER_S, SNAPSHOT_LATE_AFTER_S } from "@/lib/freshness";
+import { hero } from "@/lib/now-state";
+import { ageSafetyView, CONTROL_CLOCK_SLACK_S, CONTROL_LATE_AFTER_S, controlFreshness, safetyView, type Read, type SafetyInput } from "@/lib/safety";
+import type { ControlState, SnapshotRow } from "@/lib/types";
+import { buildFixtures } from "../fixtures/data";
+import { PROVOKED, serverErrorLines } from "../e2e/server-errors";
+
+const NOW = new Date("2026-12-01T15:00:00Z");
+const fx = buildFixtures(NOW.getTime());
+const control = (over: (c: ControlState) => void = () => undefined): Read<ControlState> => {
+  const c = structuredClone(fx.control) as unknown as ControlState;
+  over(c);
+  return { ok: true, data: c };
+};
+const snap = (engine: string, over: (r: SnapshotRow) => void = () => undefined): Read<{ rows: SnapshotRow[] }> => {
+  const r = structuredClone((fx.snapshots[engine] as { snapshots: SnapshotRow[] }).snapshots[0]!);
+  over(r);
+  return { ok: true, data: { rows: [r] } };
+};
+const input = (over: Partial<SafetyInput> = {}): SafetyInput => ({
+  control: control(),
+  snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone") },
+  engines: ["gap_hunter", "options_clone"],
+  now: NOW,
+  ...over,
+});
+const ago = (s: number) => new Date(NOW.getTime() - s * 1000).toISOString();
+const tile = (v: ReturnType<typeof safetyView>, key: string) => v.tiles.find((t) => t.key === key)!;
+const source = (v: ReturnType<typeof safetyView>, key: string) => v.sources.find((s) => s.key === key)!;
+
+describe("an age a while after it was read", () => {
+  it("passes from fresh to late to stopped as the seconds since the draw add up", () => {
+    const f = freshnessOf({ ageS: 27, stale: false });
+    expect(f.state).toBe("fresh");
+    expect(agedBy(f, 0)).toEqual({ state: "fresh", ageS: 27 });
+    expect(agedBy(f, 3)).toEqual({ state: "fresh", ageS: 30 });
+    expect(agedBy(f, 4)).toEqual({ state: "late", ageS: 31 });
+    expect(agedBy(f, 64)).toEqual({ state: "stopped", ageS: 91 });
+  });
+  it("never turns a late reading fresh again, and never makes an age younger", () => {
+    const flagged = freshnessOf({ ageS: 5, stale: true });
+    expect(agedBy(flagged, 1).state).toBe("late");
+    expect(agedBy(freshnessOf({ ageS: 10 }), -50)).toEqual({ state: "fresh", ageS: 10 });
+    expect(agedBy(freshnessOf({ ageS: 10 }), Number.NaN)).toEqual({ state: "fresh", ageS: 10 });
+  });
+  it("leaves an unknown age unknown", () => {
+    expect(agedBy(freshnessOf({ ageS: null }), 100)).toEqual({ state: "unknown", ageS: null });
+  });
+  it("judges against the source's own limit", () => {
+    expect(agedBy({ state: "fresh", ageS: 0 }, 31, CONTROL_LATE_AFTER_S).state).toBe("late");
+    expect(agedBy({ state: "fresh", ageS: 0 }, 31, 60).state).toBe("fresh");
+  });
+});
+
+describe("heartbeat", () => {
+  it("is good only within its limit and on a snapshot that is not late", () => {
+    expect(heartbeatView(4, 30, false)).toEqual({ ok: true, note: null });
+    expect(heartbeatView(30, 30, false).ok).toBe(true);
+    expect(heartbeatView(31, 30, false)).toEqual({ ok: false, note: "over 30 s" });
+    expect(heartbeatView(4, 30, true)).toEqual({ ok: false, note: "snapshot late" });
+  });
+});
+
+describe("figures that rest on a mark", () => {
+  it("are current only on a mark within the limit from a snapshot that is not late", () => {
+    expect(MARK_OLD_AFTER_S).toBe(SNAPSHOT_LATE_AFTER_S);
+    expect(markAge({ markAgeS: 4, snapshotLate: false })).toBe("current");
+    expect(markAge({ markAgeS: MARK_OLD_AFTER_S, snapshotLate: false })).toBe("current");
+    expect(markAge({ markAgeS: MARK_OLD_AFTER_S + 1, snapshotLate: false })).toBe("old");
+    expect(markAge({ markAgeS: 4, snapshotLate: true })).toBe("old");
+  });
+  it("are never current on a mark with no time", () => {
+    expect(markAge({ markAgeS: null, snapshotLate: false })).toBe("undated");
+    expect(markAge({ markAgeS: Number.NaN, snapshotLate: false })).toBe("undated");
+    expect(markAge({ markAgeS: -3, snapshotLate: false })).toBe("undated");
+  });
+});
+
+describe("the now-state sentence", () => {
+  it("carries no age of its own when the snapshot is late: the badge beside it counts", () => {
+    const row = structuredClone((fx.snapshots.options_clone as { snapshots: SnapshotRow[] }).snapshots[0]!);
+    const h = hero({ snapshot: { ...row, stale: true, age_s: 100 }, killRoot: false, killEngine: false });
+    expect(h.word).toBe("Snapshot late");
+    expect(h.line).toContain("The snapshot is late");
+    expect(h.line).not.toMatch(/\d+ (s|min) ago/);
+  });
+});
+
+describe("the control state's own age", () => {
+  it("is read from the document's as_of", () => {
+    expect(controlFreshness(ago(0), NOW)).toEqual({ state: "fresh", ageS: 0 });
+    expect(controlFreshness(ago(12), NOW)).toEqual({ state: "fresh", ageS: 12 });
+    expect(controlFreshness(ago(CONTROL_LATE_AFTER_S + 1), NOW).state).toBe("late");
+    expect(controlFreshness(ago(600), NOW).state).toBe("stopped");
+  });
+  it("takes a time a little ahead of the console's clock as now, and one further ahead as unknown", () => {
+    expect(controlFreshness(ago(-CONTROL_CLOCK_SLACK_S), NOW)).toEqual({ state: "fresh", ageS: 0 });
+    expect(controlFreshness(ago(-CONTROL_CLOCK_SLACK_S - 1), NOW)).toEqual({ state: "unknown", ageS: null });
+  });
+  it("is unknown when as_of is not a time", () => {
+    expect(controlFreshness("yesterday", NOW)).toEqual({ state: "unknown", ageS: null });
+    expect(controlFreshness("", NOW)).toEqual({ state: "unknown", ageS: null });
+  });
+  it("a current control document reads as before", () => {
+    const v = safetyView(input());
+    expect(source(v, "control")).toMatchObject({ state: "read", stale: false, fresh: { state: "fresh", ageS: 0 } });
+    expect(v.overall).toBe("clear");
+  });
+  it("a control document older than the limit is late: never all clear, and an off switch says so", () => {
+    const v = safetyView(input({ control: control((c) => (c.as_of = ago(120))) }));
+    expect(source(v, "control")).toMatchObject({ stale: true, fresh: { state: "stopped", ageS: 120 } });
+    expect(v.overall).toBe("stale");
+    expect(tile(v, "kill-root")).toMatchObject({ on: false, word: "Off, but late", tone: "warn", stale: true });
+    expect(tile(v, "kill-root").detail).toMatch(/control state is late/);
+    expect(tile(v, "kill-options_clone").word).toBe("Off, but late");
+    expect(tile(v, "arm-live-main")).toMatchObject({ word: "Armed, but late", tone: "warn", stale: true });
+    // The latch comes from the snapshot, which is fresh.
+    expect(tile(v, "latch-options_clone")).toMatchObject({ word: "Clear", stale: false });
+  });
+  it("a kill that is on stays on with a late control document", () => {
+    const v = safetyView(
+      input({
+        control: control((c) => ((c.as_of = ago(120)), (c.kill.root = { state: 2, unreadable: false }))),
+        snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.kill_state = 2)), options_clone: snap("options_clone", (r) => (r.state.kill_state = 2)) },
+      }),
+    );
+    expect(tile(v, "kill-root")).toMatchObject({ on: true, word: "On, state 2", tone: "bad", stale: true });
+    expect(v.overall).toBe("on");
+  });
+  it("a control document with no usable time is unknown, never current", () => {
+    const v = safetyView(input({ control: control((c) => (c.as_of = "not a time")) }));
+    expect(source(v, "control").fresh).toEqual({ state: "unknown", ageS: null });
+    expect(v.overall).toBe("unknown");
+    expect(tile(v, "kill-root")).toMatchObject({ on: null, word: "Off, age unknown", tone: "warn" });
+    expect(tile(v, "arm-live-main").word).toBe("Armed, age unknown");
+  });
+});
+
+describe("the safety view a while after it was drawn", () => {
+  it("is unchanged at the moment of the draw", () => {
+    const v = safetyView(input());
+    expect(ageSafetyView(v, 0)).toBe(v);
+  });
+  it("counts every source's age on", () => {
+    const v = ageSafetyView(safetyView(input()), 5);
+    expect(source(v, "control").fresh).toEqual({ state: "fresh", ageS: 5 });
+    expect(source(v, "snap-options_clone").fresh).toEqual({ state: "fresh", ageS: 8 });
+    expect(v.overall).toBe("clear");
+  });
+  it("stops saying all clear when a snapshot passes its limit, and its latch says late", () => {
+    const drawn = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.age_s = 27)) } }));
+    expect(drawn.overall).toBe("clear");
+    expect(ageSafetyView(drawn, 3).overall).toBe("clear");
+    const v = ageSafetyView(drawn, 4);
+    expect(v.overall).toBe("stale");
+    expect(source(v, "snap-options_clone")).toMatchObject({ stale: true, fresh: { state: "late", ageS: 31 } });
+    expect(tile(v, "latch-options_clone")).toMatchObject({ on: false, word: "Clear, but late", tone: "warn", stale: true });
+    expect(tile(v, "latch-gap_hunter").word).toBe("Clear");
+    expect(tile(v, "kill-root").word).toBe("Off");
+  });
+  it("turns what control says late when the control document passes its limit", () => {
+    const v = ageSafetyView(safetyView(input()), CONTROL_LATE_AFTER_S + 1);
+    expect(source(v, "control").stale).toBe(true);
+    expect(tile(v, "kill-root").word).toBe("Off, but late");
+    expect(tile(v, "arm-live-main").word).toBe("Armed, but late");
+    expect(v.overall).toBe("stale");
+  });
+  it("keeps a switch that is on as on, and an unknown as unknown", () => {
+    const latched = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.latches = ["DAY_LOSS"])), options_clone: snap("options_clone") } }));
+    const v = ageSafetyView(latched, 500);
+    expect(tile(v, "latch-gap_hunter")).toMatchObject({ on: true, word: "Latched", tone: "bad" });
+    expect(v.overall).toBe("on");
+    const unknown = ageSafetyView(safetyView(input({ control: { ok: false } })), 500);
+    expect(unknown.overall).toBe("unknown");
+    expect(tile(unknown, "kill-root").word).toBe("Unknown");
+  });
+});
+
+describe("the browser tests' server-error gate", () => {
+  const p = PROVOKED[0]!;
+  const ours = (route: string, error: string) => JSON.stringify({ level: "error", event: "request_error", path: route, route, error });
+  it("lets through only the one provoked throw, by its exact route and message", () => {
+    expect(serverErrorLines([`⨯ ${p.error}`, ours(p.route, p.error), "ready"].join("\n"))).toEqual([]);
+    // As Next prints it: the mark wrapped in colour codes.
+    expect(serverErrorLines([`\u001b[31m\u001b[1m⨯\u001b[22m\u001b[39m ${p.error}`, ours(p.route, p.error)].join("\n"))).toEqual([]);
+  });
+  it("still fails on the same message from another route, and keeps both of its lines", () => {
+    const text = [`⨯ ${p.error}`, ours("/risk", p.error)].join("\n");
+    expect(serverErrorLines(text)).toEqual([`⨯ ${p.error}`, ours("/risk", p.error)]);
+  });
+  it("still fails on any other error", () => {
+    expect(serverErrorLines(ours(p.route, "TypeError: something else"))).toHaveLength(1);
+    expect(serverErrorLines("⨯ Error: boom")).toEqual(["⨯ Error: boom"]);
+    expect(serverErrorLines("Unhandled rejection")).toHaveLength(1);
+  });
+});

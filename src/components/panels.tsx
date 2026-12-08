@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
+import { LiveAge, LiveFreshBadge } from "@/components/client/ages";
 import { RenderStamp } from "@/components/client/render-stamp";
 import { SafetyPanel as SafetyPanelClient } from "@/components/client/safety-panel";
 import { Badge } from "@/components/ui/badge";
-import { describeAge, type Freshness } from "@/lib/freshness";
+import type { Freshness } from "@/lib/freshness";
 import { stampNow } from "@/lib/stamp";
 import { failureWords } from "@/lib/desk-data";
 import { isNoneYet, sourceWords, type Source } from "@/lib/sources";
@@ -43,15 +44,14 @@ export function Skipped({ n }: { n: number }) {
   ) : null;
 }
 
-const FRESH_WORDS = { fresh: "Fresh", late: "Late", stopped: "Stopped", unknown: "Unknown" } as const;
-const FRESH_TONE: Record<Freshness["state"], Tone> = { fresh: "good", late: "warn", stopped: "bad", unknown: "neutral" };
-
+/** How fresh a feed is. The browser keeps the age counting and turns the badge late when its limit passes (client/ages.tsx). */
 export function FreshBadge({ f }: { f: Freshness }) {
-  return (
-    <Badge tone={FRESH_TONE[f.state]} unknown={f.state === "unknown"}>
-      {f.state === "unknown" ? "No data yet" : `${FRESH_WORDS[f.state]} · ${describeAge(f.ageS)}`}
-    </Badge>
-  );
+  return <LiveFreshBadge key={stampNow()} f={f} />;
+}
+
+/** "12 s ago" that keeps counting in the browser. */
+export function Age({ ageS }: { ageS: number | null }) {
+  return <LiveAge key={stampNow()} ageS={ageS} />;
 }
 
 export const statusTone = (s: Status): Tone => (s === "ok" ? "good" : s === "degraded" ? "warn" : "bad");
