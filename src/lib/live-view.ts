@@ -91,13 +91,15 @@ export async function liveAnswer(
 /**
  * What the snapshot says of the engine outside its positions, as a short mark the browser can only compare. The live
  * layer keeps the positions current by itself; the rest is drawn by the page, so a read whose mark differs from the
- * one before it is a reason to draw the page again. Not in it: figures that move with every mark (gross exposure),
- * the health and service-level figures, and any broker id.
+ * one before it is a reason to draw the page again. In it: arming, kill state, budgets, latches, the codes, working
+ * orders, the health status and its codes. Not in it: figures that move with every mark (gross exposure), the
+ * service-level figures, and any broker id.
  */
 function restMark(row: SnapshotRow): string {
   const s = row.state;
   const orders = s.working_orders.map((w) => [w.client_order_id, w.kind, w.side, w.type, w.qty, w.limit_price, w.stop_price, w.broker_status]);
-  const said = [row.stale, s.armed, s.kill_state, s.budget_usd, s.used_usd, s.left_usd, s.latches, s.entries_off_codes ?? null, s.disarmed_codes ?? null, orders, row.account.brokerPositionCount];
+  const health = s.health ? [s.health.status, s.health.codes] : null;
+  const said = [row.stale, s.armed, s.kill_state, s.budget_usd, s.used_usd, s.left_usd, s.latches, s.entries_off_codes ?? null, s.disarmed_codes ?? null, orders, row.account.brokerPositionCount, health];
   return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
 }
 
@@ -107,10 +109,17 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
   if (!r.ok) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: failOf(r) };
   const row = r.data.rows[0] ?? null;
   if (row === null) return { view: null, rest: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  const used = new Map<string, number>();
   const positions: PositionView[] = row.state.positions.map((p, i) => {
     const facts = positionFacts(row.state, i, events, nowMs);
+    // Two trades can hold the same contract: the intent that owns the position's stop tells them apart, and stays the
+    // same when another position comes or goes. One that cannot be tied to an intent is told apart by its turn.
+    const intent = events.find((e) => e.broker_order_id !== null && p.stop_order_ids.includes(e.broker_order_id))?.intent_id ?? "";
+    const base = `${p.symbol}-${p.occ ?? ""}-${intent}`;
+    const turn = used.get(base) ?? 0;
+    used.set(base, turn + 1);
     return {
-      key: `${p.symbol}-${p.occ ?? i}`,
+      key: turn === 0 ? base : `${base}#${turn}`,
       symbol: p.symbol,
       occ: p.occ ?? null,
       assetClass: p.asset_class,

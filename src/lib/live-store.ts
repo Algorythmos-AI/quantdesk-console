@@ -140,7 +140,9 @@ export function retryDelayMs(failures: number): number | null {
 
 export type StreamEvent =
   | { type: "order"; cursor: Cursor; engine: string; seen: number; order: LiveOrder | null }
-  | { type: "snapshot"; cursor: Cursor; seen: number };
+  | { type: "snapshot"; cursor: Cursor; seen: number }
+  /** The relay did not send an event on (it did not fit its contract, or was too large). `cursor`: where the stream had got to, when the event said. */
+  | { type: "gap"; cursor: Cursor | null; seen: number };
 
 export type LiveAction =
   | { kind: "seed"; engine: string; orders: OrdersAnswer | null; snapshot: SnapshotAnswer }
@@ -205,7 +207,10 @@ export function liveReducer(s: LiveState, a: LiveAction): LiveState {
       const e = takeSnapshot(a.orders === null ? held : takeOrders(held, a.orders), a.snapshot);
       // An engine the store did not hold could not be marked by the events that passed while its page was arriving:
       // if one was sent after this draw's reads began, the draw may not have it, and the engine is read.
-      const missed = known === undefined && s.heard >= Math.min(a.snapshot.startedAt, a.orders?.startedAt ?? Infinity);
+      // The same holds for an engine held without its order events (a page that shows only its positions), when a
+      // draw now brings them: the order events that passed meanwhile were not its concern.
+      const joins = known === undefined ? s.heard >= Math.min(a.snapshot.startedAt, a.orders?.startedAt ?? Infinity) : known.orders === null && a.orders !== null && s.heard >= a.orders.startedAt;
+      const missed = joins;
       // A full draw newer than what is held is an answer in full: nothing is "behind" it. The draw already held, put
       // over the store again (every panel does that at each render), says nothing new and clears nothing.
       const newer = known === undefined || known.snapshot === null || a.snapshot.startedAt > known.snapshot.startedAt;
@@ -256,6 +261,13 @@ export function liveReducer(s: LiveState, a: LiveAction): LiveState {
       const ev = a.event;
       const last = s.cursor;
       const heard = Math.max(s.heard, ev.seen);
+      if (ev.type === "gap") {
+        // Something was not sent on, and what it was is not known here: every engine is read. The cursor moves on to
+        // the dropped event's when it said one (never back), so the event after it follows on and is put in place.
+        const c = ev.cursor;
+        const cursor = c === null ? last : last === null ? { ...c } : { o: Math.max(last.o, c.o), s: Math.max(last.s, c.s) };
+        return needAll({ ...bump(s, "gaps"), heard, cursor });
+      }
       if (last !== null) {
         const [n, at] = ev.type === "snapshot" ? [ev.cursor.s, last.s] : [ev.cursor.o, last.o];
         if (n <= at) {
@@ -292,6 +304,19 @@ export function liveReducer(s: LiveState, a: LiveAction): LiveState {
   }
 }
 
+/**
+ * Whether a read between two draws shows that the snapshot says something else outside its positions than what is
+ * held (`rest`): that part is drawn by the page, so the page is then drawn again. From no snapshot to one, and from
+ * one to none, are changes. A read that failed says nothing of the snapshot, and an answer older than what is held
+ * is not taken at all.
+ */
+export function restMoved(held: SnapshotAnswer | null, got: SnapshotAnswer): boolean {
+  if (got.fail !== null) return false;
+  if (held === null) return got.rest !== null;
+  if (got.startedAt < held.startedAt) return false;
+  return got.rest !== held.rest;
+}
+
 /** The engine to read now, if any: none while a read is under way. `orders`: whether its order events are wanted with its snapshot. */
 export function nextRead(s: LiveState): { engine: string; orders: boolean } | null {
   if (s.reading !== null) return null;
@@ -304,9 +329,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 /** One event of the console's own stream (`/api/stream`) as the store takes it, or null when it is not one. */
 export function parseStreamEvent(type: string, lastEventId: string, data: string): StreamEvent | null {
   const m = CURSOR.exec(lastEventId);
-  if (!m) return null;
-  const cursor = { o: Number(m[1]), s: Number(m[2]) };
-  if (type !== "snapshot" && type !== "order") return null;
+  if (type !== "snapshot" && type !== "order" && type !== "gap") return null;
   let d: unknown;
   try {
     d = JSON.parse(data);
@@ -315,6 +338,9 @@ export function parseStreamEvent(type: string, lastEventId: string, data: string
   }
   if (!isObj(d)) return null;
   const seen = typeof d.seen === "number" && Number.isFinite(d.seen) ? d.seen : 0;
+  if (type === "gap") return { type, cursor: m ? { o: Number(m[1]), s: Number(m[2]) } : null, seen };
+  if (!m) return null;
+  const cursor = { o: Number(m[1]), s: Number(m[2]) };
   if (type === "snapshot") return { type, cursor, seen };
   if (typeof d.engine !== "string") return null;
   const o = d.order;

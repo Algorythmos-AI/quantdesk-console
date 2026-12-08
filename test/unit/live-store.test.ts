@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyLive, liveReducer, nextRead, parseStreamEvent, retryDelayMs, type LiveAction, type LiveOrder, type LiveState, type OrdersAnswer, type SnapshotAnswer, type StreamEvent } from "@/lib/live-store";
+import { emptyLive, liveReducer, nextRead, parseStreamEvent, restMoved, retryDelayMs, type LiveAction, type LiveOrder, type LiveState, type OrdersAnswer, type SnapshotAnswer, type StreamEvent } from "@/lib/live-store";
 
 const E = "gap_hunter";
 const row = (id: number, over: Partial<LiveOrder> = {}): LiveOrder => ({ id, event: "sent", seq: id, intent_id: `qd-${E}-20261208-${id.toString(16).padStart(16, "0")}`, engine: E, client_order_id: null, qty_filled: null, avg_price: null, reason_code: null, ts: `2026-12-08T15:00:${String(id % 60).padStart(2, "0")}.000Z`, ...over });
@@ -258,6 +258,56 @@ describe("the live store's rules", () => {
     const t = run(emptyLive(), { kind: "seed", engine: E, orders: bad(1000), snapshot: snap(1000) }, { kind: "up", seen: 1500 }, { kind: "read_started", engine: E }, { kind: "read_done", engine: E, orders: bad(1600), snapshot: snap(1600) });
     expect(t.engines[E]!.behind).toBe(false);
     expect(t.engines[E]!.orders!.startedAt).toBe(1600);
+  });
+
+  it("a draw that brings an engine's order events to a store that held none is read again when an event passed after that draw began", () => {
+    // The engine is held for its positions only (a page that shows no list of it). An order event of it passes: not its concern.
+    const held = run(emptyLive(), { kind: "seed", engine: E, orders: null, snapshot: snap(1000) }, ev(order(4, 2000)), ev(order(5, 2100)));
+    expect(held.engines[E]!.need).toBe(false);
+    // A page that shows the list is drawn from a read begun before those events: it may not have them.
+    const joined = run(held, { kind: "seed", engine: E, orders: orders([1, 2, 3], 1500), snapshot: snap(1500) });
+    expect(ids(joined)).toEqual([1, 2, 3]);
+    expect(joined.engines[E]!.need).toBe(true);
+    // A draw begun after the last event has them, and nothing is read.
+    const later = run(held, { kind: "seed", engine: E, orders: orders([1, 2, 3, 4, 5], 2500), snapshot: snap(2500) });
+    expect(later.engines[E]!.need).toBe(false);
+  });
+
+  describe("an event the relay dropped", () => {
+    it("is told as a gap with its cursor: every engine is read, and the next event follows on from it", () => {
+      const s = run(live(), ev({ type: "gap", cursor: { o: 5, s: 0 }, seen: 2500 }));
+      expect(s.engines[E]!.need).toBe(true);
+      expect(s.cursor).toEqual({ o: 5, s: 0 });
+      expect(s.counts.gaps).toBe(live().counts.gaps + 1);
+      expect(s.heard).toBe(2500);
+      const next = run(s, ev(order(6, 2600)));
+      expect(next.counts.applied).toBe(s.counts.applied + 1);
+    });
+    it("with no cursor still has every engine read, and never takes the cursor back", () => {
+      const s = run(live(), ev({ type: "gap", cursor: null, seen: 2500 }));
+      expect(s.engines[E]!.need).toBe(true);
+      expect(s.cursor).toEqual({ o: 4, s: 0 });
+      const low = run(live(), ev({ type: "gap", cursor: { o: 2, s: 0 }, seen: 2500 }));
+      expect(low.cursor).toEqual({ o: 4, s: 0 });
+      expect(low.counts.restarts).toBe(0);
+    });
+    it("is read from the stream's frame, with or without a cursor", () => {
+      expect(parseStreamEvent("gap", "o7;s2", JSON.stringify({ seen: 9 }))).toEqual({ type: "gap", cursor: { o: 7, s: 2 }, seen: 9 });
+      expect(parseStreamEvent("gap", "", JSON.stringify({ seen: 9 }))).toEqual({ type: "gap", cursor: null, seen: 9 });
+    });
+  });
+
+  it("says when a read shows the snapshot changed outside its positions: also from nothing to something, never from a read that failed", () => {
+    expect(restMoved(snap(1000, 0, { rest: "a" }), snap(2000, 0, { rest: "a" }))).toBe(false);
+    expect(restMoved(snap(1000, 0, { rest: "a" }), snap(2000, 0, { rest: "b" }))).toBe(true);
+    // The api had no snapshot when the page was drawn, and has one now.
+    expect(restMoved(snap(1000, 0, { view: null, rest: null }), snap(2000, 0, { rest: "b" }))).toBe(true);
+    expect(restMoved(snap(1000, 0, { view: null, rest: null, fail: { reason: "not_found", code: "NO_SNAPSHOT" } }), snap(2000, 0, { rest: "b" }))).toBe(true);
+    expect(restMoved(null, snap(2000, 0, { rest: "b" }))).toBe(true);
+    expect(restMoved(snap(1000, 0, { rest: "a" }), snap(2000, 0, { view: null, rest: null }))).toBe(true);
+    // A read that failed says nothing of the snapshot; and an answer older than what is held is not taken.
+    expect(restMoved(snap(1000, 0, { rest: "a" }), snap(2000, 0, { view: null, rest: null, fail: { reason: "unavailable", code: null } }))).toBe(false);
+    expect(restMoved(snap(3000, 0, { rest: "a" }), snap(2000, 0, { rest: "b" }))).toBe(false);
   });
 
   describe("a stream whose numbering went back", () => {

@@ -1,7 +1,7 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/app/global-error.tsx; changes: the console's words, a light page, and the kill controls.
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useState, useSyncExternalStore, type CSSProperties } from "react";
 import { CONTROL_CALL_HEADERS, describeOutcome, KILL_EFFECT, KILL_WORDS, killBody, type Outcome } from "@/lib/control-form";
 import { KNOWN_ENGINES } from "@/lib/engines";
 
@@ -25,38 +25,54 @@ const field: CSSProperties = { font: "inherit", display: "block", width: "100%",
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8 };
 
 // "Try again" draws this screen anew when the frame still fails. What the api answered to the last kill, and whether
-// one is on its way, are kept here, outside the component, so the answer is still on screen after that.
+// one is on its way, are kept here, outside the component, and every drawing of the screen listens to them: the
+// answer to a kill is shown by whichever drawing is on screen when it comes, and is still there after a new one. This
+// file keeps its own few lines for that, as it takes nothing else from the console (components/client/control-outcome.ts
+// does the same for the control bar).
 let lastOutcome: Outcome | null = null;
 let sending = false;
+const listeners = new Set<() => void>();
+const tell = () => {
+  for (const fn of [...listeners]) fn();
+};
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
+const outcomeNow = () => lastOutcome;
+const sendingNow = () => sending;
+const never = () => false;
+const none = () => null;
+/** Whether a kill is on its way to the api: nothing else is offered on this screen until its answer is in. */
+const useSending = () => useSyncExternalStore(subscribe, sendingNow, never);
 
 function KillControls() {
   const [pending, setPending] = useState<1 | 2 | 3 | null>(null);
   const [scope, setScope] = useState("root");
   const [reason, setReason] = useState("OWNER");
-  const [busy, setBusy] = useState(false);
-  const [outcome, setShown] = useState<Outcome | null>(() => lastOutcome);
-  const setOutcome = (o: Outcome | null) => {
-    lastOutcome = o;
-    setShown(o);
-  };
+  const busy = useSending();
+  const outcome = useSyncExternalStore(subscribe, outcomeNow, none);
 
   const send = async (state: 1 | 2 | 3) => {
     // Set at once, not at the next draw: two confirms in one moment are one kill.
     if (sending) return;
     sending = true;
-    setBusy(true);
-    setOutcome(null);
+    lastOutcome = null;
+    tell();
+    let said: Outcome;
     try {
       const res = await fetch("/api/control/kill", { method: "POST", headers: { ...CONTROL_CALL_HEADERS }, body: JSON.stringify(killBody(scope, state, reason)), credentials: "same-origin" });
       const parsed: unknown = await res.json().catch(() => null);
-      setOutcome(describeOutcome("kill", res.status, parsed));
+      said = describeOutcome("kill", res.status, parsed);
     } catch {
-      setOutcome(describeOutcome("kill", 502, null));
-    } finally {
-      sending = false;
-      setBusy(false);
-      setPending(null);
+      said = describeOutcome("kill", 502, null);
     }
+    sending = false;
+    lastOutcome = said;
+    tell();
+    setPending(null);
   };
 
   return (
@@ -111,7 +127,9 @@ function KillControls() {
         </form>
       ) : null}
       <div role="status" aria-live="polite" data-testid="global-kill-result">
-        {outcome ? (
+        {busy ? (
+          <p style={{ margin: "12px 0 0", color: "#374151" }}>Sending the kill. Its answer will show here.</p>
+        ) : outcome ? (
           <p style={{ margin: "12px 0 0", padding: "8px 10px", borderRadius: 6, border: "1px solid", ...TONE[outcome.tone] }}>
             <strong>{outcome.headline}.</strong> {outcome.detail}
           </p>
@@ -125,6 +143,7 @@ function KillControls() {
 }
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const sendingKill = useSending();
   return (
     <html lang="en">
       <head>
@@ -141,7 +160,8 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
             </p>
           </div>
           <KillControls />
-          <button type="button" onClick={reset} style={button}>
+          {/* Not while a kill is on its way: its answer is shown on the screen that sent it. */}
+          <button type="button" onClick={reset} style={sendingKill ? { ...button, opacity: 0.6, cursor: "default" } : button} disabled={sendingKill}>
             Try again
           </button>
         </main>

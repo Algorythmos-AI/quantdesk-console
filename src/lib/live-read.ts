@@ -19,6 +19,7 @@ export async function startOrders(engine: string): Promise<StartedOrders> {
  * One engine's order events and snapshot, read now, for the browser's live layer: what GET /api/live/<engine>
  * answers (lib/live-view.ts `liveAnswer` holds the rules). Never throws: a read that fails is a value (`fail`).
  */
-export function readLive(engine: string, withOrders = true): Promise<{ orders: OrdersAnswer | null; snapshot: SnapshotAnswer }> {
-  return liveAnswer({ orders: withOrders ? (since) => readOrdersAll(engine, { since }) : null, snapshot: () => readSnapshot(engine) }, nyDate(Date.now()), Date.now);
+export function readLive(engine: string, withOrders = true, signal?: AbortSignal): Promise<{ orders: OrdersAnswer | null; snapshot: SnapshotAnswer }> {
+  // `signal`: the page that asked has gone away or given up; the reads of the api are given up on with it.
+  return liveAnswer({ orders: withOrders ? (since) => readOrdersAll(engine, { since, signal }) : null, snapshot: () => readSnapshot(engine, signal) }, nyDate(Date.now()), Date.now);
 }

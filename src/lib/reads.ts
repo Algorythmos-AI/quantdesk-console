@@ -26,8 +26,9 @@ function invalid(status: number): ApiResult<never> {
   return { ok: false, reason: "invalid", status, code: null };
 }
 
-async function read<T>(path: string, query: Record<string, string | number | undefined> | undefined, parse: (b: unknown) => T | null): Promise<ApiResult<T>> {
-  const r = await apiGet(path, query);
+/** `signal`: whoever asked has gone away, and the read is given up on. */
+async function read<T>(path: string, query: Record<string, string | number | undefined> | undefined, parse: (b: unknown) => T | null, signal?: AbortSignal): Promise<ApiResult<T>> {
+  const r = await apiGet(path, query, signal ? { signal } : {});
   if (!r.ok) return r;
   if (findDenied(r.data).length > 0) return invalid(r.status);
   const v = parse(r.data);
@@ -90,7 +91,7 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   }
   return { rows, skipped };
 }
-export const readSnapshot = (engine: string) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots);
+export const readSnapshot = (engine: string, signal?: AbortSignal) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots, signal);
 
 /** `GET /deliveries`. One delivery that does not fit fails the whole read: a list to close from is not drawn in part. */
 export function parseDeliveries(b: unknown): DeliveriesView | null {
@@ -143,7 +144,7 @@ export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> &
   }
   return { rows, skipped, next_before_id: isNum(b.next_before_id) ? b.next_before_id : null };
 }
-export const readOrders = (engine: string, limit = 200, beforeId?: number) => read("/orders", { before_id: beforeId, engine, limit }, parseOrders);
+export const readOrders = (engine: string, limit = 200, beforeId?: number, signal?: AbortSignal) => read("/orders", { before_id: beforeId, engine, limit }, parseOrders, signal);
 
 /** How many order events one request asks for (the api's own most), and how many requests one read of the list makes at most. */
 export const ORDER_PAGE = 500;
@@ -184,8 +185,8 @@ export async function pageOrders(
   return { ok: true, status: 200, data: { rows, skipped, older: true } };
 }
 
-export const readOrdersAll = (engine: string, opts: { since?: string } = {}) =>
-  pageOrders((beforeId) => readOrders(engine, ORDER_PAGE, beforeId), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
+export const readOrdersAll = (engine: string, opts: { since?: string; signal?: AbortSignal } = {}) =>
+  pageOrders((beforeId) => (opts.signal?.aborted ? Promise.resolve({ ok: false as const, reason: "unavailable" as const, status: null, code: null }) : readOrders(engine, ORDER_PAGE, beforeId, opts.signal)), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
 
 export function parseHealth(b: unknown): HealthView | null {
   if (!isObj(b) || !isStr(b.as_of) || !STATUSES.includes(b.status as string) || !isObj(b.api) || !Array.isArray(b.services)) return null;

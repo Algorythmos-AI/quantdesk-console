@@ -30,10 +30,13 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 - `/api/stream` relays the api's `/sse` with the console's key. The browser does not get the api's events as they are: each is
   checked against its contract, the denylist and the account label, and sent on cut down (`src/lib/stream-relay.ts`): a snapshot
   event as its type, its cursor, its time and the console's clock when it was relayed; an order event with the few fields the page draws a row from as well (no broker
-  id, no account label, no raw text). One that does not fit is dropped and counted, and the browser is sent a `beat` for it,
-  at most one a second. Each comment of the api's stream is sent on as the console's own `beat` event too, so the browser can
-  tell a stream that is up from one that says nothing. The stream and `/api/live/<engine>` are given only to the console's
-  own pages (`src/lib/same-origin.ts`; anything else gets 403), and an api that takes the connection and does not begin its answer within five seconds is
+  id, no account label, no raw text). One that does not fit is dropped and counted, and the browser is sent the console's own
+  `gap` notice for it, with the dropped event's cursor when it had one, at most one a second and never leaving the last
+  drop untold: the page then reads its engines again, and the header says "Live updates on, some events not shown" for a
+  minute after the last one. Each comment of the api's stream is sent on as the console's own `beat` event, so the browser
+  can tell a stream that is up from one that says nothing. The stream and `/api/live/<engine>` are given only to the console's
+  own pages (`src/lib/same-origin.ts`; anything else gets 403, and that includes a browser that sends neither
+  `Sec-Fetch-Site` nor an `Origin` or `Referer` of the console's own: refusing it is intended), and an api that takes the connection and does not begin its answer within five seconds is
   treated as one that is down. `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 - Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
@@ -62,10 +65,12 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   guessed: the engine is read again through `/api/live/<engine>` (`src/lib/live-read.ts`), one read at a time and an engine
   at most once every 1.5 s. That read and a draw use the same rules (`src/lib/live-view.ts`): today's events, and the
   wider window when a held position was entered before today. Every full draw is put over what the store holds, each part
-  placed by when its own read began. A burst of events is one update of the page.
+  placed by when its own read began. A burst of events is one update of the page. When the page that asked for a read
+  goes away or gives up, the console gives up its reads of the api for it at once.
 - What costs what: on a page with live rows a snapshot event is one read per shown engine, and the page is drawn again
-  only when that read shows a change outside the positions (a latch, a budget, a working order, the codes, a stale
-  snapshot: `restMark` in `src/lib/live-view.ts`); otherwise the rest of the page follows the ten-second draw; an order event is put in place and the page is drawn once after the burst; on a page
+  only when that read shows a change outside the positions (a latch, a budget, a working order, the codes, the
+  engine's health status, a stale snapshot, or a snapshot where there was none: `restMark` in `src/lib/live-view.ts`; the
+  arming record's end is not in the engine's snapshot row and follows the ten-second draw); otherwise the rest of the page follows the ten-second draw; an order event is put in place and the page is drawn once after the burst; on a page
   with no live rows every event draws the page once after the burst.
 - When the stream says its first word, and each time it comes back, every shown engine is read once: what changed while
   nothing was listening is not waited for. Events numbered at or below the last one are taken as repeats; three in a row, or

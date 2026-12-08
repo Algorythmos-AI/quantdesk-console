@@ -66,9 +66,47 @@ describe("the mark of what a snapshot says outside its positions", () => {
     expect(await markOf(with_((r) => void ((r.state.working_orders[0] as { broker_status: string }).broker_status = "canceled")))).not.toBe(base);
     expect(await markOf(with_((r) => void (r.stale = true)))).not.toBe(base);
   });
+  it("differs when the engine's health changes", async () => {
+    type H = { state: { health: { status: string; codes: string[] } } };
+    const healthy = with_((r) => void ((r as unknown as H).state.health = { status: "ok", codes: [] }));
+    const base = await markOf(healthy);
+    expect(await markOf(with_((r) => void ((r as unknown as H).state.health = { status: "degraded", codes: [] })))).not.toBe(base);
+    expect(await markOf(with_((r) => void ((r as unknown as H).state.health = { status: "ok", codes: ["QUOTE_STALE"] })))).not.toBe(base);
+    expect(await markOf(with_((r) => void ((r as unknown as H).state.health = { status: "ok", codes: [] })))).toBe(base);
+  });
   it("is null when there is no snapshot to speak of", async () => {
     expect(await markOf({ ok: true, status: 200, data: { skipped: 0, rows: [] } })).toBeNull();
     expect(await markOf({ ok: false, status: 503, reason: "unavailable", code: null } as SnapshotRead)).toBeNull();
+  });
+});
+
+describe("the key a position's row is drawn under", () => {
+  type P = { stop_order_ids: string[] };
+  const twice = (stops: [string[], string[]]): SnapshotRead => {
+    const copy = structuredClone(held);
+    if (copy.ok) {
+      const ps = copy.data.rows[0]!.state.positions as unknown as P[];
+      ps.push(structuredClone(ps[0]!));
+      ps[0]!.stop_order_ids = stops[0];
+      ps[1]!.stop_order_ids = stops[1];
+    }
+    return copy;
+  };
+  const keysOf = async (snapshot: SnapshotRead, events: (OrderEvent & { id: number })[]) => (await liveAnswer({ orders: async () => ok(events), snapshot: async () => snapshot }, TODAY, () => NOW, { wide: true })).snapshot.view!.positions.map((p) => p.key);
+  const other = event(13, "2026-12-07", { event: "protected", intent_id: "qd-options_clone-20261207-0000000000000099", broker_order_id: "b-stop-2" });
+  it("is not repeated when two trades hold the same contract: each carries its intent", async () => {
+    const keys = await keysOf(twice([["b-stop"], ["b-stop-2"]]), [...entry, other]);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys[0]).toContain("0000000000000077");
+    expect(keys[1]).toContain("0000000000000099");
+    // The same position keeps its key when the one before it is gone.
+    const alone = structuredClone(twice([["b-stop"], ["b-stop-2"]]));
+    if (alone.ok) (alone.data.rows[0]!.state.positions as unknown[]).shift();
+    expect(await keysOf(alone, [...entry, other])).toEqual([keys[1]]);
+  });
+  it("is still not repeated when neither can be tied to an intent", async () => {
+    const keys = await keysOf(twice([[], []]), []);
+    expect(new Set(keys).size).toBe(2);
   });
 });
 

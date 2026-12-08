@@ -21,5 +21,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ engine: string 
   if (!fromOwnPage(req.headers)) return refuse(403, "CROSS_SITE");
   // `?part=snapshot`: the page shows the engine's positions and not its order events, so they are not read.
   const withOrders = new URL(req.url).searchParams.get("part") !== "snapshot";
-  return new Response(JSON.stringify(await readLive(engine, withOrders)), { status: 200, headers: NO_STORE });
+  return new Response(JSON.stringify(await readLive(engine, withOrders, req.signal)), { status: 200, headers: NO_STORE });
 }

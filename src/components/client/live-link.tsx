@@ -13,6 +13,8 @@ type Conn = "connecting" | "live" | "reconnecting";
 
 /** Minimum gap between page refreshes caused by the stream: a burst of events draws once, after its last event. */
 const BURST_MS = 2000;
+/** How long after the relay last dropped an event the header goes on saying that not every event is shown. */
+const DROPPING_FOR_MS = 60_000;
 /** How often a refresh that had to wait looks again. */
 const WAIT_STEP_MS = 250;
 /**
@@ -63,6 +65,8 @@ export function LiveLink() {
   const router = useRouter();
   const [conn, setConn] = useState<Conn>("connecting");
   const [silent, setSilent] = useState(false);
+  // The relay said it did not send an event on, within the last DROPPING_FOR_MS.
+  const [dropping, setDropping] = useState(false);
   const [refreshing, startTransition] = useTransition();
   const [stalled, setStalled] = useState(false);
   const busy = useRef(false);
@@ -161,11 +165,25 @@ export function LiveLink() {
       if (ev !== null && ev.type === "snapshot" && liveHolds()) return;
       refreshSoon();
     };
+    let droppingOver: ReturnType<typeof setTimeout> | null = null;
+    // The relay did not send an event on. What it was is not known here: the store reads its engines again, a page
+    // with no live rows is drawn again, and the header says that not every event is shown, until none has been
+    // dropped for a while.
+    const onGap = (e: MessageEvent<string>) => {
+      const ev = parseStreamEvent("gap", e.lastEventId, e.data);
+      word(ev ? ev.seen : seenOf(e.data));
+      if (ev) liveDispatch({ kind: "event", event: ev });
+      setDropping(true);
+      if (droppingOver !== null) clearTimeout(droppingOver);
+      droppingOver = setTimeout(() => setDropping(false), DROPPING_FOR_MS);
+      if (!liveHolds()) refreshSoon();
+    };
     const open = () => {
       es = new EventSource("/api/stream");
       es.onerror = down;
       es.addEventListener("unavailable", down);
       es.addEventListener("beat", (e) => word(seenOf((e as MessageEvent<string>).data)));
+      es.addEventListener("gap", (e) => onGap(e as MessageEvent<string>));
       es.addEventListener("order", onEvent);
       es.addEventListener("snapshot", onEvent);
     };
@@ -187,17 +205,18 @@ export function LiveLink() {
       clearInterval(watch);
       if (waiting !== null) clearTimeout(waiting);
       if (trailing !== null) clearTimeout(trailing);
+      if (droppingOver !== null) clearTimeout(droppingOver);
       landed.current = () => {};
       onLiveRestChanged(null);
       es?.close();
     };
   }, [router]);
 
-  const state = stalled ? "stalled" : silent ? "silent" : conn;
+  const state = stalled ? "stalled" : silent ? "silent" : conn === "live" && dropping ? "degraded" : conn;
   return (
     <p className="text-xs" data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
       <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : "warn"} unknown={state === "connecting"}>
-        {state === "stalled" ? "Updates stalled, retrying" : state === "silent" ? "Updates silent, retrying" : state === "live" ? "Live updates on" : state === "connecting" ? "Connecting" : "Updates paused, retrying"}
+        {state === "stalled" ? "Updates stalled, retrying" : state === "silent" ? "Updates silent, retrying" : state === "live" ? "Live updates on" : state === "degraded" ? "Live updates on, some events not shown" : state === "connecting" ? "Connecting" : "Updates paused, retrying"}
       </Badge>
     </p>
   );

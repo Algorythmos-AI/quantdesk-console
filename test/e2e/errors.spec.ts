@@ -80,6 +80,27 @@ test.describe("the last-resort screen, tried again", () => {
     }
   });
 
+  test("while a kill is on its way the screen cannot be tried again, and its answer is shown when it comes", async ({ page }) => {
+    await broken(page);
+    await page.goto("/");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/control/kill", async (r) => {
+      await held;
+      await r.continue();
+    });
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 3" }).click();
+    const again = page.getByRole("button", { name: "Try again" });
+    await expect(again).toBeDisabled();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Sending");
+    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeDisabled();
+    release();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
+    await expect(again).toBeEnabled();
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
   test("two clicks on the confirm in one moment send one kill", async ({ page }) => {
     await broken(page);
     await page.goto("/");

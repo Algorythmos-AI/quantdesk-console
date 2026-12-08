@@ -46,7 +46,7 @@ function log(event: string, fields: Record<string, string | number | null>): voi
 export async function apiGet(
   path: string,
   query?: Query,
-  opts: { cfg?: ConsoleConfig; now?: () => number; fetchImpl?: typeof fetch } = {},
+  opts: { cfg?: ConsoleConfig; now?: () => number; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<ApiResult<unknown>> {
   const cfg = opts.cfg ?? loadConfig();
   if (!/^https?:\/\/[^/]+$/.test(cfg.apiUrl)) return fail("no_url", null);
@@ -63,7 +63,8 @@ export async function apiGet(
       headers: { ...signedGetHeaders(target, cfg.keyId, key, ts), accept: "application/json" },
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      // Given up on when its time is up, and at once when whoever asked for it has gone away (`opts.signal`).
+      signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(READ_TIMEOUT_MS), opts.signal]) : AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     const text = await res.text();
     let body: unknown = null;
@@ -80,7 +81,8 @@ export async function apiGet(
     log("api_read_failed", { path, reason, status: res.status, code });
     return fail(reason, res.status, code);
   } catch (e) {
-    log("api_read_failed", { path, reason: "unavailable", error: e instanceof Error ? e.name : "unknown" });
+    // A read its asker walked away from is not a failure of the api's: it is not logged as one.
+    if (!opts.signal?.aborted) log("api_read_failed", { path, reason: "unavailable", error: e instanceof Error ? e.name : "unknown" });
     return fail("unavailable", null);
   }
 }

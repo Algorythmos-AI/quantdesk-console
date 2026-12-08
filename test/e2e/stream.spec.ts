@@ -87,9 +87,13 @@ test.describe("the relayed event stream", () => {
     expect(text).not.toContain(MARK);
     expect(text).not.toMatch(/headlines|subject|98765/);
     // Every line is one this console writes: its beat, a cursor, a known type, or the time and this console's clock alone.
-    for (const line of text.split("\n")) expect(line).toMatch(/^(|id: o\d+;s\d+|event: (snapshot|beat)|data: \{"seen":\d+\}|data: \{"at":"[0-9T:.Z-]+","seen":\d+\})$/);
+    for (const line of text.split("\n")) expect(line).toMatch(/^(|id: o\d+;s\d+|event: (snapshot|beat|gap)|data: \{"seen":\d+\}|data: \{"at":"[0-9T:.Z-]+","seen":\d+\})$/);
     expect(text.match(/event: snapshot/g)).toHaveLength(1);
     expect(text).not.toMatch(/event: order/);
+    // The page is told that something was not sent on, with where the stream had got to, and the header says so.
+    expect(text).toMatch(/id: o\d+;s\d+\nevent: gap\n/);
+    await expect(page.getByTestId("live-link")).toHaveAttribute("data-stream", "degraded");
+    await expect(page.getByTestId("live-link")).toContainText("some events not shown");
   });
 
   test("a good event still redraws the page, and a dropped one leaves the stream up", async ({ page, scenario }) => {

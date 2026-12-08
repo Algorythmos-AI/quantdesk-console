@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { emptyLive, liveReducer, retryDelayMs, type EngineLive, type LiveAction, type LiveState, type OrdersAnswer, type SnapshotAnswer } from "@/lib/live-store";
+import { emptyLive, liveReducer, restMoved, retryDelayMs, type EngineLive, type LiveAction, type LiveState, type OrdersAnswer, type SnapshotAnswer } from "@/lib/live-store";
 
 // The page's one store of what changes between two draws: each shown engine's order events of today and its
 // positions. The rules are the reducer's (lib/live-store.ts); this file holds the state, tells the panels, and carries
@@ -92,6 +92,7 @@ type Answer = { orders: OrdersAnswer | null; snapshot: SnapshotAnswer };
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 function isAnswer(v: unknown, withOrders: boolean): v is Answer {
   if (!isObj(v) || !isObj(v.snapshot) || typeof v.snapshot.stamp !== "number" || typeof v.snapshot.startedAt !== "number") return false;
+  if (v.snapshot.rest !== null && typeof v.snapshot.rest !== "string") return false;
   const o = v.orders;
   if (!withOrders) return o === null;
   return isObj(o) && Array.isArray(o.rows) && typeof o.head === "number" && typeof o.startedAt === "number" && typeof o.stamp === "number";
@@ -143,11 +144,11 @@ async function read(): Promise<void> {
     lastReadEnd = Date.now();
     if (!isAnswer(body, orders)) liveDispatch({ kind: "read_failed", engine });
     else {
-      const before = state.engines[engine]?.snapshot?.rest ?? null;
-      liveDispatch({ kind: "read_done", engine, orders: body.orders, snapshot: body.snapshot });
+      const held = state.engines[engine];
       // The snapshot now says something else outside the positions: that part is the page's, so the page is drawn.
-      const after = body.snapshot.rest;
-      if (typeof after === "string" && before !== null && after !== before) restChanged?.();
+      const moved = held !== undefined && restMoved(held.snapshot, body.snapshot);
+      liveDispatch({ kind: "read_done", engine, orders: body.orders, snapshot: body.snapshot });
+      if (moved) restChanged?.();
     }
   } catch {
     lastReadEnd = Date.now();

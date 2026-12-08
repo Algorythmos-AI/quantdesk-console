@@ -181,12 +181,26 @@ export function trimEvent(raw: { id: string | null; event: string | null; data: 
  * never the api's text. It is an event and not a comment so that the page can hear it: a stream that is open and says
  * nothing is not up (components/client/live-link.tsx). It carries the console's clock, as every event does, so the
  * page knows which of its draws were read before the stream was up.
- *
- * A dropped event sends one too, at most once every DROP_BEAT_EVERY_MS: the api did say something, and a run of
- * events that are all dropped must not read as a stream that has gone silent.
  */
 export const beat = (now: number): string => `event: beat\ndata: {"seen":${now}}\n\n`;
-export const DROP_BEAT_EVERY_MS = 1000;
+
+/**
+ * What the relay sends for an event it does not send on: this console's own notice that something is missing, with
+ * the dropped event's cursor when it had one (two numbers, written out from this file's own pattern) and the
+ * console's clock. The page then reads again what it shows, and says that not every event is shown. It is also a
+ * word from the stream: a run of events that are all dropped must not read as a stream that has gone silent.
+ *
+ * At most one is sent every GAP_EVERY_MS. One held back is sent with the last dropped cursor before the next thing
+ * the relay sends, and before the stream ends: the last drop is never left untold.
+ */
+export const gap = (now: number, id: string | null): string => `${id === null ? "" : `id: ${id}\n`}event: gap\ndata: {"seen":${now}}\n\n`;
+export const GAP_EVERY_MS = 1000;
+
+/** A dropped event's cursor, as this file writes one; null when it had none that fits. */
+function cursorOf(id: string | null): string | null {
+  const cur = CURSOR.exec(id ?? "");
+  return cur ? `o${BigInt(cur[1]!).toString()};s${BigInt(cur[2]!).toString()}` : null;
+}
 
 /**
  * The api's stream as the browser gets it. It reads from the api only when the browser has taken what was sent (so a
@@ -201,17 +215,30 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
   const encoder = new TextEncoder();
   const counts = noDrops();
   let ended = false;
-  let dropBeatAt = -Infinity;
+  let gapAt = -Infinity;
+  /** A drop not yet told: the cursor of the last one. */
+  let owed: { id: string | null } | null = null;
   const dropped = (why: DropReason, n = 1) => {
     counts[why] += n;
     onDrop?.(counts, false);
   };
-  /** The beat a drop is owed, or null when one was sent within the last second. */
-  const dropBeat = (): string | null => {
+  /** The notice a drop is owed now, or null when one was sent within the last second: it is then held (`owed`). */
+  const dropGap = (id: string | null): string | null => {
     const t = now();
-    if (t - dropBeatAt < DROP_BEAT_EVERY_MS) return null;
-    dropBeatAt = t;
-    return beat(t);
+    if (t - gapAt < GAP_EVERY_MS) {
+      owed = { id: id ?? owed?.id ?? null };
+      return null;
+    }
+    gapAt = t;
+    owed = null;
+    return gap(t, id);
+  };
+  /** The notice held back, if any: sent before whatever is sent next. */
+  const heldGap = (): string | null => {
+    if (owed === null) return null;
+    const g = gap((gapAt = now()), owed.id);
+    owed = null;
+    return g;
   };
   const end = () => {
     if (ended) return;
@@ -231,6 +258,8 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           }
           if (ended) return;
           if (chunk.done) {
+            const g = heldGap();
+            if (g !== null) controller.enqueue(encoder.encode(g));
             end();
             controller.close();
             return;
@@ -239,18 +268,20 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           let sent = false;
           for (const item of parser.push(decoder.decode(chunk.value, { stream: true }))) {
             if (item.kind === "comment") {
-              controller.enqueue(encoder.encode(beat(now())));
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${beat(now())}`));
               sent = true;
               continue;
             }
             const r = trimEvent(item, now());
             if (r.ok) {
-              controller.enqueue(encoder.encode(r.frame));
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${r.frame}`));
               sent = true;
               continue;
             }
             dropped(r.why);
-            const b = dropBeat();
+            const b = dropGap(cursorOf(item.id));
             if (b !== null) {
               controller.enqueue(encoder.encode(b));
               sent = true;
@@ -258,7 +289,7 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           }
           if (parser.oversized > before) {
             dropped("oversized", parser.oversized - before);
-            const b = dropBeat();
+            const b = dropGap(null);
             if (b !== null) {
               controller.enqueue(encoder.encode(b));
               sent = true;

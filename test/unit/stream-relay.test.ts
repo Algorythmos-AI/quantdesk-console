@@ -196,21 +196,29 @@ describe("the relayed stream", () => {
     );
     expect(ends.filter((e) => e)).toHaveLength(1);
     expect(ends.at(-1)).toBe(true);
-    // The api's first line is a beat; the first dropped event is one too (the others follow within the second).
+    // The api's first line is a beat. The first dropped event is told at once as a gap with its cursor; the two that
+    // follow within the second are told as one, with the last one's cursor, before the next thing sent.
     const beat = `event: beat\ndata: {"seen":${SEEN}}\n\n`;
-    expect(out).toBe(`${beat}id: o5;s1\nevent: order\ndata: ${sent()}\n\n${beat}id: o6;s4\nevent: snapshot\ndata: {"at":"${at}","seen":${SEEN}}\n\n`);
+    const gap = (id: string) => `id: ${id}\nevent: gap\ndata: {"seen":${SEEN}}\n\n`;
+    expect(out).toBe(`${beat}id: o5;s1\nevent: order\ndata: ${sent()}\n\n${gap("o6;s1")}${gap("o6;s3")}id: o6;s4\nevent: snapshot\ndata: {"at":"${at}","seen":${SEEN}}\n\n`);
     expect(out).not.toMatch(/never|9999|resume|weird|retry/);
     expect(drops.at(-1)).toMatchObject({ denied: 1, account_ref: 1, unknown_type: 1 });
   });
-  it("a run of dropped events still says the stream is up: a beat for the first, and then at most one a second", async () => {
+  it("a run of dropped events is told as gaps, at most one a second, and the last one is never left untold", async () => {
     const bad = (n: number) => frame(`o${n};s1`, "order", order({ headlines: ["never"] }));
     let clock = 10_000;
-    const out = await readAll(relayStream(upstreamOf([bad(6), bad(7), bad(8), bad(9), bad(10)]), undefined, () => (clock += 200)));
-    // The relay reads its clock twice for a dropped event. Five drops, 400 ms apart: the first, and the ones a full second after the beat before.
-    const beats = [...out.matchAll(/event: beat\ndata: \{"seen":(\d+)\}\n\n/g)].map((m) => Number(m[1]));
-    expect(beats.length).toBe(2);
-    expect(beats[1]! - beats[0]!).toBeGreaterThanOrEqual(1000);
-    expect(out.replace(/event: beat\ndata: \{"seen":\d+\}\n\n/g, "")).toBe("");
+    const out = await readAll(relayStream(upstreamOf([bad(6), bad(7), bad(8), bad(9), bad(10), bad(11)]), undefined, () => (clock += 100)));
+    const gaps = [...out.matchAll(/id: o(\d+);s1\nevent: gap\ndata: \{"seen":(\d+)\}\n\n/g)].map((m) => ({ o: Number(m[1]), seen: Number(m[2]) }));
+    expect(out.replace(/id: o\d+;s1\nevent: gap\ndata: \{"seen":\d+\}\n\n/g, "")).toBe("");
+    expect(gaps[0]!.o).toBe(6);
+    for (let i = 1; i < gaps.length - 1; i += 1) expect(gaps[i]!.seen - gaps[i - 1]!.seen).toBeGreaterThanOrEqual(1000);
+    expect(gaps.length).toBeLessThan(6);
+    // The stream ended with a drop still untold: it is told before the end.
+    expect(gaps.at(-1)!.o).toBe(11);
+  });
+  it("tells a dropped event that has no cursor of its own as a gap without one", async () => {
+    const out = await readAll(relayStream(upstreamOf([`id: nonsense\nevent: order\ndata: ${JSON.stringify(order())}\n\n`]), undefined, () => SEEN));
+    expect(out).toBe(`event: gap\ndata: {"seen":${SEEN}}\n\n`);
   });
   it("reads the cursor by the one pattern the browser reads it with: fifteen digits, no more", () => {
     const raw = (id: string, event: string, doc: unknown) => ({ kind: "event" as const, id, event, data: JSON.stringify(doc) });
@@ -255,7 +263,7 @@ describe("the relayed stream", () => {
   it("counts an oversized event as dropped", async () => {
     const drops: DropCounts[] = [];
     const out = await readAll(relayStream(upstreamOf([`id: o1;s1\nevent: order\ndata: ${"x".repeat(MAX_EVENT_CHARS + 1)}\n\n`, good]), (d) => drops.push({ ...d }), () => SEEN));
-    expect(out).toBe(`event: beat\ndata: {"seen":${SEEN}}\n\nid: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
+    expect(out).toBe(`event: gap\ndata: {"seen":${SEEN}}\n\nid: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
     expect(drops.at(-1)).toMatchObject({ oversized: 1 });
   });
 });
