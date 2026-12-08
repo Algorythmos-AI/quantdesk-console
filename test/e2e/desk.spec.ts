@@ -152,6 +152,24 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Took effect, not audited");
   });
+  test("disarm names the account even when the list arrived after the page first drew", async ({ page, scenario }) => {
+    await scenario("down");
+    await page.goto("/live");
+    // No account is known: the dialog says so and cannot send a call that names none.
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await expect(page.getByTestId("no-account")).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Disarm" })).toBeDisabled();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    // The api comes back; the page redraws by itself (no reload) and the bar uses the list it now has.
+    await scenario("default");
+    await expect(page.getByTestId("tile-arm-live-main")).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
+    const posts = (await mockLog()).filter((l) => l.path === "/control/disarm");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]!.body)).toEqual({ account_ref: "live-main" });
+  });
   test("arming has no default dollar figure, shows the figures, and needs the step-up code", async ({ page }) => {
     await page.goto("/live");
     await page.getByRole("button", { name: "Disarm" }).click();
