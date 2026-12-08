@@ -114,6 +114,11 @@ pnpm exec playwright install chromium   # once
 pnpm test:e2e         # the built server against a local mock api (test/mock-api), phone accessibility on every page
 ```
 
+`pnpm test:e2e` runs the phone and the desktop tests at the same time, each against its own console and its own mock api
+(`test/e2e/run-projects.mjs`); `pnpm test:e2e:one --project=phone` runs one of them alone. In CI the `test` job runs in
+Playwright's own container image, pinned by digest at the version in `package.json`, so the browsers and their OS packages
+are not fetched during the run.
+
 There is no fixture mode in the app. The seeded desk exists only under `test/`.
 The mock api verifies signatures and refuses machine headers on control routes, as the real api does.
 
