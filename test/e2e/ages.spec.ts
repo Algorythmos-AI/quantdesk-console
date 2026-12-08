@@ -110,6 +110,7 @@ test.describe("the control state's own age", () => {
   test("Live says an old 'not armed' is late too", async ({ page, scenario }) => {
     await page.goto("/live");
     await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
     await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
     await scenario("control_old");

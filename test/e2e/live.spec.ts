@@ -69,6 +69,9 @@ const PINNED_READS: Record<string, Record<string, number>> = {
   },
   "/gap-hunter": { "/control/state": 1, "/health": 1, "/orders?engine=gap_hunter&limit=500": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   "/calendar": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  // Pages with no switch of their own: the control state is read for the armed and kill line at the top of the frame.
+  "/trades": { "/control/state": 1, "/trades?limit=500&since=…": 1 },
+  "/engineering": { "/control/state": 1 },
 };
 
 test.describe("the live layer", () => {
@@ -424,7 +427,7 @@ test.describe("the live layer", () => {
       return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
     };
     const got: Record<string, Record<string, number>> = {};
-    for (const path of ["/", "/live", "/options", "/gap-hunter", "/calendar"]) got[path] = await draw(path);
+    for (const path of ["/", "/live", "/options", "/gap-hunter", "/calendar", "/trades", "/engineering"]) got[path] = await draw(path);
     expect(got).toEqual(PINNED_READS);
   });
 

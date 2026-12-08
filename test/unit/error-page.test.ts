@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import ErrorPage from "@/app/error";
 import GlobalError from "@/app/global-error";
 import { ControlBar } from "@/components/client/control-bar";
-import { beginControlPost, controlOutcomeNow, controlPosting, endControlPost, setControlOutcome } from "@/components/client/control-outcome";
+import { beginControlPost, controlCallsNow, controlPosting, endControlPost } from "@/components/client/control-outcome";
 import { PaneBoundary } from "@/components/client/pane-boundary";
 import { Late } from "@/components/pane";
 
@@ -133,25 +133,32 @@ describe("the lists the owner controls offer, and the draw they came from", () =
 describe("the api's answer to a control call", () => {
   const done = { tone: "good" as const, headline: "Done and audited", detail: "Recorded in the audit log as entry 7." };
 
-  it("is held outside the bar, so a bar that is drawn anew still says it", () => {
-    setControlOutcome(done);
-    expect(controlOutcomeNow()).toEqual(done);
+  it("is held outside the bar, so a bar that is drawn anew still says it, beside the call it answers", () => {
+    expect(beginControlPost("kill:1:root", "Kill 1, every engine")).toBe(true);
+    expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).toContain("Sending: Kill 1, every engine");
+    endControlPost("kill:1:root", done);
+    expect(controlCallsNow().map((c) => c.outcome)).toEqual([done]);
     // Two separate draws of the bar, as after the error screen is tried again, and of the error screen itself.
-    for (let i = 0; i < 2; i += 1) expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).toContain("Recorded in the audit log as entry 7.");
+    for (let i = 0; i < 2; i += 1) expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).toContain("Kill 1, every engine: Recorded in the audit log as entry 7.");
     expect(renderToStaticMarkup(createElement(ErrorPage, { error: new Error("boom"), reset: () => undefined }))).toContain("Recorded in the audit log as entry 7.");
-    setControlOutcome(null);
-    expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).not.toContain("Done and audited");
   });
 
-  it("one call at a time: a second one in the same moment is not begun", () => {
-    expect(controlPosting()).toBe(false);
-    expect(beginControlPost()).toBe(true);
+  it("a kill is begun while another call is on its way; the same call a second time is not", () => {
+    expect(beginControlPost("other", "Disarm")).toBe(true);
     expect(controlPosting()).toBe(true);
-    expect(beginControlPost()).toBe(false);
-    endControlPost();
+    expect(beginControlPost("other", "Arm")).toBe(false);
+    expect(beginControlPost("kill:3:root", "Kill 3, every engine")).toBe(true);
+    expect(beginControlPost("kill:3:root", "Kill 3, every engine")).toBe(false);
+    endControlPost("kill:3:root", done);
+    expect(controlPosting()).toBe(true); // the disarm is still out
+    const html = renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }));
+    expect(html).toContain("Sending: Disarm");
+    expect(html).toContain("Kill 3, every engine: Recorded in the audit log as entry 7.");
+    // No kill button is off while a call is out.
+    const buttons = [...html.matchAll(/<button[^>]*>.*?<\/button>/g)].map((m) => m[0]);
+    for (const kill of [/Kill 1/, /Kill 2/, /Kill 3/]) expect(buttons.find((b) => kill.test(b))).not.toMatch(/ disabled=""/);
+    endControlPost("other", { ...done, headline: "Disarmed and audited" });
     expect(controlPosting()).toBe(false);
-    expect(beginControlPost()).toBe(true);
-    endControlPost();
   });
 
   it("no export of the control bar's host exists only for tests", () => {

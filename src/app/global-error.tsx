@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useSyncExternalStore, type CSSProperties } from "react";
-import { CONTROL_CALL_HEADERS, describeOutcome, KILL_EFFECT, KILL_WORDS, killBody, type Outcome } from "@/lib/control-form";
+import { anySending, beginCall, CONTROL_CALL_HEADERS, controlKey, controlLabel, endCall, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, type ControlCall, type Outcome } from "@/lib/control-form";
 import { KNOWN_ENGINES } from "@/lib/engines";
 
 // The last boundary: an error in the root layout itself, where the site's own shell and styles may be the thing that
@@ -24,13 +24,15 @@ const danger: CSSProperties = { ...button, borderColor: "#b91c1c", background: "
 const field: CSSProperties = { font: "inherit", display: "block", width: "100%", boxSizing: "border-box", minHeight: 44, padding: "6px 10px", marginTop: 4, borderRadius: 6, border: "1px solid #6b7280", background: "#ffffff", color: "inherit" };
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8 };
 
-// "Try again" draws this screen anew when the frame still fails. What the api answered to the last kill, and whether
-// one is on its way, are kept here, outside the component, and every drawing of the screen listens to them: the
-// answer to a kill is shown by whichever drawing is on screen when it comes, and is still there after a new one. This
-// file keeps its own few lines for that, as it takes nothing else from the console (components/client/control-outcome.ts
-// does the same for the control bar).
-let lastOutcome: Outcome | null = null;
-let sending = false;
+// "Try again" draws this screen anew when the frame still fails. The kills on their way and what the api answered to
+// the last ones are kept here, outside the component, and every drawing of the screen listens to them: the answer to
+// a kill is shown by whichever drawing is on screen when it comes, and is still there after a new one. This file keeps
+// its own few lines for that, as it takes nothing else from the console (components/client/control-outcome.ts does
+// the same for the control bar; the rules of the list are the same ones, lib/control-form.ts).
+//
+// A kill is never held back by another kill: each has its own line, and only the very same one (same level, same
+// scope) is not sent twice at once. One with no answer in time ends as "outcome unknown", in words.
+let calls: readonly ControlCall[] = [];
 const listeners = new Set<() => void>();
 const tell = () => {
   for (const fn of [...listeners]) fn();
@@ -41,38 +43,30 @@ const subscribe = (fn: () => void) => {
     listeners.delete(fn);
   };
 };
-const outcomeNow = () => lastOutcome;
-const sendingNow = () => sending;
-const never = () => false;
-const none = () => null;
-/** Whether a kill is on its way to the api: nothing else is offered on this screen until its answer is in. */
-const useSending = () => useSyncExternalStore(subscribe, sendingNow, never);
+const callsNow = () => calls;
+const NONE: readonly ControlCall[] = [];
+const none = () => NONE;
+const useCalls = () => useSyncExternalStore(subscribe, callsNow, none);
 
 function KillControls() {
   const [pending, setPending] = useState<1 | 2 | 3 | null>(null);
   const [scope, setScope] = useState("root");
   const [reason, setReason] = useState("OWNER");
-  const busy = useSending();
-  const outcome = useSyncExternalStore(subscribe, outcomeNow, none);
+  const held = useCalls();
+  // This same kill is on its way: it is not sent a second time. Any other kill is.
+  const out = pending !== null && isSending(held, controlKey("kill", pending, scope));
 
   const send = async (state: 1 | 2 | 3) => {
+    const key = controlKey("kill", state, scope);
     // Set at once, not at the next draw: two confirms in one moment are one kill.
-    if (sending) return;
-    sending = true;
-    lastOutcome = null;
-    tell();
-    let said: Outcome;
-    try {
-      const res = await fetch("/api/control/kill", { method: "POST", headers: { ...CONTROL_CALL_HEADERS }, body: JSON.stringify(killBody(scope, state, reason)), credentials: "same-origin" });
-      const parsed: unknown = await res.json().catch(() => null);
-      said = describeOutcome("kill", res.status, parsed);
-    } catch {
-      said = describeOutcome("kill", 502, null);
-    }
-    sending = false;
-    lastOutcome = said;
+    const next = beginCall(calls, key, controlLabel("kill", state, scope));
+    if (next === null) return;
+    calls = next;
     tell();
     setPending(null);
+    const said: Outcome = await postControl("kill", { ...CONTROL_CALL_HEADERS }, killBody(scope, state, reason));
+    calls = endCall(calls, key, said);
+    tell();
   };
 
   return (
@@ -82,7 +76,7 @@ function KillControls() {
       </h2>
       <div style={row}>
         {([1, 2, 3] as const).map((n) => (
-          <button key={n} type="button" style={danger} onClick={() => setPending(n)} disabled={busy}>
+          <button key={n} type="button" style={danger} onClick={() => setPending(n)}>
             Kill {n} · {n === 1 ? "no entries" : n === 2 ? "cancel orders" : "flatten"}
           </button>
         ))}
@@ -116,24 +110,33 @@ function KillControls() {
             <input style={field} value={reason} onChange={(e) => setReason(e.target.value)} pattern="[A-Z0-9_]{2,32}" required />
           </label>
           <p style={{ margin: "0 0 12px", color: "#374151" }}>{KILL_EFFECT[pending]}</p>
+          {out ? (
+            <p style={{ margin: "0 0 12px", color: "#92400e" }} data-testid="global-kill-out">
+              This same kill is on its way and has no answer yet, so it is not sent a second time. A kill of another level, or on another scope, can be sent now.
+            </p>
+          ) : null}
           <div style={{ ...row, justifyContent: "flex-end" }}>
             <button type="button" style={button} onClick={() => setPending(null)}>
               Cancel
             </button>
-            <button type="submit" style={danger} disabled={busy}>
+            <button type="submit" style={out ? { ...danger, opacity: 0.6, cursor: "default" } : danger} disabled={out}>
               Set kill {pending}
             </button>
           </div>
         </form>
       ) : null}
       <div role="status" aria-live="polite" data-testid="global-kill-result">
-        {busy ? (
-          <p style={{ margin: "12px 0 0", color: "#374151" }}>Sending the kill. Its answer will show here.</p>
-        ) : outcome ? (
-          <p style={{ margin: "12px 0 0", padding: "8px 10px", borderRadius: 6, border: "1px solid", ...TONE[outcome.tone] }}>
-            <strong>{outcome.headline}.</strong> {outcome.detail}
-          </p>
-        ) : null}
+        {held.map((c) =>
+          c.outcome ? (
+            <p key={c.key} style={{ margin: "12px 0 0", padding: "8px 10px", borderRadius: 6, border: "1px solid", ...TONE[c.outcome.tone] }}>
+              <strong>{c.outcome.headline}.</strong> {c.label}: {c.outcome.detail}
+            </p>
+          ) : (
+            <p key={c.key} style={{ margin: "12px 0 0", color: "#374151" }}>
+              <strong>Sending: {c.label}.</strong> Sent, no answer yet. Its answer will show here. Every other kill can still be sent.
+            </p>
+          ),
+        )}
       </div>
       <p style={{ margin: "12px 0 0", color: "#374151", fontSize: 14 }}>
         Only a kill is offered here. Arming, disarming and clearing a kill need the console&apos;s pages, which could not be drawn.
@@ -143,7 +146,7 @@ function KillControls() {
 }
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  const sendingKill = useSending();
+  const sendingKill = anySending(useCalls());
   return (
     <html lang="en">
       <head>

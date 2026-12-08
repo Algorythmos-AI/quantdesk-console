@@ -1,15 +1,32 @@
-import { describe, expect, it } from "vitest";
-import { armExpiry, pickAccount, CONTROL_CALL_HEADERS, describeOutcome, killBody, sendRefusal } from "@/lib/control-form";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  anySending,
+  armExpiry,
+  beginCall,
+  CONTROL_CALL_HEADERS,
+  CONTROL_CALL_TIMEOUT_MS,
+  controlKey,
+  controlLabel,
+  describeOutcome,
+  endCall,
+  isSending,
+  killBody,
+  pickAccount,
+  postControl,
+  sendRefusal,
+  type ControlCall,
+} from "@/lib/control-form";
 
 describe("the account a control call names", () => {
   it("keeps the chosen account while it is listed", () => {
     expect(pickAccount("b", ["a", "b"])).toBe("b");
   });
-  it("uses the first listed account when the list arrived after the choice was made", () => {
-    expect(pickAccount("", ["live-main"])).toBe("live-main");
+  it("picks none for the owner: not the first listed, and not the only one", () => {
+    expect(pickAccount("", ["live-main"])).toBe("");
+    expect(pickAccount("", ["a", "b"])).toBe("");
   });
-  it("drops a choice the list no longer carries", () => {
-    expect(pickAccount("gone", ["a"])).toBe("a");
+  it("drops a choice the list no longer carries, and puts no other in its place", () => {
+    expect(pickAccount("gone", ["a"])).toBe("");
   });
   it("names no account when none is known", () => {
     expect(pickAccount("", [])).toBe("");
@@ -45,15 +62,19 @@ describe("what the control bar and the last-resort screen share", () => {
 
 describe("whether a control call may be sent at all", () => {
   const open = { id: "dlv-20261201-0001", qty: 100, closed: false };
-  const base = { account: "live-main", deliveries: [open], listsLate: false };
+  const base = { account: "live-main", listed: 1, deliveries: [open], listsLate: false };
 
   it("a kill is never refused: no account, no list, a late list", () => {
-    expect(sendRefusal({ kind: "kill", account: "", deliveries: null, listsLate: true })).toBeNull();
-    expect(sendRefusal({ kind: "kill_clear", account: "", deliveries: null, listsLate: true })).toBeNull();
+    expect(sendRefusal({ kind: "kill", account: "", listed: 0, deliveries: null, listsLate: true })).toBeNull();
+    expect(sendRefusal({ kind: "kill_clear", account: "", listed: 0, deliveries: null, listsLate: true })).toBeNull();
   });
-  it("an arm or a disarm that would name no account is refused", () => {
-    expect(sendRefusal({ ...base, kind: "arm", account: "" })).toBe("no_account");
-    expect(sendRefusal({ ...base, kind: "disarm", account: "" })).toBe("no_account");
+  it("an arm or a disarm with no account list is refused: there is none to name", () => {
+    expect(sendRefusal({ ...base, kind: "arm", account: "", listed: 0 })).toBe("no_account");
+    expect(sendRefusal({ ...base, kind: "disarm", account: "", listed: 0 })).toBe("no_account");
+  });
+  it("an arm or a disarm with a list and no pick is refused, and that is said apart from a missing list", () => {
+    expect(sendRefusal({ ...base, kind: "arm", account: "" })).toBe("pick_account");
+    expect(sendRefusal({ ...base, kind: "disarm", account: "", listed: 2 })).toBe("pick_account");
     expect(sendRefusal({ ...base, kind: "disarm" })).toBeNull();
   });
   it("a close picked from a row is refused once the list is late", () => {
@@ -73,5 +94,113 @@ describe("whether a control call may be sent at all", () => {
   });
   it("a close whose id the owner typed is not held to the list", () => {
     expect(sendRefusal({ ...base, kind: "close_delivery", deliveries: null, listsLate: true })).toBeNull();
+  });
+});
+
+describe("control calls on their way, and their answers", () => {
+  const done = { tone: "good" as const, headline: "Done and audited", detail: "Recorded in the audit log as entry 7." };
+  const begun = (calls: readonly ControlCall[], key: string) => beginCall(calls, key, key);
+
+  it("a kill's key is its level and its scope; every other call shares one", () => {
+    expect(controlKey("kill", 3, "root")).toBe("kill:3:root");
+    expect(controlKey("kill", 3, "options_clone")).toBe("kill:3:options_clone");
+    expect(controlKey("kill", 1, "root")).not.toBe(controlKey("kill", 2, "root"));
+    for (const kind of ["arm", "disarm", "kill_clear", "close_delivery"]) expect(controlKey(kind, undefined, "root")).toBe("other");
+  });
+  it("a kill is begun while a disarm, an arm or a clear is on its way", () => {
+    const out = begun([], controlKey("disarm"))!;
+    for (const level of [1, 2, 3]) expect(begun(out, controlKey("kill", level, "root")), `kill ${level}`).not.toBeNull();
+    const both = begun(out, controlKey("kill", 3, "root"))!;
+    expect(both.map((c) => [c.key, c.sending])).toEqual([["other", true], ["kill:3:root", true]]);
+  });
+  it("a kill is begun while a kill of another level, or of another scope, is on its way", () => {
+    const out = begun([], controlKey("kill", 1, "root"))!;
+    expect(begun(out, controlKey("kill", 3, "root"))).not.toBeNull();
+    expect(begun(out, controlKey("kill", 1, "gap_hunter"))).not.toBeNull();
+  });
+  it("the very same kill is not begun twice at once, and is again once its answer is in", () => {
+    const key = controlKey("kill", 2, "root");
+    const out = begun([], key)!;
+    expect(begun(out, key)).toBeNull();
+    expect(begun(endCall(out, key, done), key)).not.toBeNull();
+  });
+  it("of the other calls one is out at a time", () => {
+    const out = begun([], controlKey("arm"))!;
+    expect(begun(out, controlKey("disarm"))).toBeNull();
+    expect(begun(out, controlKey("kill_clear"))).toBeNull();
+  });
+  it("an answer goes on the line of its own call and leaves a call still out as it is", () => {
+    const out = begun(begun([], "other")!, "kill:3:root")!;
+    const killed = endCall(out, "kill:3:root", done);
+    expect(killed).toEqual([
+      { key: "other", label: "other", sending: true, outcome: null },
+      { key: "kill:3:root", label: "kill:3:root", sending: false, outcome: done },
+    ]);
+    expect(anySending(killed)).toBe(true);
+    expect(isSending(killed, "kill:3:root")).toBe(false);
+    const all = endCall(killed, "other", { ...done, headline: "Disarmed and audited" });
+    expect(all.map((c) => c.outcome?.headline)).toEqual(["Disarmed and audited", "Done and audited"]);
+    expect(anySending(all)).toBe(false);
+  });
+  it("a new call replaces the answers already in, and never a call still out", () => {
+    const out = begun(endCall(begun(begun([], "other")!, "kill:3:root")!, "kill:3:root", done), "kill:1:root")!;
+    expect(out.map((c) => c.key)).toEqual(["other", "kill:1:root"]);
+  });
+  it("each call is named in the owner's words", () => {
+    expect(controlLabel("kill", 3, "root")).toBe("Kill 3, every engine");
+    expect(controlLabel("kill", 1, "options_clone")).toBe("Kill 1, options clone only");
+    expect(controlLabel("disarm")).toBe("Disarm");
+    expect(controlLabel("kill_clear")).toBe("Clear kill");
+  });
+});
+
+describe("sending a control call from the browser", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  it("says the api's answer in the shared words, and posts to the console's own route", async () => {
+    const fetched = vi.fn(async () => answer(200, { audit: { seq: 9 } }));
+    vi.stubGlobal("fetch", fetched);
+    expect(await postControl("kill", { ...CONTROL_CALL_HEADERS }, killBody("root", 3, "OWNER"))).toMatchObject({ tone: "good", headline: "Done and audited" });
+    const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/control/kill");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+  });
+  it("a route that cannot be reached is not confirmed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed to fetch"))));
+    expect(await postControl("kill", {}, {})).toMatchObject({ tone: "bad", headline: "Not confirmed" });
+  });
+  it("no answer in time ends as outcome unknown, in words that point at the audit log, and never as a refusal", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => {
+              aborted = true;
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          }),
+      ),
+    );
+    let said: unknown = null;
+    void postControl("kill", {}, {}).then((o) => (said = o));
+    await vi.advanceTimersByTimeAsync(CONTROL_CALL_TIMEOUT_MS - 1);
+    expect(said).toBeNull();
+    expect(aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(aborted).toBe(true);
+    expect(said).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
+    expect((said as { detail: string }).detail).toMatch(/may have taken effect: check the audit log/);
+    expect((said as { detail: string }).detail).not.toMatch(/Nothing changed/);
+  });
+  it("waits longer than the console's own route waits for the api", () => {
+    expect(CONTROL_CALL_TIMEOUT_MS).toBeGreaterThan(15_000);
   });
 });

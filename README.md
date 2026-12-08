@@ -55,8 +55,28 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 - A page whose frame throws shows `src/app/error.tsx` with the owner controls, and is tried again with every timed draw until it
   can be drawn. A try waits while a control dialog is open or a control call is on its way, and the api's answer to a
   control call is held outside the bar (`src/components/client/control-outcome.ts`), so it stays on screen through every try
-  and when the page is back. One control call at a time: a second confirm in the same moment sends nothing. A close picked
-  from a row of the delivery list is sent only while the list is current and still holds that delivery. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing from the layout.
+  and when the page is back. A close picked from a row of the delivery list is sent only while the list is current and still
+  holds that delivery. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing
+  from the layout.
+- A kill waits for no other call (`src/lib/control-form.ts`, `controlKey`). It is sent while an arm, a disarm, a clear or a
+  close is still on its way, and so is a kill of another level or on another scope; only the very same kill (same level, same
+  scope) is not sent twice at once, and of the other calls one is out at a time. The dialog closes the moment a call is sent,
+  so the kill buttons are never behind it. Each call has its own line in the result area, named ("Kill 3, every engine"),
+  first as "Sending" and then with the api's answer; an answer never replaces the line of another call. The browser waits
+  20 s for an answer (the console's route waits 15 s for the api); after that the line says "Outcome unknown" and points at
+  the audit log, since the call may have taken effect. The last-resort screen follows the same rules for its kills.
+- No account is picked for the owner. The arm and disarm dialogs open with none picked, also when only one is listed, and
+  say so; nothing is sent until one is picked in that dialog, and the pick is not kept for the next one. Arming and clearing
+  a kill each have their own step-up code field, emptied when the dialog closes.
+- Every page has a line under the header that stays in view (`src/components/client/desk-banner.tsx`, `src/lib/desk-state.ts`):
+  armed or not and on which account, any kill the control state holds and where, and the age of the read behind it. It
+  speaks for the control state alone (latches and what each engine's snapshot reports stay on the safety card). It comes from the same
+  control-state read the owner controls use, asked once per draw (`readControlState` is shared within a draw), so the pages
+  with no switch of their own (Trades, Research, Engineering and the like) now make that one read per draw too. A read that
+  failed, is still on its way, or is more than 30 s old is said as "not known", never as "not armed"; a kill that was read
+  stays shown however old the read is, and is not taken off by a later read that failed. The line waits for nothing: it
+  is on the page at once and takes each draw's answer when it comes, so a slow read holds back no page and no kill. The line shows state only: the kill buttons are on Today and Live, on a page that
+  could not be drawn, and on the last-resort screen, not on every page.
 - One draw at a time (`src/components/client/live-link.tsx`): the timed refresh waits while the draw before it, a navigation
   or a part of the page is still arriving, and runs as soon as that is done.
 - Between two draws, an engine's order events of today, its fills and its positions are kept current in the browser by one

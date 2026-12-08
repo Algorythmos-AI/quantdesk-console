@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { armExpiry, CONTROL_CALL_HEADERS, KILL_EFFECT, describeOutcome as describe, KILL_WORDS, killBody, pickAccount, sendRefusal, sentNow } from "@/lib/control-form";
+import { armExpiry, CONTROL_CALL_HEADERS, controlKey, controlLabel, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
-import { beginControlPost, controlOutcomeNow, endControlPost, setControlOutcome, subscribeControlOutcome } from "./control-outcome";
+import { beginControlPost, controlCallsNow, endControlPost, subscribeControlOutcome } from "./control-outcome";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -14,8 +14,13 @@ import { beginControlPost, controlOutcomeNow, endControlPost, setControlOutcome,
  * audit entry it wrote (or the fact that it could not), is shown as it came. Arming has no default dollar figure: the
  * owner types every one, sees them again in the confirm step, and must give the one-time step-up code.
  *
- * The api's answer is held outside this component (control-outcome.ts), so it stays on screen when the bar is drawn
- * anew. One call at a time: a second confirm in the same moment sends nothing.
+ * The api's answers are held outside this component (control-outcome.ts), so they stay on screen when the bar is drawn
+ * anew. A kill is never held back by another call: it is sent while an arm, a disarm, a clear or a close is still on
+ * its way, and each call's answer is shown on its own line. Only the very same kill (same level, same scope) is not
+ * sent twice at once, and of the other calls one is out at a time. The dialog closes the moment a call is sent, so
+ * the kill buttons are never behind it; a call with no answer in time is said as "outcome unknown", never left blank.
+ *
+ * No account is picked for the owner. An arm or a disarm is sent only for an account picked in its dialog.
  */
 /** A delivery as the api lists it (`GET /deliveries`): an id, never a symbol. */
 export interface DeliveryItem {
@@ -52,12 +57,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const [pending, setPending] = useState<Pending | null>(null);
   const [review, setReview] = useState(false);
   const [reviewedAt, setReviewedAt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const outcome = useSyncExternalStore(subscribeControlOutcome, controlOutcomeNow, controlOutcomeNow);
-  const setOutcome = setControlOutcome;
-  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
+  const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
+  // Each step-up code has its own field: one typed for clearing a kill is never found filled in when arming.
+  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: "", hours: "", armCode: "", clearCode: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
-  // Read from the current list on every draw: the list may arrive, or change, after the bar first drew.
+  // Read against the current list on every draw: an account that is no longer listed is no longer picked.
   const account = pickAccount(form.account, accounts);
 
   const open = (p: Pending) => {
@@ -65,10 +69,16 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     setReview(false);
     dialog.current?.showModal();
   };
-  const close = () => {
-    dialog.current?.close();
+  // However the dialog goes (sent, Cancel, Escape): a one-time code is not kept past it, sent or not. Nor is the
+  // account: the next arm or disarm starts with none picked, so an account is named only by a pick made for that call.
+  const closed = () => {
     setPending(null);
     setReview(false);
+    setForm((f) => ({ ...f, armCode: "", clearCode: "", account: "" }));
+  };
+  const close = () => {
+    dialog.current?.close();
+    closed();
   };
   const closeDelivery = (d: DeliveryItem) => {
     setForm((f) => ({ ...f, deliveryRef: d.id, deliveryQty: String(Math.abs(d.qty)) }));
@@ -100,16 +110,17 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     return out;
   };
 
-  const refusalOf = (p: Pending) => sendRefusal({ kind: p.kind, account, pickedId: p.kind === "close_delivery" ? p.pickedId : undefined, deliveries, listsLate });
+  const keyOf = (p: Pending) => controlKey(p.kind, p.kind === "kill" ? p.state : undefined, form.scope);
+  const refusalOf = (p: Pending) => sendRefusal({ kind: p.kind, account, listed: accounts.length, pickedId: p.kind === "close_delivery" ? p.pickedId : undefined, deliveries, listsLate });
 
   const send = async () => {
     if (!pending) return;
     // Never a call naming no account, and never a close picked from a list that is late or no longer holds it: asked
     // again here, against the lists as they are now.
     if (refusalOf(pending) !== null) return;
-    if (!beginControlPost()) return; // one is on its way already
-    setBusy(true);
-    setOutcome(null);
+    const key = keyOf(pending);
+    // At once, not at the next draw: this same call is on its way already. A kill is held back by nothing else.
+    if (!beginControlPost(key, controlLabel(pending.kind, pending.kind === "kill" ? pending.state : undefined, form.scope))) return;
     const action: string = pending.kind;
     let body: Record<string, unknown>;
     const headers: Record<string, string> = { ...CONTROL_CALL_HEADERS };
@@ -120,32 +131,27 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     } else if (pending.kind === "kill_clear") {
       const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
-      headers["x-qd-step-up"] = form.code.trim();
+      headers["x-qd-step-up"] = form.clearCode.trim();
     } else if (pending.kind === "close_delivery") {
       // Execution acts only on requests addressed to itself (gateway `close_deliveries`: engine "execution").
       body = { engine: "execution", symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
     } else {
       body = armBody(sentNow()); // the arming runs from the moment it is sent, not from the review
-      headers["x-qd-step-up"] = form.code.trim();
+      headers["x-qd-step-up"] = form.armCode.trim();
     }
-    try {
-      const res = await fetch(`/api/control/${action}`, { method: "POST", headers, body: JSON.stringify(body), credentials: "same-origin" });
-      const parsed: unknown = await res.json().catch(() => null);
-      setOutcome(describe(action, res.status, parsed));
-    } catch {
-      setOutcome(describe(action, 502, null));
-    } finally {
-      endControlPost();
-      setBusy(false);
-      router.refresh();
-      setForm((f) => ({ ...f, code: "" }));
-      close();
-    }
+    // The dialog goes now, not when the answer comes: the kills are in reach while this call is out, and a dialog
+    // opened meanwhile is never closed by this call's answer. The result line says the call is on its way.
+    close();
+    endControlPost(key, await postControl(action, headers, body));
+    router.refresh();
   };
 
   const problems = pending?.kind === "arm" ? armProblems() : [];
   const refusal = pending ? refusalOf(pending) : null;
   const noAccount = refusal === "no_account";
+  const pickOne = refusal === "pick_account";
+  // This same call is on its way (for a kill: this level on this scope; for the others: one of them).
+  const out = pending !== null && isSending(calls, keyOf(pending));
   // A close started from a row of the list is not sent once that list is late, or no longer holds the row.
   const lateRow = refusal === "late_row";
   const goneRow = refusal === "gone_row";
@@ -207,16 +213,29 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
           )}
         </div>
       )}
-      <div role="status" aria-live="polite" data-testid="control-result">
-        {outcome ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm">
-            <Badge tone={outcome.tone}>{outcome.headline}</Badge>
-            <span>{outcome.detail}</span>
+      <div role="status" aria-live="polite" data-testid="control-result" className="space-y-1">
+        {calls.map((c) => (
+          <p key={c.key} className="flex flex-wrap items-center gap-2 text-sm" data-call={c.key} data-sending={c.sending ? "" : undefined}>
+            {c.outcome ? (
+              <>
+                <Badge tone={c.outcome.tone}>{c.outcome.headline}</Badge>
+                <span>
+                  {c.label}: {c.outcome.detail}
+                </span>
+              </>
+            ) : (
+              <>
+                <Badge tone="warn" unknown>
+                  Sending: {c.label}
+                </Badge>
+                <span>Sent, no answer yet. Its answer will show here. Every kill can still be sent.</span>
+              </>
+            )}
           </p>
-        ) : null}
+        ))}
       </div>
 
-      <dialog ref={dialog} aria-labelledby="control-dialog-h" onClose={() => setPending(null)} className="bg-card text-foreground border-border m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border p-4 backdrop:bg-black/50">
+      <dialog ref={dialog} aria-labelledby="control-dialog-h" onClose={closed} className="bg-card text-foreground border-border m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border p-4 backdrop:bg-black/50">
         {pending ? (
           <form
             method="dialog"
@@ -261,7 +280,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 </label>
                 <label className="block text-sm">
                   One-time step-up code (from the owner&apos;s authenticator)
-                  <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.code} onChange={set("code")} required />
+                  <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.clearCode} onChange={set("clearCode")} required />
                 </label>
                 <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
               </>
@@ -313,6 +332,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
               <label className="block text-sm">
                 Account
                 <select className={field} value={account} onChange={set("account")} required>
+                  <option value="">Pick the account</option>
                   {accounts.map((a) => (
                     <option key={a} value={a}>{a}</option>
                   ))}
@@ -320,6 +340,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 {noAccount ? (
                   <span className="text-bad mt-1 block" data-testid="no-account">
                     The account list is not in: it is still being read, or it could not be read. So there is no account to name. A kill needs no account and works now; this opens again when the list is in.
+                  </span>
+                ) : null}
+                {pickOne ? (
+                  <span className="text-bad mt-1 block" data-testid="pick-account">
+                    No account is picked, and none is picked for you. Pick the account this call names; nothing is sent until then.
                   </span>
                 ) : null}
               </label>
@@ -348,13 +373,20 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             {pending.kind === "arm" && review ? (
               <label className="block text-sm">
                 One-time step-up code (from the owner&apos;s authenticator)
-                <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.code} onChange={set("code")} required />
+                <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.armCode} onChange={set("armCode")} required />
               </label>
+            ) : null}
+            {out ? (
+              <p className="text-warn text-sm" data-testid="call-out">
+                {pending.kind === "kill"
+                  ? "This same kill is on its way and has no answer yet, so it is not sent a second time. Its answer will show on the page. A kill of another level, or on another scope, can be sent now."
+                  : "Another call is on its way and has no answer yet, so this one is not sent now. It can be sent when that answer is in. Every kill can be sent now."}
+              </p>
             ) : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={busy || refusal !== null}>
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null}>
                 {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>

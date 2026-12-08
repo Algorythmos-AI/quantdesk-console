@@ -144,6 +144,83 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("tile-kill-gap_hunter")).toContainText("On, state 1");
     await expect(page.getByTestId("tile-kill-options_clone")).toContainText("On, state 1");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+    // The kill is said at the top of every page, with the age of the read behind it: also where no switch is drawn.
+    const banner = page.getByTestId("desk-banner");
+    await expect(banner).toHaveAttribute("data-state", "kill");
+    for (const path of ["/options", "/risk", "/gap-hunter"]) {
+      await page.goto(path);
+      await expect(banner).toHaveAttribute("data-state", "kill");
+      await expect(banner).toContainText("Kill 1 on every engine");
+      await expect(banner).toContainText(/read (just now|\d+ s ago)/);
+    }
+  });
+  test("a kill is sent and answered while a disarm is still on its way, and each answer is shown", async ({ page }) => {
+    await page.goto("/live");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/control/disarm", async (r) => {
+      await held;
+      await r.continue();
+    });
+    await page.getByRole("button", { name: "Disarm" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Account").selectOption("live-main");
+    await dlg.getByRole("button", { name: "Disarm" }).click();
+    const result = page.getByTestId("control-result");
+    await expect(result).toContainText("Sending: Disarm");
+    // The disarm has no answer yet. Every kill is still offered, and this one goes out now.
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(result).toContainText("Done and audited");
+    await expect(result).toContainText("Kill 3, every engine");
+    await expect(result).toContainText("Sending: Disarm");
+    const sent = (await mockLog()).filter((l) => l.method === "POST");
+    expect(sent.map((l) => l.path)).toEqual(["/control/kill"]);
+    expect(JSON.parse(sent[0]!.body)).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+    // While it is out, a second call of the other kind is not sent, and the dialog says why; a kill is.
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await expect(page.getByTestId("call-out")).toBeVisible();
+    await expect(dlg.getByRole("button", { name: "Clear the kill" })).toBeDisabled();
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    release();
+    await expect(result).toContainText("Disarmed and audited");
+    await expect(result).toContainText("Done and audited"); // the kill's answer is not taken away by the disarm's
+  });
+  test("a control call with no answer in time ends as outcome unknown, in words, and the next one can be sent", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/live");
+    await page.route("**/api/control/kill", () => undefined); // never answered
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: "Set kill 2" }).click();
+    const result = page.getByTestId("control-result");
+    await expect(result).toContainText("Sending: Kill 2, every engine");
+    await page.clock.fastForward(21_000);
+    await expect(result).toContainText("Outcome unknown");
+    await expect(result).toContainText("check the audit log");
+    await page.unroute("**/api/control/kill");
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: "Set kill 2" }).click();
+    await expect(result).toContainText("Done and audited");
+  });
+  test("no account is picked for the owner: a disarm is not sent until one is picked, and the dialog says so", async ({ page }) => {
+    await page.goto("/live");
+    await expect(page.getByTestId("tile-arm-live-main")).toBeVisible();
+    await page.getByRole("button", { name: "Disarm" }).click();
+    const dlg = page.getByRole("dialog");
+    await expect(dlg.getByLabel("Account")).toHaveValue("");
+    await expect(page.getByTestId("pick-account")).toBeVisible();
+    await expect(dlg.getByRole("button", { name: "Disarm" })).toBeDisabled();
+    expect((await mockLog()).filter((l) => l.method === "POST")).toHaveLength(0);
+    await dlg.getByLabel("Account").selectOption("live-main");
+    await expect(page.getByTestId("pick-account")).toHaveCount(0);
+    await expect(dlg.getByRole("button", { name: "Disarm" })).toBeEnabled();
+    // Closed with Escape and opened again: the pick is gone with the dialog, as after Cancel or a send.
+    await page.keyboard.press("Escape");
+    await expect(dlg).toHaveCount(0);
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await expect(dlg.getByLabel("Account")).toHaveValue("");
+    await expect(dlg.getByRole("button", { name: "Disarm" })).toBeDisabled();
+    expect((await mockLog()).filter((l) => l.method === "POST")).toHaveLength(0);
   });
   test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
     await scenario("kill_unaudited");
@@ -160,10 +237,15 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("no-account")).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Disarm" })).toBeDisabled();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    // The top of the page does not say "not armed" on a read that failed: it says the state is not known.
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "unknown");
+    await expect(page.getByTestId("desk-banner")).toContainText("not known");
     // The api comes back; the page redraws by itself (no reload) and the bar uses the list it now has.
     await scenario("default");
     await expect(page.getByTestId("tile-arm-live-main")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "armed");
     await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
     await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
     const posts = (await mockLog()).filter((l) => l.path === "/control/disarm");
@@ -173,13 +255,22 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
   test("arming has no default dollar figure, shows the figures, and needs the step-up code", async ({ page }) => {
     await page.goto("/live");
     await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
     await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
     await expect(page.getByTestId("tile-arm-live-main")).toContainText("Not armed"); // redrawn, no reload
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "idle");
+
+    const dlg = page.getByRole("dialog");
+    // A step-up code typed for clearing a kill is that dialog's alone: arming never finds it filled in.
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await dlg.getByLabel(/step-up code/).fill("135790");
+    await dlg.getByRole("button", { name: "Cancel" }).click();
 
     await page.getByRole("button", { name: "Arm…" }).click();
-    const dlg = page.getByRole("dialog");
     for (const input of await dlg.locator("input[inputmode]").all()) await expect(input).toHaveValue("");
+    await expect(dlg.getByLabel("Account")).toHaveValue("");
+    await dlg.getByLabel("Account").selectOption("live-main");
     await dlg.getByLabel("Budget, gap hunter (US$)").fill("50");
     await dlg.getByLabel("Budget, options clone (US$)").fill("70");
     await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
@@ -191,12 +282,15 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByRole("button", { name: "Review" }).click();
     await expect(page.getByTestId("arm-review")).toContainText("US$50.00");
     await expect(page.getByTestId("arm-review")).toContainText("Total budgets: US$120.00");
+    await expect(dlg.getByLabel(/step-up code/)).toHaveValue("");
     await dlg.getByLabel(/step-up code/).fill("000000");
     await dlg.getByRole("button", { name: "Arm with these limits" }).click();
     await expect(page.getByTestId("control-result")).toContainText("STEP_UP_INVALID");
     await expect(page.getByTestId("control-result")).toContainText("Nothing changed");
 
     await page.getByRole("button", { name: "Arm…" }).click();
+    await expect(dlg.getByLabel("Account")).toHaveValue(""); // the pick is not kept from the call before
+    await dlg.getByLabel("Account").selectOption("live-main");
     await dlg.getByLabel("Budget, gap hunter (US$)").fill("50");
     await dlg.getByLabel("Budget, options clone (US$)").fill("70");
     await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");

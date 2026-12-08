@@ -85,20 +85,45 @@ test.describe("the last-resort screen, tried again", () => {
     await page.goto("/");
     let release: () => void = () => undefined;
     const held = new Promise<void>((r) => (release = r));
+    // Only the root kill is held back; a kill on one engine is answered at once.
     await page.route("**/api/control/kill", async (r) => {
-      await held;
+      if ((r.request().postDataJSON() as { scope?: string }).scope === "root") await held;
       await r.continue();
     });
     await page.getByRole("button", { name: /Kill 3/ }).click();
     await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 3" }).click();
     const again = page.getByRole("button", { name: "Try again" });
     await expect(again).toBeDisabled();
-    await expect(page.getByTestId("global-kill-result")).toContainText("Sending");
-    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeDisabled();
+    const result = page.getByTestId("global-kill-result");
+    await expect(result).toContainText("Sending: Kill 3, every engine");
+    // Every kill stays offered while one is out. Another one is sent now and answered; the same one again is not.
+    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeEnabled();
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await expect(page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 3" })).toBeDisabled();
+    await page.getByTestId("global-kill-confirm").getByLabel("Applies to").selectOption({ label: "options clone only" });
+    await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 3" }).click();
+    await expect(result).toContainText("Done and audited");
+    await expect(result).toContainText("Kill 3, options clone only");
+    await expect(result).toContainText("Sending: Kill 3, every engine");
+    await expect(again).toBeDisabled();
     release();
-    await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
+    await expect(result).not.toContainText("Sending");
     await expect(again).toBeEnabled();
-    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(1);
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(2);
+  });
+
+  test("a kill sent from it that gets no answer in time ends as outcome unknown, and the screen can be tried again", async ({ page }) => {
+    await broken(page);
+    await page.clock.install();
+    await page.goto("/");
+    await page.route("**/api/control/kill", () => undefined); // never answered
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Sending");
+    await page.clock.fastForward(21_000);
+    await expect(page.getByTestId("global-kill-result")).toContainText("Outcome unknown");
+    await expect(page.getByTestId("global-kill-result")).toContainText("check the audit log");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
   test("two clicks on the confirm in one moment send one kill", async ({ page }) => {

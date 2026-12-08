@@ -1,10 +1,10 @@
 /**
- * The account a control call names. The chosen one while the control read still lists it; otherwise the first listed
- * account, so a list that arrives after the bar first drew (the read failed, then recovered) is used without the owner
- * touching the field. An empty string means no account is known: the caller must not send.
+ * The account a control call names: the one the owner picked, while the control read still lists it. No account is
+ * ever picked for the owner, not the first listed and not the only one. An empty string means none is picked (or the
+ * picked one is no longer listed): the caller must not send.
  */
 export function pickAccount(chosen: string, accounts: readonly string[]): string {
-  return accounts.includes(chosen) ? chosen : (accounts[0] ?? "");
+  return accounts.includes(chosen) ? chosen : "";
 }
 
 /** When an arming of `hours` confirmed at `sentMs` ends, as the api wants it; "" when `hours` is not a number. */
@@ -28,13 +28,23 @@ export interface ListedDelivery {
  * Why a control call may not be sent now, or null when it may. Asked when the confirm is drawn (it is then off, and
  * the dialog says why) and again at the moment of sending, against the lists as they are then.
  *
- * A kill and the clearing of a kill need no list and are never refused here. An arm or a disarm names an account. A
+ * A kill and the clearing of a kill need no list and are never refused here. An arm or a disarm names an account the
+ * owner picked from the list: with no list there is none to name, and with a list and no pick none is assumed. A
  * close picked from a row of the delivery list (`pickedId`) is sent only while that list is current and still holds
  * that delivery, long and open: a list read again without it means it was closed, or is gone. A close whose id the
  * owner typed is not held to the list.
  */
-export function sendRefusal(p: { kind: string; account: string; pickedId?: string; deliveries: readonly ListedDelivery[] | null; listsLate: boolean }): "no_account" | "late_row" | "gone_row" | null {
-  if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return "no_account";
+export function sendRefusal(p: {
+  kind: string;
+  account: string;
+  /** How many accounts the control read lists. */
+  listed: number;
+  pickedId?: string;
+  deliveries: readonly ListedDelivery[] | null;
+  listsLate: boolean;
+}): "no_account" | "pick_account" | "late_row" | "gone_row" | null {
+  // No list is not the same as no pick: the first waits for the read, the second for the owner.
+  if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return p.listed === 0 ? "no_account" : "pick_account";
   if (p.kind === "close_delivery" && p.pickedId !== undefined) {
     if (p.listsLate) return "late_row";
     if (!(p.deliveries ?? []).some((d) => d.id === p.pickedId && !d.closed && d.qty > 0)) return "gone_row";
@@ -92,3 +102,90 @@ export function describeOutcome(action: string, status: number, body: unknown): 
   return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
 }
 
+
+/**
+ * How long the browser waits for the console's answer to a control call. The console's own route waits up to 15 s for
+ * the api (app/api/control/[action]/route.ts), so an answer that exists arrives inside this.
+ */
+export const CONTROL_CALL_TIMEOUT_MS = 20_000;
+
+/** No answer came in time. The call was sent, so it may have taken effect: this is never said as a refusal. */
+export function unknownOutcome(timeoutMs: number): Outcome {
+  return {
+    tone: "warn",
+    headline: "Outcome unknown",
+    detail: `No answer came within ${Math.round(timeoutMs / 1000)} s. The call may have taken effect: check the audit log on the Operations page before sending it again.`,
+  };
+}
+
+/**
+ * Sends one control call to the console's own route and says what came back, always: the api's answer in the shared
+ * words, "not confirmed" when the route could not be reached, and "outcome unknown" when nothing came in time. It
+ * never throws and never waits without end.
+ */
+export async function postControl(action: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
+  const gaveUp = new AbortController();
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    gaveUp.abort();
+  }, timeoutMs);
+  try {
+    const res = await fetch(`/api/control/${action}`, { method: "POST", headers, body: JSON.stringify(body), credentials: "same-origin", signal: gaveUp.signal });
+    const parsed: unknown = await res.json().catch(() => null);
+    if (late) return unknownOutcome(timeoutMs);
+    return describeOutcome(action, res.status, parsed);
+  } catch {
+    return late ? unknownOutcome(timeoutMs) : describeOutcome(action, 502, null);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Control calls on their way and their answers, as a list the control bar and the last-resort error screen each keep
+// (components/client/control-outcome.ts, app/global-error.tsx). A call has a key. Two calls with one key are one
+// call: the second is not begun while the first is out. Calls with different keys never wait for each other.
+
+/**
+ * A kill's key is its level and where it applies, so a kill is held back only by that same kill already on its way:
+ * never by an arm, a disarm, a clear, a close, or a kill of another level or another scope. Every other call shares
+ * one key: one of them at a time.
+ */
+export function controlKey(kind: string, state?: number, scope?: string): string {
+  return kind === "kill" ? `kill:${state ?? 0}:${scope ?? "root"}` : "other";
+}
+
+const CALL_WORDS: Record<string, string> = { disarm: "Disarm", arm: "Arm", kill_clear: "Clear kill", close_delivery: "Close delivery" };
+
+/** The call in the owner's words, said beside its answer so two answers on screen are not mistaken for each other. */
+export function controlLabel(kind: string, state?: number, scope?: string): string {
+  if (kind !== "kill") return CALL_WORDS[kind] ?? kind;
+  return `Kill ${state ?? 0}, ${scope === undefined || scope === "root" ? "every engine" : `${scope.replaceAll("_", " ")} only`}`;
+}
+
+export interface ControlCall {
+  key: string;
+  label: string;
+  /** Sent, and its answer is not in. */
+  sending: boolean;
+  /** The answer, once in. */
+  outcome: Outcome | null;
+}
+
+/**
+ * The list after a call with `key` is begun, or null when that same call is already on its way (nothing is then
+ * sent). Answers already in are replaced by the new call, as one answer was replaced by the next call before; a call
+ * still on its way keeps its place, and its answer will be shown when it comes.
+ */
+export function beginCall(calls: readonly ControlCall[], key: string, label: string): ControlCall[] | null {
+  if (calls.some((c) => c.key === key && c.sending)) return null;
+  return [...calls.filter((c) => c.sending), { key, label, sending: true, outcome: null }];
+}
+
+/** The list after the call with `key` got its answer. No other call's line is touched. */
+export function endCall(calls: readonly ControlCall[], key: string, outcome: Outcome): ControlCall[] {
+  return calls.map((c) => (c.key === key && c.sending ? { ...c, sending: false, outcome } : c));
+}
+
+export const anySending = (calls: readonly ControlCall[]): boolean => calls.some((c) => c.sending);
+export const isSending = (calls: readonly ControlCall[], key: string): boolean => calls.some((c) => c.key === key && c.sending);

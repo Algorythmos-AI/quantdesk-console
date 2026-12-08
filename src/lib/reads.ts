@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
 import { intentDay } from "./ny";
@@ -76,7 +77,11 @@ export function parseControlState(b: unknown): ControlState | null {
   return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, audit_head: { seq: h.seq, hash: h.hash } };
 }
 
-export const readControlState = () => read("/control/state", undefined, parseControlState);
+/**
+ * Asked once per draw, however many parts of the draw want it (React's per-request `cache`): the frame's armed and
+ * kill line and the page's own panels share one read and so one answer.
+ */
+export const readControlState = cache(() => read("/control/state", undefined, parseControlState));
 
 export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   if (!isObj(b) || !Array.isArray(b.snapshots)) return null;

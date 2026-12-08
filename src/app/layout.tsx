@@ -1,7 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
+import { DeskBanner } from "@/components/client/desk-banner";
 import { LiveLink } from "@/components/client/live-link";
 import { NavTabs } from "@/components/client/nav-tabs";
+import { deskStateOf, type DeskStateRead } from "@/lib/desk-state";
+import { readControlState } from "@/lib/reads";
+import { stampNow } from "@/lib/stamp";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -11,10 +15,28 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
+/**
+ * The read behind the armed and kill line of this draw. It asks for the control state through the same call the
+ * pages use, which is asked once per draw (lib/reads.ts): a page that reads it too costs no second read. It is asked
+ * on every draw of every page, the ones with no switch of their own included, and with every timed refresh. It never
+ * rejects: a read that fails, or throws, is null, which the line says as "not known".
+ */
+async function deskRead(stamp: number): Promise<DeskStateRead | null> {
+  try {
+    const control = await readControlState();
+    return deskStateOf(control.ok ? { ok: true, data: control.data } : { ok: false }, new Date(stamp));
+  } catch {
+    return null;
+  }
+}
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // Every document is drawn for its own request, the not-found page included: the script policy admits only scripts
   // that carry the request's nonce (src/proxy.ts), and a page built ahead of time would carry none.
   await connection();
+  // Started here and not waited for: the frame goes out at once, and the line takes the answer when it comes.
+  const stamp = stampNow();
+  const desk = deskRead(stamp);
   return (
     <html lang="en">
       <body className="min-h-screen">
@@ -30,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <NavTabs />
           </div>
         </header>
+        <DeskBanner read={desk} stamp={stamp} />
         <main id="main" className="mx-auto max-w-6xl space-y-4 px-4 py-4">
           {children}
         </main>
