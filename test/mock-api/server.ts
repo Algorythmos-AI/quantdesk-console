@@ -193,6 +193,9 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
   if (action === "kill_clear") {
+    const code = String(h["x-qd-step-up"] ?? "");
+    if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
+    if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
     if (typeof doc.reason_code !== "string" || !/^[A-Z0-9_]{2,32}$/.test(doc.reason_code)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });

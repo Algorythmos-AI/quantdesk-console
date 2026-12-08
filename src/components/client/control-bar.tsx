@@ -8,7 +8,7 @@ import { armExpiry, pickAccount, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
 
 /**
- * The owner's controls: kill 1/2/3, clear a kill, disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
+ * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
  * the Access token the browser already has to the api. Nothing here decides anything: the api's answer, with the
  * audit entry it wrote (or the fact that it could not), is shown as it came. Arming has no default dollar figure: the
  * owner types every one, sees them again in the confirm step, and must give the one-time step-up code.
@@ -138,6 +138,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
     } else if (pending.kind === "kill_clear") {
       const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
+      headers["x-qd-step-up"] = form.code.trim();
     } else if (pending.kind === "close_delivery") {
       // Execution acts only on requests addressed to itself (gateway `close_deliveries`: engine "execution").
       body = { engine: "execution", symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
@@ -262,6 +263,10 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                     <option value="1">Lower it to kill 1 (no entries)</option>
                     <option value="2">Lower it to kill 2 (cancel orders)</option>
                   </select>
+                </label>
+                <label className="block text-sm">
+                  One-time step-up code (from the owner&apos;s authenticator)
+                  <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.code} onChange={set("code")} required />
                 </label>
                 <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
               </>

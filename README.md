@@ -1,7 +1,7 @@
 # quantdesk-console
 
 The QuantDesk live desk: a Next.js dashboard behind Cloudflare Access. It reads only `quantdesk-api`, and it carries the owner's
-kill 1/2/3, kill clear (with a reason code), disarm, arm (with a one-time step-up code) and a delivered position's close to the api, which verifies the owner and writes the audit.
+kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm, arm (with a one-time step-up code) and a delivered position's close to the api, which verifies the owner and writes the audit.
 
 ## Pages
 
