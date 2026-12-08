@@ -29,6 +29,22 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   of four digits, no account tail). Unreadable rows are skipped and counted.
 - `/api/stream` relays the api's `/sse` with the console's key; `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
+- Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
+  saw that draw, on one shared one-second clock (`src/components/client/use-now.ts`), so a freshness badge turns late, the
+  safety panel stops saying "all clear", an open P&L is dimmed as an "old mark" and the words drawn from a source are marked
+  "late" when a limit passes, without waiting for the next redraw. The seconds are the larger of the wall clock's and the
+  monotonic clock's, and every age is worked out again the moment a hidden tab is shown. The control state's age comes from its
+  own `as_of`.
+- Today, Live, Options, Risk and the engine page wait for no read (`src/components/pane.tsx`). The reads get a head start of
+  150 ms, enough for a desk that is well, and then the frame goes out whatever has answered: the title, the owner controls and
+  the safety card. Each data pane says "being read" until its own answer is in, and one that throws, on the server or in the
+  browser, says it is unknown in its place (`src/components/client/pane-boundary.tsx`) and is drawn again with the next draw.
+  The owner controls and the safety card are outside every pane and are handed what they show when it is read; a kill needs
+  no read and is never behind one.
+- One draw at a time (`src/components/client/live-link.tsx`): the timed refresh waits while the draw before it, a navigation
+  or a part of the page is still arriving, and runs as soon as that is done.
+- Every page carries a Content-Security-Policy made in `src/proxy.ts` with a nonce for that request (`src/lib/csp.ts`): the
+  console's own origin only, scripts by nonce only. Answers under `/api` get a fixed policy from `next.config.ts` that loads nothing.
 
 ## Run and test
 

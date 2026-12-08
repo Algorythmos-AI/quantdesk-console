@@ -1,9 +1,10 @@
-// Ported from trading-lab-research@96b66c09 dashboard/src/components/client/nav-tabs.tsx (NAV, activeHref, the scrolling tab row); changes: QuantDesk's pages, one desk, no edge-fade mask.
+// Ported from trading-lab-research@96b66c09 dashboard/src/components/client/nav-tabs.tsx (NAV, activeHref, the scrolling tab row); changes: QuantDesk's pages, one desk, no edge-fade mask, and each link counts its own pending navigation.
 "use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { PendingMark } from "./pending-mark";
 
 export const NAV = [
   { href: "/", label: "Today" },
@@ -50,6 +51,7 @@ export function NavTabs() {
               )}
             >
               {item.label}
+              <PendingMark />
             </Link>
           </li>
         ))}

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { API_CSP } from "./src/lib/csp";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -19,6 +20,10 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "no-store" },
         ],
       },
+      // A page's Content-Security-Policy carries a nonce made for each request, so src/proxy.ts sets it. The console's
+      // own routes under /api answer with data, never a page: they get the fixed policy that loads and runs nothing.
+      // No rule here sets a policy on a page: two policies on one answer are combined, and the nonce one must stand alone.
+      { source: "/api/:path*", headers: [{ key: "Content-Security-Policy", value: API_CSP }] },
     ];
   },
 };

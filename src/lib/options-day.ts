@@ -4,6 +4,8 @@ import { usd, words } from "./format";
 import { intentDay, nyTime } from "./ny";
 import type { EngineState, OrderEvent } from "./types";
 
+export { duration } from "./freshness";
+
 // The Options Clone's day, read from what the api actually holds: order events (execution's journal) and the engine's
 // snapshot. Candidates and signals are the clone's own decisions and are not sent to the api today; the page says so.
 
@@ -184,13 +186,4 @@ export function positionFacts(state: EngineState, index: number, events: readonl
     openPnlUsd,
     rNow: openPnlUsd !== null && riskUsd !== null ? Math.round((openPnlUsd / riskUsd) * 100) / 100 : null,
   };
-}
-
-/** "1 h 05 min", "12 min", "40 s". */
-export function duration(s: number | null): string {
-  if (s === null) return "—";
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }

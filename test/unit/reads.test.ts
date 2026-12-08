@@ -48,6 +48,38 @@ describe("typed reads", () => {
     c.arms[0]!.record = null;
     expect(parseControlState(c)).toBeNull();
   });
+  it("an arming record that does not fit in full makes the control read invalid, and never throws", () => {
+    type Rec = Record<string, unknown> & { budgets: unknown[] };
+    const withRecord = (over: (rec: Rec) => void, armed = true) => {
+      const c = structuredClone(fx.control) as unknown as { arms: { armed: boolean; record: Rec }[] };
+      c.arms[0]!.armed = armed;
+      over(c.arms[0]!.record);
+      return c;
+    };
+    expect(parseControlState(withRecord(() => undefined))).not.toBeNull();
+    const bad: ((rec: Rec) => void)[] = [
+      (rec) => void (rec.budgets = [null]),
+      (rec) => void (rec.budgets = [{ engine: "options_clone" }]),
+      (rec) => void (rec.budgets = [{ engine: 7, usd: 100 }]),
+      (rec) => void (rec.budgets = [{ engine: "options_clone", usd: -1 }]),
+      (rec) => void (rec.budgets = [{ engine: "options_clone", usd: "100" }]),
+      (rec) => void (rec.budgets = "none" as unknown as unknown[]),
+      (rec) => void (rec.per_trade_max_loss_usd = null),
+      (rec) => void (rec.per_day_max_loss_usd = "50"),
+      (rec) => void (rec.per_week_max_loss_usd = -5),
+      (rec) => void (rec.max_gross_usd = undefined),
+      (rec) => void (rec.max_positions = 1.5),
+      (rec) => void (rec.max_positions = null),
+      (rec) => void delete rec.expires_at,
+    ];
+    for (const over of bad) {
+      expect(() => parseControlState(withRecord(over))).not.toThrow();
+      expect(parseControlState(withRecord(over))).toBeNull();
+      // Not armed makes no difference: a record that is there is drawn, so it must fit.
+      expect(parseControlState(withRecord(over, false))).toBeNull();
+    }
+  });
+
 });
 
 describe("account_ref is checked against core's $defs/account_ref pattern (R-console-1)", () => {

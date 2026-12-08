@@ -1,10 +1,10 @@
 import "server-only";
 import { readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
 import type { ApiResult } from "./api";
+import { KNOWN_ENGINES } from "./engines";
 import type { ControlState, Counted, HealthView, SnapshotRow } from "./types";
 
-/** The engines the desk runs (plan section 2). Used only when the control state cannot say which are configured. */
-export const KNOWN_ENGINES = ["gap_hunter", "options_clone"] as const;
+export { KNOWN_ENGINES };
 
 export interface Desk {
   now: Date;

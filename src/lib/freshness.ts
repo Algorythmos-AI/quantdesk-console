@@ -9,7 +9,10 @@ export interface Freshness {
   ageS: number | null;
 }
 
-/** A snapshot arrives about every 10 s while an engine runs; the api calls it stale after 30 s. */
+/**
+ * A snapshot arrives about every 10 s while an engine runs. The console calls one late after 30 s, three missed
+ * rhythms. The api's own `stale` flag is set later (its `snapshot_stale_s` defaults to 90 s) and also counts as late here.
+ */
 export const SNAPSHOT_LATE_AFTER_S = 30;
 
 export function freshnessOf(src: { ageS: number | null; stale?: boolean | null; lateAfterS?: number }): Freshness {
@@ -19,6 +22,37 @@ export function freshnessOf(src: { ageS: number | null; stale?: boolean | null; 
   if (age > late * 3) return { state: "stopped", ageS: age };
   if (src.stale === true || age > late) return { state: "late", ageS: age };
   return { state: "fresh", ageS: age };
+}
+
+/**
+ * The same reading `elapsedS` seconds later, with nothing new heard since: the age has grown by that much, and a
+ * reading that was already late stays late. The browser uses it between two redraws, so a badge passes its limit
+ * when the limit passes, not when the page is next refreshed.
+ */
+export function agedBy(f: Freshness, elapsedS: number, lateAfterS?: number): Freshness {
+  if (f.state === "unknown" || f.ageS === null) return f;
+  const more = Number.isFinite(elapsedS) && elapsedS > 0 ? elapsedS : 0;
+  return freshnessOf({ ageS: f.ageS + more, stale: f.state !== "fresh", lateAfterS });
+}
+
+/** When something was first seen, on both of the browser's clocks. */
+export interface Seen {
+  /** `Date.now()`: keeps counting while the computer sleeps, but steps when its time is changed. */
+  wallMs: number;
+  /** `performance.now()`: never steps back, but may stand still while the computer sleeps or the tab is frozen. */
+  monoMs: number;
+}
+
+/**
+ * Whole seconds since `seen`, read on both clocks: the larger of the two. Either clock alone can make an old draw look
+ * young (the wall clock when it is set back, the monotonic one after a sleep it did not count), and an age must
+ * never read younger than it is. Never negative.
+ */
+export function elapsedS(seen: Seen, now: Seen): number {
+  const wall = now.wallMs - seen.wallMs;
+  const mono = now.monoMs - seen.monoMs;
+  const ms = Math.max(Number.isFinite(wall) ? wall : 0, Number.isFinite(mono) ? mono : 0, 0);
+  return Math.floor(ms / 1000);
 }
 
 /** A source whose "off" may no longer hold. */
@@ -33,4 +67,54 @@ export function describeAge(ageS: number | null): string {
   if (m < 60) return `${m} min ago`;
   const h = Math.floor(m / 60);
   return h < 48 ? `${h} h ${m % 60} min ago` : `${Math.floor(h / 24)} days ago`;
+}
+
+/**
+ * An engine's heartbeat as the desk states it: good only while it is within execution's limit and the snapshot that
+ * carries it is not late. `note` says which of the two failed.
+ */
+export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean): { ok: boolean; note: string | null } {
+  if (snapshotLate) return { ok: false, note: "snapshot late" };
+  if (ageS > maxS) return { ok: false, note: `over ${maxS} s` };
+  return { ok: true, note: null };
+}
+
+/** "1 h 05 min", "12 min", "40 s". */
+export function duration(s: number | null): string {
+  if (s === null) return "—";
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+/** A mark older than this is not a current price: the same limit as a snapshot's. */
+export const MARK_OLD_AFTER_S = SNAPSHOT_LATE_AFTER_S;
+
+export type MarkAge = "current" | "old" | "undated";
+
+/**
+ * Whether a position's mark, and the open P&L and R worked out from it, may be shown as current figures. Not when the
+ * snapshot that carries the mark is late, not when the quote behind it is older than the limit, and not when the
+ * snapshot gives the mark no time at all ("undated"): those are drawn dimmed and labelled as an old mark.
+ */
+export function markAge(m: { markAgeS: number | null; snapshotLate: boolean; limitS?: number }): MarkAge {
+  if (m.markAgeS === null || !Number.isFinite(m.markAgeS) || m.markAgeS < 0) return "undated";
+  return m.snapshotLate || m.markAgeS > (m.limitS ?? MARK_OLD_AFTER_S) ? "old" : "current";
+}
+
+/** How far ahead of the console's clock a time from the desk may be and still count as "now" (clocks on one host). */
+export const CLOCK_SLACK_S = 5;
+
+/**
+ * The age of a mark from the time the snapshot gives it. Null ("undated") when there is no time, when it cannot be
+ * read, or when it lies further in the future than the slack: a time that has not happened yet says nothing about how
+ * old the quote is, so it is never read as a mark of this moment.
+ */
+export function markAgeAt(markAt: string | null | undefined, nowMs: number): number | null {
+  const at = typeof markAt === "string" ? Date.parse(markAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const age = (nowMs - at) / 1000;
+  if (age < -CLOCK_SLACK_S) return null;
+  return Math.max(0, Math.round(age));
 }
