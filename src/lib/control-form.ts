@@ -7,9 +7,12 @@ export function pickAccount(chosen: string, accounts: readonly string[]): string
   return accounts.includes(chosen) ? chosen : "";
 }
 
-/** When an arming of `hours` confirmed at `sentMs` ends, as the api wants it; "" when `hours` is not a number. */
+/**
+ * When an arming of `hours` confirmed at `sentMs` ends, as the api wants it; "" when `hours` is not a number or is
+ * outside what an arming may last (over 0, up to 24). It never throws: it is called while the bar draws.
+ */
 export function armExpiry(sentMs: number, hours: number): string {
-  return Number.isFinite(hours) ? new Date(sentMs + hours * 3_600_000).toISOString() : "";
+  return Number.isFinite(hours) && hours > 0 && hours <= 24 ? new Date(sentMs + hours * 3_600_000).toISOString() : "";
 }
 
 /** The wall clock at the moment a call is sent (an event handler's read, never a render's). */
@@ -28,7 +31,8 @@ export interface ListedDelivery {
  * Why a control call may not be sent now, or null when it may. Asked when the confirm is drawn (it is then off, and
  * the dialog says why) and again at the moment of sending, against the lists as they are then.
  *
- * A kill and the clearing of a kill need no list and are never refused here. An arm or a disarm names an account the
+ * A kill and the clearing of a kill on every engine need no list and are never refused here; on one engine they are
+ * sent only while the engines list still holds it. An arm or a disarm names an account the
  * owner picked from the list: with no list there is none to name, and with a list and no pick none is assumed. A
  * close picked from a row of the delivery list (`pickedId`) is sent only while that list is current and still holds
  * that delivery, long and open: a list read again without it means it was closed, or is gone. A close whose id the
@@ -39,10 +43,17 @@ export function sendRefusal(p: {
   account: string;
   /** How many accounts the control read lists. */
   listed: number;
+  /** Where a kill or a clear applies: "root", or an engine. */
+  scope?: string;
+  /** The engines the dialog's list shows now. */
+  engines?: readonly string[];
   pickedId?: string;
   deliveries: readonly ListedDelivery[] | null;
   listsLate: boolean;
-}): "no_account" | "pick_account" | "late_row" | "gone_row" | null {
+}): "no_account" | "pick_account" | "gone_scope" | "late_row" | "gone_row" | null {
+  // What is sent is what the dialog shows. An engine that is no longer in the list cannot be shown as picked, so it
+  // is not sent; "root" needs no list and is always sent.
+  if ((p.kind === "kill" || p.kind === "kill_clear") && p.scope !== undefined && p.scope !== "root" && !(p.engines ?? []).includes(p.scope)) return "gone_scope";
   // No list is not the same as no pick: the first waits for the read, the second for the owner.
   if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return p.listed === 0 ? "no_account" : "pick_account";
   if (p.kind === "close_delivery" && p.pickedId !== undefined) {
@@ -98,8 +109,21 @@ export function describeOutcome(action: string, status: number, body: unknown): 
       : { tone: "warn", headline: `${did}, not audited`, detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
   }
   const codes = (b.codes?.length ? b.codes : [b.error ?? `HTTP_${status}`]).join(", ");
+  // The api's own word that the effect was applied wins over the status it came with: the change is there, and what
+  // failed is the record of it.
+  if (b.codes?.includes("EFFECT_APPLIED") || b.error === "EFFECT_APPLIED") {
+    const what = action === "kill" || action === "kill_clear" ? "The kill file was changed, but the audit row was not written" : "The change was made, but the audit row was not written";
+    return { tone: "warn", headline: "Took effect, not audited", detail: `${what}. Check the armed and kill line at the top of the page. Codes: ${codes}.` };
+  }
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
-  return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
+  // Only the api's own refusal (a 4xx) says that nothing changed. A server error, or an error page from the edge
+  // (520 to 524), can come after the effect: that is not known from here, and is never worded as a refusal.
+  if (status >= 400 && status < 500) return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
+  return {
+    tone: "warn",
+    headline: "Outcome unknown",
+    detail: `The call ended in an error and may have taken effect. Check the armed and kill line at the top of the page and the audit log on the Operations page before sending it again. Codes: ${codes}.`,
+  };
 }
 
 

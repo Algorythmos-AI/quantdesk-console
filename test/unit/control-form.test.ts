@@ -42,6 +42,10 @@ describe("when an arming ends", () => {
   it("is empty when the hours are not a number", () => {
     expect(armExpiry(0, NaN)).toBe("");
   });
+  it("is empty, and does not throw, for hours outside what an arming may last", () => {
+    for (const hours of [0, -1, 24.01, 2.4e9, 1e300, Infinity]) expect(armExpiry(Date.UTC(2026, 0, 5), hours), String(hours)).toBe("");
+    expect(armExpiry(Date.UTC(2026, 0, 5), 24)).toBe("2026-01-06T00:00:00.000Z");
+  });
 });
 
 describe("what the control bar and the last-resort screen share", () => {
@@ -55,6 +59,45 @@ describe("what the control bar and the last-resort screen share", () => {
     expect(describeOutcome("kill", 403, { codes: ["BAD_ORIGIN"] })).toMatchObject({ tone: "bad", headline: "Refused", detail: "Nothing changed. Codes: BAD_ORIGIN." });
     expect(describeOutcome("kill", 502, null)).toMatchObject({ tone: "bad", headline: "Not confirmed" });
   });
+  it("an answer that says the effect was applied is never 'refused': the kill file changed, the audit row was not written", () => {
+    const body = { error: "FALLBACK_JOURNAL_MISSING", codes: ["FALLBACK_JOURNAL_MISSING", "EFFECT_APPLIED"] };
+    for (const action of ["kill", "kill_clear"]) {
+      const o = describeOutcome(action, 503, body);
+      expect(o, action).toMatchObject({ tone: "warn", headline: "Took effect, not audited" });
+      expect(o.detail).toMatch(/kill file was changed/);
+      expect(o.detail).toMatch(/audit row was not written/);
+      expect(o.detail).toContain("EFFECT_APPLIED");
+      expect(`${o.headline} ${o.detail}`).not.toMatch(/Refused|Nothing changed/);
+    }
+    for (const action of ["arm", "disarm", "close_delivery"]) {
+      const o = describeOutcome(action, 503, body);
+      expect(o, action).toMatchObject({ tone: "warn", headline: "Took effect, not audited" });
+      expect(`${o.headline} ${o.detail}`).not.toMatch(/Refused|Nothing changed/);
+    }
+    // Whatever the status, the api's own word that the effect was applied wins.
+    expect(describeOutcome("kill", 409, { codes: ["EFFECT_APPLIED"] }).headline).toBe("Took effect, not audited");
+  });
+  it("a server error, or an edge error, after which the effect may be there is outcome unknown, never 'nothing changed'", () => {
+    for (const action of ["kill", "kill_clear", "arm", "disarm", "close_delivery"]) {
+      for (const [status, body] of [[500, { error: "INTERNAL" }], [503, { codes: ["AUDIT_UNAVAILABLE"] }], [504, null], [520, null], [522, null], [524, "<html>"], [599, null]] as const) {
+        const o = describeOutcome(action, status, body);
+        expect(o, `${action} ${status}`).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
+        expect(o.detail).toMatch(/armed and kill line.*audit log/);
+        expect(`${o.headline} ${o.detail}`).not.toMatch(/Refused|Nothing changed/);
+      }
+    }
+    expect(describeOutcome("kill", 500, { error: "INTERNAL" }).detail).toContain("INTERNAL");
+    expect(describeOutcome("kill", 520, null).detail).toContain("HTTP_520");
+    // An answer that is neither a success nor a refusal by the api is not known either.
+    expect(describeOutcome("kill", 302, null).headline).toBe("Outcome unknown");
+  });
+  it("only a 4xx is a refusal: nothing changed, with the api's codes", () => {
+    for (const action of ["kill", "kill_clear", "arm", "disarm", "close_delivery"]) {
+      expect(describeOutcome(action, 409, { codes: ["ALREADY_ARMED"] }), action).toMatchObject({ tone: "bad", headline: "Refused", detail: "Nothing changed. Codes: ALREADY_ARMED." });
+    }
+    expect(describeOutcome("kill_clear", 401, { error: "STEP_UP_INVALID" }).detail).toBe("Nothing changed. Codes: STEP_UP_INVALID.");
+    expect(describeOutcome("kill", 422, null).detail).toBe("Nothing changed. Codes: HTTP_422.");
+  });
   it("the calls carry the console's own mark and nothing else", () => {
     expect(CONTROL_CALL_HEADERS).toEqual({ "content-type": "application/json", "x-qd-console": "1" });
   });
@@ -63,6 +106,20 @@ describe("what the control bar and the last-resort screen share", () => {
 describe("whether a control call may be sent at all", () => {
   const open = { id: "dlv-20261201-0001", qty: 100, closed: false };
   const base = { account: "live-main", listed: 1, deliveries: [open], listsLate: false };
+  const engines = ["gap_hunter", "options_clone"];
+
+  it("a kill or a clear on every engine is never refused, whatever the engines list holds", () => {
+    for (const kind of ["kill", "kill_clear"]) for (const list of [engines, []]) expect(sendRefusal({ ...base, kind, scope: "root", engines: list })).toBeNull();
+  });
+  it("a kill or a clear on one engine is sent only while the list the dialog shows holds that engine", () => {
+    for (const kind of ["kill", "kill_clear"]) {
+      expect(sendRefusal({ ...base, kind, scope: "gap_hunter", engines })).toBeNull();
+      expect(sendRefusal({ ...base, kind, scope: "gap_hunter", engines: ["options_clone"] }), kind).toBe("gone_scope");
+      expect(sendRefusal({ ...base, kind, scope: "gap_hunter", engines: [] }), kind).toBe("gone_scope");
+    }
+    // The scope is no part of any other call.
+    expect(sendRefusal({ ...base, kind: "disarm", scope: "gap_hunter", engines: [] })).toBeNull();
+  });
 
   it("a kill is never refused: no account, no list, a late list", () => {
     expect(sendRefusal({ kind: "kill", account: "", listed: 0, deliveries: null, listsLate: true })).toBeNull();

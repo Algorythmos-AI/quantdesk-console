@@ -65,6 +65,15 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   first as "Sending" and then with the api's answer; an answer never replaces the line of another call. The browser waits
   20 s for an answer (the console's route waits 15 s for the api); after that the line says "Outcome unknown" and points at
   the audit log, since the call may have taken effect. The last-resort screen follows the same rules for its kills.
+- What the api answered is worded by what can be known from it (`describeOutcome`). Only a 4xx is "Refused. Nothing
+  changed". An answer that carries `EFFECT_APPLIED` is "Took effect, not audited", whatever its status: the kill file was
+  changed and the audit row was not written. Any other server error, and an error page from the edge (520 to 524), is
+  "Outcome unknown": the effect may be there, and the line points at the armed and kill line and the audit log. This holds
+  for kill, clear, arm, disarm and the close of a delivery, on the control bar and on the last-resort screen.
+- A kill or a clear is sent to the scope its dialog shows. Both open on "Every engine" each time, whatever an earlier dialog
+  was left on. If the engine picked leaves the engines list while the dialog is open, it is shown as "no longer listed",
+  never as "Every engine", and nothing is sent for it; "Every engine" can always be picked. A close started from a row of
+  the delivery list sends that row's id: the id field cannot be edited then.
 - No account is picked for the owner. The arm and disarm dialogs open with none picked, also when only one is listed, and
   say so; nothing is sent until one is picked in that dialog, and the pick is not kept for the next one. Arming and clearing
   a kill each have their own step-up code field, emptied when the dialog closes.

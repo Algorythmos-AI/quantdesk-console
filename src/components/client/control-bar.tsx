@@ -65,6 +65,8 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const account = pickAccount(form.account, accounts);
 
   const open = (p: Pending) => {
+    // Every kill and every clear opens on "every engine": where an earlier dialog was left is never carried over.
+    setForm((f) => ({ ...f, scope: "root" }));
     setPending(p);
     setReview(false);
     dialog.current?.showModal();
@@ -111,7 +113,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   };
 
   const keyOf = (p: Pending) => controlKey(p.kind, p.kind === "kill" ? p.state : undefined, form.scope);
-  const refusalOf = (p: Pending) => sendRefusal({ kind: p.kind, account, listed: accounts.length, pickedId: p.kind === "close_delivery" ? p.pickedId : undefined, deliveries, listsLate });
+  const refusalOf = (p: Pending) => sendRefusal({ kind: p.kind, account, listed: accounts.length, scope: form.scope, engines, pickedId: p.kind === "close_delivery" ? p.pickedId : undefined, deliveries, listsLate });
 
   const send = async () => {
     if (!pending) return;
@@ -150,6 +152,22 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const refusal = pending ? refusalOf(pending) : null;
   const noAccount = refusal === "no_account";
   const pickOne = refusal === "pick_account";
+  // The engine picked for a kill or a clear is no longer in the list: it is shown as that, never as "every engine".
+  const goneScope = refusal === "gone_scope";
+  const scopeOptions = (
+    <>
+      <option value="root">Every engine (root kill)</option>
+      {engines.map((e) => (
+        <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
+      ))}
+      {goneScope ? <option value={form.scope} disabled>{form.scope.replaceAll("_", " ")} (no longer listed)</option> : null}
+    </>
+  );
+  const goneScopeLine = goneScope ? (
+    <p className="text-bad text-sm" data-testid="gone-scope">
+      {form.scope.replaceAll("_", " ")} is no longer in the list of engines, so nothing is sent for it from here. Pick where this applies again; &quot;Every engine&quot; can always be picked.
+    </p>
+  ) : null;
   // This same call is on its way (for a kill: this level on this scope; for the others: one of them).
   const out = pending !== null && isSending(calls, keyOf(pending));
   // A close started from a row of the list is not sent once that list is late, or no longer holds the row.
@@ -260,12 +278,10 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 <label className="block text-sm">
                   Clear the kill on
                   <select className={field} value={form.scope} onChange={set("scope")}>
-                    <option value="root">Every engine (root kill)</option>
-                    {engines.map((e) => (
-                      <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
-                    ))}
+                    {scopeOptions}
                   </select>
                 </label>
+                {goneScopeLine}
                 <label className="block text-sm">
                   Reason code (required: why it is safe to clear)
                   <input className={field} value={form.clearReason} onChange={set("clearReason")} pattern="[A-Z0-9_]{2,32}" required />
@@ -289,7 +305,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
               <>
                 <label className="block text-sm">
                   Delivery id (dlv-YYYYMMDD-NNNN, never a symbol)
-                  <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required />
+                  <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required readOnly={pending.pickedId !== undefined} />
                 </label>
                 <label className="block text-sm">
                   Quantity to close
@@ -313,12 +329,10 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 <label className="block text-sm">
                   Applies to
                   <select className={field} value={form.scope} onChange={set("scope")}>
-                    <option value="root">Every engine (root kill)</option>
-                    {engines.map((e) => (
-                      <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
-                    ))}
+                    {scopeOptions}
                   </select>
                 </label>
+                {goneScopeLine}
                 <label className="block text-sm">
                   Reason code
                   <input className={field} value={form.reason} onChange={set("reason")} pattern="[A-Z0-9_]{2,32}" required />

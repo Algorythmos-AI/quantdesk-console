@@ -222,6 +222,38 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(dlg.getByRole("button", { name: "Disarm" })).toBeDisabled();
     expect((await mockLog()).filter((l) => l.method === "POST")).toHaveLength(0);
   });
+  test("a kill never goes to a scope the dialog does not show: it opens on every engine, and an engine that left the list is not sent", async ({ page, scenario }) => {
+    await page.goto("/live");
+    await expect(page.getByTestId("tile-kill-gap_hunter")).toBeVisible();
+    const dlg = page.getByRole("dialog");
+    // A clear on one engine only.
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await dlg.getByLabel("Clear the kill on").selectOption("gap_hunter");
+    await dlg.getByLabel(/Reason code/).fill("DRILL_OVER");
+    await dlg.getByLabel(/step-up code/).fill("246810");
+    await dlg.getByRole("button", { name: "Clear the kill" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Clear kill");
+    await expect(page.getByTestId("control-result")).not.toContainText("Sending");
+    // The next kill does not open on that engine: it opens on every engine, and that is what is sent.
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await expect(dlg.getByLabel("Applies to")).toHaveValue("root");
+    await dlg.getByLabel("Applies to").selectOption("gap_hunter");
+    // The engine leaves the list while the dialog is open. The dialog does not show "every engine" for it, says
+    // it is no longer listed, and sends nothing for it.
+    await scenario("first_live");
+    await expect(page.getByTestId("gone-scope")).toBeVisible({ timeout: 20_000 });
+    await expect(dlg.getByLabel("Applies to")).toHaveValue("gap_hunter");
+    await expect(dlg.getByRole("button", { name: "Set kill 3" })).toBeDisabled();
+    expect((await mockLog()).filter((l) => l.path === "/control/kill")).toHaveLength(0);
+    // Every engine can always be picked, and is sent as that.
+    await dlg.getByLabel("Applies to").selectOption("root");
+    await expect(page.getByTestId("gone-scope")).toHaveCount(0);
+    await dlg.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Kill 3, every engine");
+    const kills = (await mockLog()).filter((l) => l.path === "/control/kill");
+    expect(kills).toHaveLength(1);
+    expect(JSON.parse(kills[0]!.body)).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+  });
   test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
     await scenario("kill_unaudited");
     await page.goto("/");
