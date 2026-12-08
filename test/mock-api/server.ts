@@ -5,7 +5,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { buildFixtures, intentId, iso, nyDay8, orderEvent, type Fixtures } from "../fixtures/data.ts";
+import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, type Fixtures } from "../fixtures/data.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
 const port = Number(process.env.MOCK_API_PORT ?? 8100);
@@ -32,6 +32,40 @@ let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
 const sseClients = new Set<ServerResponse>();
+/** The stream's cursor, as the api counts it: the last order event id and the last snapshot id. */
+const cursor = { o: 0, s: 0 };
+/** A text no real document holds: the browser test looks for it in everything the console sends the browser. */
+const STREAM_MARK = "e2e-stream-mark-7c1e";
+
+/** A whole snapshot document, as execution posts it and the api's stream carries it. */
+function snapshotDoc(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Date.now();
+  return { schema: "quantdesk/snapshot@1", as_of: iso(now), account_ref: ACCOUNT, armed: true, arm_expires_at: iso(now + 3_600_000), kill_state: 0, engines: ENGINES.map((e) => engineState(e)), ...over };
+}
+
+/**
+ * Writes one event to every open stream, framed as the api frames it (sse.py: id, event, one data line of sorted
+ * JSON). `kind` picks a real-shaped event or one the console must not pass on.
+ */
+function emit(kind: string): number {
+  const now = Date.now();
+  const order = (over: Record<string, unknown> = {}) => orderEvent("options_clone", now, 9000 + cursor.o, 0x99, { broker_order_id: `b-${STREAM_MARK}`, ...over });
+  let event = "snapshot";
+  let data: unknown;
+  if (kind === "order") [event, data] = ["order", order()];
+  else if (kind === "denied") [event, data] = ["order", order({ headlines: [STREAM_MARK] })];
+  else if (kind === "denied_raw") [event, data] = ["order", order({ raw: JSON.stringify({ subject: STREAM_MARK }) })];
+  else if (kind === "bad_ref") [event, data] = ["snapshot", snapshotDoc({ account_ref: "live-98765" })];
+  else if (kind === "unknown_type") [event, data] = [STREAM_MARK, { note: STREAM_MARK }];
+  else if (kind === "not_json") [event, data] = ["order", STREAM_MARK];
+  else data = snapshotDoc();
+  if (event === "order") cursor.o += 1;
+  else cursor.s += 1;
+  const text = typeof data === "string" ? data : JSON.stringify(data);
+  for (const c of sseClients) c.write(`id: o${cursor.o};s${cursor.s}\nevent: ${event}\ndata: ${text}\n\n`);
+  return sseClients.size;
+}
+
 const log: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
 
 function reset(): void {
@@ -207,7 +241,7 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     target.state = doc.state;
-    for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
+    emit("snapshot");
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
   if (action === "kill_clear") {
@@ -243,9 +277,9 @@ const server = createServer((req, res) => {
     }
     if (path === "/__log") return send(res, 200, log);
     if (path === "/__emit") {
-      for (const c of sseClients) c.write(`id: o1;s1\nevent: snapshot\ndata: {}\n\n`);
-      return send(res, 200, { clients: sseClients.size });
+      return send(res, 200, { clients: emit(url.searchParams.get("kind") ?? "snapshot") });
     }
+    if (path === "/__clients") return send(res, 200, { clients: sseClients.size });
     if (path === "/livez") return send(res, 200, { status: "ok" });
     if (path === "/readyz") return scenario === "down" ? send(res, 503, { status: "not_ready" }) : send(res, 200, { status: "ready" });
     if (path.startsWith("/control/") && req.method === "POST" && path !== "/control/state") return control(req, res, path.slice("/control/".length));
@@ -264,7 +298,7 @@ const server = createServer((req, res) => {
     if (!READS.has(need)) return send(res, 403, { error: "KEY_SCOPE", codes: ["KEY_SCOPE"] });
     if (path === "/sse") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-      res.write(": quantdesk-api sse, resume with Last-Event-ID o0;s0\n\n");
+      res.write(`: quantdesk-api sse ${STREAM_MARK}, resume with Last-Event-ID o${cursor.o};s${cursor.s}\n\n`);
       sseClients.add(res);
       const t = setInterval(() => res.write(": keep-alive\n\n"), 5000);
       req.on("close", () => {

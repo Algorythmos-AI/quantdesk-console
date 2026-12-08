@@ -41,13 +41,22 @@ class Catch extends Component<CatchProps, { failed: boolean; stamp: number | und
  *
  * A pane that reads from the api is wrapped as `Pane` (components/pane.tsx): this boundary around a Suspense. The
  * Suspense is what lets the server send the rest of the page when this pane throws or is slow.
+ *
+ * `inline` is for a small part inside the frame (`Late`): the same boundary, with a few words where a card cannot go.
  */
-export function PaneBoundary({ name, stamp, children }: { name: string; stamp?: number; children: ReactNode }) {
+export function PaneBoundary({ name, stamp, inline, children }: { name: string; stamp?: number; inline?: boolean; children: ReactNode }) {
   const router = useRouter();
   return (
     <Catch
       stamp={stamp}
-      fallback={(reset) => (
+      fallback={(reset) =>
+        inline ? (
+          // A small part inside the frame (a badge in a title): a few words in its place, and the next draw tries it again.
+          <span role="alert" data-testid="part-error" data-pane={name} className="text-warn inline-flex items-center gap-1 text-xs font-semibold">
+            <TriangleAlert aria-hidden className="size-3 shrink-0" />
+            {name}: unknown, it could not be drawn
+          </span>
+        ) : (
         <Card role="alert" data-testid="pane-error" data-pane={name} className="border-warn">
           <div className="flex flex-wrap items-start gap-3">
             <TriangleAlert aria-hidden className="text-warn mt-0.5 size-4 shrink-0" />
@@ -68,7 +77,8 @@ export function PaneBoundary({ name, stamp, children }: { name: string; stamp?: 
             </Button>
           </div>
         </Card>
-      )}
+        )
+      }
     >
       {children}
     </Catch>

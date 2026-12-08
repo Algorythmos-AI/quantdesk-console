@@ -28,7 +28,7 @@ export default async function TodayPage() {
   return (
     <>
       <PageTitle title="Today" />
-      <Late>
+      <Late name="Control state">
         <When p={desk}>{(d) => (!d.control.ok ? <ReadFailed what="Control state" r={d.control} /> : null)}</When>
       </Late>
       <Safety desk={desk} />

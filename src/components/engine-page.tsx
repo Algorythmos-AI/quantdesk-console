@@ -66,7 +66,7 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
       <PageTitle title={label(engine)}>
         <span className="flex flex-wrap items-center gap-2">
           {nextPhase ? <Badge tone="neutral">Next phase</Badge> : null}
-          <Late>
+          <Late name="Freshness">
             <When p={view}>{({ dormant, f }) => (dormant ? null : <FreshBadge f={f} />)}</When>
           </Late>
         </span>
@@ -165,7 +165,7 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
       </Pane>
       {extra}
       {/* The calm page of an engine that is not deployed carries no switches, so whether the card is drawn is itself read. */}
-      <Late>
+      <Late name="Safety switches">
         <When p={view}>{({ dormant }) => (dormant ? null : <Safety desk={desk} />)}</When>
       </Late>
     </>

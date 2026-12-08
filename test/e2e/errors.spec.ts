@@ -1,0 +1,191 @@
+import type { Page } from "@playwright/test";
+import { emit, expect, mockLog, test } from "./fixtures";
+
+// The two error screens, the small parts of a frame that fail alone, and the age of the lists the owner controls
+// offer. The faults here cannot ship: each is put into this browser only, by the test, as test/e2e/ages.spec.ts does.
+
+const flag = (page: Page, on: boolean) => page.evaluate((v) => void ((window as unknown as { __fault?: boolean }).__fault = v), on);
+
+test.describe("the last-resort screen", () => {
+  test("when the frame cannot be drawn, kill 1 is still set from it, confirmed and audited, with no machine key", async ({ page }) => {
+    // The header's live link opens the stream when the frame mounts: here that throws, which takes the root layout down.
+    await page.addInitScript(() => {
+      (window as unknown as { EventSource: unknown }).EventSource = function () {
+        throw new Error("e2e synthetic frame fault 9a2f");
+      };
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("global-error")).toContainText("The console could not be drawn");
+    await expect(page.getByTestId("global-error")).toContainText("This is not an all-clear");
+    await expect(page.getByText("sent nothing and changed nothing")).toHaveCount(0);
+    // Nothing that opens risk is offered.
+    await expect(page.getByRole("button", { name: /Arm|Clear|Disarm/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    // The confirm step, as on the control bar: what it does, where it applies, a reason code.
+    const confirm = page.getByTestId("global-kill-confirm");
+    await expect(confirm).toContainText("Kill state 1: No entries");
+    await expect(page.getByTestId("global-kill-result")).toBeEmpty();
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(0);
+    await confirm.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
+    const calls = (await mockLog()).filter((r) => r.method === "POST");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.path).toBe("/control/kill");
+    expect(JSON.parse(calls[0]!.body)).toEqual({ scope: "root", state: 1, reason_code: "OWNER" });
+    expect(Object.keys(calls[0]!.headers).filter((h) => h.startsWith("x-qd-"))).toEqual([]);
+  });
+
+  test("a kill the api refuses is said as refused, and one that cannot be confirmed as not confirmed", async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as unknown as { EventSource: unknown }).EventSource = function () {
+        throw new Error("e2e synthetic frame fault 9a2f");
+      };
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByLabel("Applies to").selectOption({ label: "options clone only" });
+    await page.route("**/api/control/kill", (r) => r.abort());
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Not confirmed");
+    await page.unroute("**/api/control/kill");
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
+    const calls = (await mockLog()).filter((r) => r.method === "POST");
+    expect(JSON.parse(calls.at(-1)!.body)).toEqual({ scope: "engine", engine: "options_clone", state: 3, reason_code: "OWNER" });
+  });
+});
+
+test.describe("a page whose frame could not be drawn", () => {
+  // The safety panel, which is in the frame of the page, is the only reader of a tile's source key: with the flag up,
+  // working that key out throws, in this browser only.
+  const fault = (page: Page) =>
+    page.addInitScript(() => {
+      const w = window as unknown as { __fault?: boolean };
+      const replace = String.prototype.replace;
+      String.prototype.replace = function (this: string, ...args: unknown[]) {
+        if (w.__fault === true && args[0] instanceof RegExp && args[0].source === "^latch-") throw new Error("e2e synthetic page fault 3b7d");
+        return (replace as (...a: unknown[]) => string).apply(this, args);
+      } as typeof String.prototype.replace;
+    });
+
+  test("comes back by itself when it can be drawn again, with no click", async ({ page }) => {
+    await fault(page);
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await flag(page, true);
+    await expect(page.getByTestId("page-error")).toContainText("This page could not be drawn");
+    await expect(page.getByTestId("page-error")).toContainText("this is not an all-clear");
+    await expect(page.getByTestId("page-error-retry")).toContainText("tried again by itself");
+    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible();
+    // Still broken: a new draw arrives, the page is tried and fails again, and the screen stays.
+    await emit();
+    await page.waitForTimeout(1500);
+    await expect(page.getByTestId("page-error")).toBeVisible();
+    await flag(page, false);
+    await expect(page.getByTestId("page-error")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+  });
+
+  test("a kill being typed on it is not taken away by a retry, and goes through", async ({ page }) => {
+    await fault(page);
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await flag(page, true);
+    await expect(page.getByTestId("page-error")).toBeVisible();
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByLabel("Reason code").fill("E2E_HELD");
+    // The cause goes while the dialog is open, and draws keep arriving: the page is not tried until the dialog is done.
+    await flag(page, false);
+    await emit();
+    await page.waitForTimeout(2500);
+    await emit();
+    await page.waitForTimeout(1500);
+    await expect(page.getByLabel("Reason code")).toHaveValue("E2E_HELD");
+    await expect(page.getByTestId("page-error")).toBeVisible();
+    await page.getByRole("button", { name: "Set kill 2" }).click();
+    await expect(page.getByTestId("control-result").or(page.getByTestId("safety-panel")).first()).toBeVisible();
+    const calls = (await mockLog()).filter((r) => r.method === "POST");
+    expect(JSON.parse(calls.at(-1)!.body)).toEqual({ scope: "root", state: 2, reason_code: "E2E_HELD" });
+    // With the dialog closed the page comes back, and shows the kill.
+    await expect(page.getByTestId("page-error")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+  });
+});
+
+test.describe("a small part of a frame that cannot be drawn", () => {
+  test("says so in its place: the page, its panes and the safety card stay", async ({ page }) => {
+    // The freshness badge is the only thing that sets `data-fresh`: with the flag up, drawing one throws.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __fault?: boolean };
+      const set = Element.prototype.setAttribute;
+      Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
+        if (w.__fault === true && name === "data-fresh") throw new Error("e2e synthetic part fault 6e0c");
+        return set.call(this, name, value);
+      };
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await flag(page, true);
+    await page.getByRole("link", { name: /^Options/ }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Options Clone" })).toBeVisible();
+    const part = page.getByTestId("part-error").first();
+    await expect(part).toContainText("Freshness: unknown");
+    await expect(page.getByTestId("page-error")).toHaveCount(0);
+    await expect(page.getByTestId("safety-card")).toBeVisible();
+    // The cause goes: the next draw draws the badge in its place.
+    await flag(page, false);
+    await expect(page.getByTestId("part-error")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByRole("heading", { level: 1 }).locator("..").getByTestId("fresh-badge")).toBeVisible();
+  });
+});
+
+test.describe("the lists the owner controls offer", () => {
+  const row = (page: Page) => page.getByTestId("delivery-row").first().getByRole("button", { name: /Close delivery/ });
+
+  test("stay current while draws keep arriving with the same lists", async ({ page, scenario }) => {
+    await page.clock.install();
+    await scenario("options_trade");
+    await page.goto("/live");
+    await expect(row(page)).toBeEnabled();
+    for (let i = 0; i < 5; i += 1) {
+      const before = (await mockLog()).filter((r) => r.path === "/deliveries").length;
+      await page.clock.runFor(10_500);
+      await expect.poll(async () => (await mockLog()).filter((r) => r.path === "/deliveries").length).toBeGreaterThan(before);
+      await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    }
+    await expect(page.getByTestId("lists-late")).toHaveCount(0);
+    await expect(row(page)).toBeEnabled();
+  });
+
+  test("when draws stop they are said to be late with their age, a listed delivery cannot be closed from its row, and a kill still works", async ({ page, scenario }) => {
+    await page.clock.install();
+    await scenario("options_trade");
+    await page.goto("/live");
+    await expect(row(page)).toBeEnabled();
+    await page.route(/_rsc=/, () => undefined); // the redraw requests never answer
+    await page.clock.runFor(29_000);
+    await expect(page.getByTestId("lists-late")).toHaveCount(0);
+    await page.clock.runFor(16_000);
+    await expect(page.getByTestId("lists-late")).toContainText("These lists are late");
+    await expect(page.getByTestId("lists-late")).toContainText(/4\d s ago/);
+    await expect(row(page)).toBeDisabled();
+    await expect(page.getByTestId("delivery-row").first()).toContainText("off: this list is late");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+  });
+
+  test("a close opened from a row is not sent once the list has gone late", async ({ page, scenario }) => {
+    await page.clock.install();
+    await scenario("options_trade");
+    await page.goto("/live");
+    await row(page).click();
+    await expect(page.getByRole("button", { name: "Close it" })).toBeEnabled();
+    await page.route(/_rsc=/, () => undefined);
+    await page.clock.runFor(45_000);
+    await expect(page.getByTestId("late-row")).toContainText("is late");
+    await expect(page.getByRole("button", { name: "Close it" })).toBeDisabled();
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+});

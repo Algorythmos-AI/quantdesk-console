@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armExpiry, pickAccount } from "@/lib/control-form";
+import { armExpiry, pickAccount, CONTROL_CALL_HEADERS, describeOutcome, killBody } from "@/lib/control-form";
 
 describe("the account a control call names", () => {
   it("keeps the chosen account while it is listed", () => {
@@ -24,5 +24,21 @@ describe("when an arming ends", () => {
   });
   it("is empty when the hours are not a number", () => {
     expect(armExpiry(0, NaN)).toBe("");
+  });
+});
+
+describe("what the control bar and the last-resort screen share", () => {
+  it("a kill names the root file, or one engine's", () => {
+    expect(killBody("root", 2, "OWNER")).toEqual({ scope: "root", state: 2, reason_code: "OWNER" });
+    expect(killBody("options_clone", 3, "DAY_END")).toEqual({ scope: "engine", engine: "options_clone", state: 3, reason_code: "DAY_END" });
+  });
+  it("a kill's answer is said as audited, as not audited, as refused, or as not confirmed", () => {
+    expect(describeOutcome("kill", 200, { audit: { seq: 7 } })).toMatchObject({ tone: "good", headline: "Done and audited" });
+    expect(describeOutcome("kill", 200, { audit: null })).toMatchObject({ tone: "warn", headline: "Took effect, not audited" });
+    expect(describeOutcome("kill", 403, { codes: ["BAD_ORIGIN"] })).toMatchObject({ tone: "bad", headline: "Refused", detail: "Nothing changed. Codes: BAD_ORIGIN." });
+    expect(describeOutcome("kill", 502, null)).toMatchObject({ tone: "bad", headline: "Not confirmed" });
+  });
+  it("the calls carry the console's own mark and nothing else", () => {
+    expect(CONTROL_CALL_HEADERS).toEqual({ "content-type": "application/json", "x-qd-console": "1" });
   });
 });

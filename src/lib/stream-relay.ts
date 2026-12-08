@@ -1,0 +1,240 @@
+import { findDenied } from "./denylist";
+import { isAccountRef, isOrderEvent, isSnapshotDoc } from "./schemas";
+
+// What the browser gets of the api's event stream. The api's `/sse` carries whole order events and whole snapshot
+// documents; the page uses an event only as "something changed", so that is all the relay sends on: the event's type,
+// its cursor and its time. Each event is read, checked like every other answer of the api (its contract, the data-class
+// denylist, the account label) and written again from the checked values. Nothing the api wrote is copied to the
+// browser: not a comment, not a field name, not a line this file does not know.
+
+/** The most one event may hold, in characters. A snapshot of a busy desk is a few hundred thousand. */
+export const MAX_EVENT_CHARS = 2_097_152;
+
+export type SseItem = { kind: "event"; id: string | null; event: string | null; data: string } | { kind: "comment" };
+
+/**
+ * Reads server-sent events from text that arrives in pieces. A line ends with LF, CRLF or CR, wherever the pieces are
+ * cut. It holds at most MAX_EVENT_CHARS: an event that grows past that, or a line that never ends, is dropped as it
+ * arrives, counted in `oversized`, and reading starts again after the next blank line.
+ */
+export class SseParser {
+  oversized = 0;
+  private line = "";
+  private id: string | null = null;
+  private event: string | null = null;
+  private data: string[] = [];
+  private size = 0;
+  private afterCr = false;
+  private discarding = false;
+  private lineSeen = false;
+
+  /** Characters held now. */
+  get held(): number {
+    return this.size;
+  }
+
+  push(text: string): SseItem[] {
+    const out: SseItem[] = [];
+    let i = 0;
+    while (i < text.length) {
+      if (this.afterCr) {
+        this.afterCr = false;
+        if (text[i] === "\n") {
+          i += 1;
+          continue;
+        }
+      }
+      let end = i;
+      while (end < text.length && text[end] !== "\n" && text[end] !== "\r") end += 1;
+      if (end > i) this.take(text.slice(i, end));
+      if (end === text.length) break;
+      if (text[end] === "\r") this.afterCr = true;
+      this.endLine(out);
+      i = end + 1;
+    }
+    return out;
+  }
+
+  private take(part: string): void {
+    this.lineSeen = true;
+    if (this.discarding) return;
+    if (this.size + part.length > MAX_EVENT_CHARS) {
+      this.drop();
+      return;
+    }
+    this.size += part.length;
+    this.line += part;
+  }
+
+  private drop(): void {
+    this.oversized += 1;
+    this.discarding = true;
+    this.reset();
+  }
+
+  private reset(): void {
+    this.line = "";
+    this.id = null;
+    this.event = null;
+    this.data = [];
+    this.size = 0;
+  }
+
+  private endLine(out: SseItem[]): void {
+    const blank = !this.lineSeen;
+    this.lineSeen = false;
+    if (this.discarding) {
+      if (blank) this.discarding = false;
+      return;
+    }
+    const line = this.line;
+    this.line = "";
+    if (blank) {
+      if (this.data.length > 0) out.push({ kind: "event", id: this.id, event: this.event, data: this.data.join("\n") });
+      this.reset();
+      return;
+    }
+    if (line.startsWith(":")) {
+      this.size -= line.length;
+      out.push({ kind: "comment" });
+      return;
+    }
+    const colon = line.indexOf(":");
+    const name = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? "" : line.slice(line[colon + 1] === " " ? colon + 2 : colon + 1);
+    if (name === "data") this.data.push(value);
+    else if (name === "id") this.id = value;
+    else if (name === "event") this.event = value;
+    else this.size -= line.length; // a field this reader does not know (`retry` among them): not kept
+  }
+}
+
+export type DropReason = "oversized" | "unknown_type" | "bad_id" | "bad_json" | "denied" | "account_ref" | "invalid";
+export type DropCounts = Record<DropReason, number>;
+export const noDrops = (): DropCounts => ({ oversized: 0, unknown_type: 0, bad_id: 0, bad_json: 0, denied: 0, account_ref: 0, invalid: 0 });
+
+type Doc = Record<string, unknown>;
+
+/** A time of the api's, written again by this console; null when it is not a time. */
+function time(v: unknown): string | null {
+  const ms = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * What is sent on of each type of event, after its document has been checked: the fields the page reads, and no
+ * other. A type that is not in this table is not sent on at all.
+ */
+const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc) => Record<string, string> | null }> = {
+  order: {
+    fits: isOrderEvent,
+    keep: (d) => {
+      const at = time(d.ts);
+      return at === null ? null : { at };
+    },
+  },
+  snapshot: {
+    fits: isSnapshotDoc,
+    keep: (d) => {
+      const at = time(d.as_of);
+      return at === null ? null : { at };
+    },
+  },
+};
+
+const CURSOR = /^o(\d{1,18});s(\d{1,18})$/;
+
+/** One event of the api's, as the browser gets it: a frame built here from checked values, or the reason it is dropped. */
+export function trimEvent(raw: { id: string | null; event: string | null; data: string }): { ok: true; frame: string } | { ok: false; why: DropReason } {
+  // The type sent on is this table's own key, found by comparing: the api's text for it is never written out.
+  const type = Object.keys(FORWARD).find((k) => k === raw.event);
+  const rule = type === undefined ? undefined : FORWARD[type];
+  if (type === undefined || !rule) return { ok: false, why: "unknown_type" };
+  const cur = CURSOR.exec(raw.id ?? "");
+  if (!cur) return { ok: false, why: "bad_id" };
+  let doc: unknown;
+  try {
+    doc = JSON.parse(raw.data);
+  } catch {
+    return { ok: false, why: "bad_json" };
+  }
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) return { ok: false, why: "bad_json" };
+  const d = doc as Doc;
+  if (findDenied(d).length > 0) return { ok: false, why: "denied" };
+  if (typeof d.account_ref === "string" && !isAccountRef(d.account_ref)) return { ok: false, why: "account_ref" };
+  if (!rule.fits(d) || !isAccountRef(d.account_ref)) return { ok: false, why: "invalid" };
+  const kept = rule.keep(d);
+  if (kept === null) return { ok: false, why: "invalid" };
+  // The cursor is written from its two numbers and the type from this file's own table.
+  const id = `o${BigInt(cur[1]!).toString()};s${BigInt(cur[2]!).toString()}`;
+  return { ok: true, frame: `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(kept)}\n\n` };
+}
+
+/** What the relay sends for each comment of the api's (its keep-alive): this console's own, never the api's text. */
+export const KEEP_ALIVE = ": keep-alive\n\n";
+
+/**
+ * The api's stream as the browser gets it. It reads from the api only when the browser has taken what was sent (so a
+ * slow browser slows the read, and nothing piles up here), holds one event at a time, and closes the api's stream
+ * when the browser goes away. `onDrop` is told the counts so far each time an event is dropped, and once more, with
+ * `ended` true, when the stream is over: counts only.
+ */
+export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (counts: DropCounts, ended: boolean) => void): ReadableStream<Uint8Array> {
+  const reader = upstream.getReader();
+  const parser = new SseParser();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const counts = noDrops();
+  let ended = false;
+  const dropped = (why: DropReason, n = 1) => {
+    counts[why] += n;
+    onDrop?.(counts, false);
+  };
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    onDrop?.(counts, true);
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        // Read until there is something to send: the browser asked for more, and an event that is dropped sends nothing.
+        for (;;) {
+          let chunk: ReadableStreamReadResult<Uint8Array>;
+          try {
+            chunk = await reader.read();
+          } catch {
+            chunk = { done: true, value: undefined };
+          }
+          if (ended) return;
+          if (chunk.done) {
+            end();
+            controller.close();
+            return;
+          }
+          const before = parser.oversized;
+          let sent = false;
+          for (const item of parser.push(decoder.decode(chunk.value, { stream: true }))) {
+            if (item.kind === "comment") {
+              controller.enqueue(encoder.encode(KEEP_ALIVE));
+              sent = true;
+              continue;
+            }
+            const r = trimEvent(item);
+            if (r.ok) {
+              controller.enqueue(encoder.encode(r.frame));
+              sent = true;
+            } else dropped(r.why);
+          }
+          if (parser.oversized > before) dropped("oversized", parser.oversized - before);
+          if (sent) return;
+        }
+      },
+      async cancel() {
+        end();
+        await reader.cancel().catch(() => undefined);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}

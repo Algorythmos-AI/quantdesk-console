@@ -41,7 +41,7 @@ export default function EngineeringPage() {
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
           <li>The console reads only quantdesk-api, through one client. It holds no broker key and no database.</li>
           <li>Each page is rendered on the server per request. A read is a GET signed with the console&apos;s machine key (<code>GET /path?query</code>, HMAC-SHA256, core&apos;s headers); the key comes from a file under <code>/run/secrets</code>.</li>
-          <li>The browser never sees the key. Live updates are the api&apos;s event stream relayed at <code>/api/stream</code>; each event refreshes the page, and the header says whether the stream is up.</li>
+          <li>The browser never sees the key. Live updates are the api&apos;s event stream relayed at <code>/api/stream</code>, cut down to each event&apos;s type, cursor and time; each event refreshes the page, and the header says whether the stream is up.</li>
           <li>Owner controls go through <code>/api/control/*</code>, which forwards the Access token the browser already has. The api checks the owner, the step-up code and writes the audit entry.</li>
           <li>Every response is checked against the vendored contracts and the data-class denylist. A row that does not fit is skipped and counted; a read that fails is drawn as unknown, never as OK.</li>
           <li>Freshness is the api&apos;s own age and stale flag against the feed&apos;s rhythm. Nothing is judged by a guessed market calendar.</li>

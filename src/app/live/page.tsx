@@ -8,7 +8,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
-import { label } from "@/lib/safety";
+import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
@@ -82,6 +82,20 @@ export default async function LivePage() {
 
 function Limits({ d }: { d: Desk }) {
   const arm = d.control.ok ? d.control.data.arms : [];
+  // The arming is the control document's answer, and that document has an age of its own: past its limit "Armed" (or
+  // "Not armed") is an old answer, said as the safety card says it, and it turns late in the browser too when no new
+  // draw arrives.
+  const cf = d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null;
+  const undated = cf === null || cf.state === "unknown";
+  const armWord = (word: string, tone: "info" | "neutral") =>
+    undated ? (
+      <Badge tone="warn" unknown>{word}, age unknown</Badge>
+    ) : isStale(cf) ? (
+      <Badge tone="warn">{word}, but late</Badge>
+    ) : (
+      <Sourced f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}><Badge tone={tone}>{word}</Badge></Sourced>
+    );
+  const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
   return (
     <Card aria-labelledby="limits-h">
       <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
@@ -93,8 +107,9 @@ function Limits({ d }: { d: Desk }) {
           <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
             <p className="flex flex-wrap items-center gap-2 font-medium">
               {a.account_ref}
-              {live && a.record ? <><Badge tone="info">Armed</Badge><span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : <Badge tone="neutral">Not armed</Badge>}
+              {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : armWord("Not armed", "neutral")}
             </p>
+            {armNote ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{armNote}</p> : null}
             {a.record ? (
               <>
                 {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}

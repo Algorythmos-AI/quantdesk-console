@@ -5,7 +5,7 @@ import snapshotSchema from "@contracts/snapshot.schema.json";
 import calendarSchema from "@contracts/calendar.schema.json";
 import type { MarketCalendar as Calendar } from "@/gen/calendar";
 import type { OrderEvent } from "@/gen/order_event";
-import type { AccountRef, Delivery, EngineState } from "@/gen/snapshot";
+import type { AccountRef, Delivery, DeskSnapshot, EngineState } from "@/gen/snapshot";
 
 // The contracts are the vendored core bundle; every value the api sends is checked against them before a page draws it.
 const ajv = new Ajv2020({ strict: false, allErrors: false });
@@ -20,9 +20,13 @@ if (!deliveryCheck) throw new Error("delivery is missing from the snapshot contr
 const accountRefCheck = ajv.getSchema<AccountRef>(`${snapshotSchema.$id}#/$defs/account_ref`);
 if (!accountRefCheck) throw new Error("account_ref is missing from the snapshot contract");
 const calendarCheck = ajv.compile<Calendar>(calendarSchema);
+const snapshotCheck = ajv.getSchema<DeskSnapshot>(snapshotSchema.$id);
+if (!snapshotCheck) throw new Error("the snapshot contract is missing");
 
 export const isOrderEvent = (v: unknown): v is OrderEvent => orderEventCheck(v) === true;
 export const isEngineState = (v: unknown): v is EngineState => engineStateCheck(v) === true;
+/** A whole snapshot document, as execution sends it and the api's stream carries it. */
+export const isSnapshotDoc = (v: unknown): v is DeskSnapshot => snapshotCheck(v) === true;
 /** A delivery as the snapshot carries it: an id, never a symbol. */
 export const isDelivery = (v: unknown): v is Delivery => deliveryCheck(v) === true;
 /**

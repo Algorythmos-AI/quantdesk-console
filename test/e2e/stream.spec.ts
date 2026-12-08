@@ -1,0 +1,76 @@
+import type { Page } from "@playwright/test";
+import { emit, expect, streamClients, test } from "./fixtures";
+
+// What the browser gets of the api's event stream. The mock api frames its events as the real api does, and marks
+// everything it writes that the console must keep to itself with a text no real document holds.
+const MARK = "e2e-stream-mark-7c1e";
+
+/** Reads `/api/stream` in the page, as the browser gets it, into `window.__stream`. */
+const listen = (page: Page) =>
+  page.evaluate(async () => {
+    const w = window as unknown as { __stream: string };
+    w.__stream = "";
+    const res = await fetch("/api/stream");
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    void (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        w.__stream += dec.decode(value, { stream: true });
+      }
+    })();
+  });
+const heard = (page: Page) => page.evaluate(() => (window as unknown as { __stream: string }).__stream);
+
+test.describe("the relayed event stream", () => {
+  test("an order event reaches the browser as its type, its cursor and its time, and nothing of the document", async ({ page }) => {
+    await page.goto("/engineering");
+    await listen(page);
+    await emit("order");
+    await expect.poll(() => heard(page)).toMatch(/event: order\n/);
+    const text = await heard(page);
+    const frame = /id: o\d+;s\d+\nevent: order\ndata: (\{[^\n]*\})\n\n/.exec(text);
+    expect(frame, text).not.toBeNull();
+    const data = JSON.parse(frame![1]!) as Record<string, unknown>;
+    expect(Object.keys(data)).toEqual(["at"]);
+    expect(Date.parse(String(data.at))).toBeGreaterThan(Date.now() - 60_000);
+    expect(text).not.toContain(MARK);
+    expect(text).not.toMatch(/live-main|intent_id|broker|quantdesk-api/);
+  });
+
+  test("an event with a denied field, a bad account label, an unknown type or no JSON never reaches the browser, and the next good one does", async ({ page }) => {
+    await page.goto("/engineering");
+    await listen(page);
+    for (const kind of ["denied", "denied_raw", "bad_ref", "unknown_type", "not_json"]) await emit(kind);
+    await emit("snapshot");
+    await expect.poll(() => heard(page)).toMatch(/event: snapshot\n/);
+    const text = await heard(page);
+    expect(text).not.toContain(MARK);
+    expect(text).not.toMatch(/headlines|subject|98765/);
+    // Every line is one this console writes: a keep-alive, a cursor, a known type, or the time alone.
+    for (const line of text.split("\n")) expect(line).toMatch(/^(|: keep-alive|id: o\d+;s\d+|event: (order|snapshot)|data: \{"at":"[0-9T:.Z-]+"\})$/);
+    expect(text.match(/event: /g)).toHaveLength(1);
+  });
+
+  test("a good event still redraws the page, and a dropped one leaves the stream up", async ({ page, scenario }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await emit("denied");
+    await emit("not_json");
+    await scenario("stale");
+    await emit("order");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    expect(await page.content()).not.toContain(MARK);
+  });
+
+  test("when the browser goes away, the console closes its stream to the api", async ({ page }) => {
+    await page.goto("/engineering");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    // One stream: this page's. The pages of the tests before this one are gone, and so are their streams.
+    await expect.poll(streamClients).toBe(1);
+    await page.goto("about:blank");
+    await expect.poll(streamClients).toBe(0);
+  });
+});

@@ -38,6 +38,16 @@ function seenAt(stamp: number): Seen {
 }
 
 const zero = () => 0;
+const no = () => false;
+
+/**
+ * Whether the draw stamped `stamp` was first seen more than `limitS` seconds ago, on the same shared tick and the same
+ * two clocks as `useAgeS`. The reader is drawn again only when the answer changes. False for no stamp, and while the
+ * server draws the page.
+ */
+export function useOlderThan(stamp: number | null, limitS: number): boolean {
+  return useSyncExternalStore(subscribeEvery(1000), () => stamp !== null && elapsedS(seenAt(stamp), nowSeen()) > limitS, no);
+}
 
 /**
  * Seconds since the browser first saw the server draw stamped `stamp`, on one shared one-second tick (use-now.ts).

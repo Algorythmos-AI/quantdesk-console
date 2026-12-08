@@ -27,7 +27,10 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 - `src/lib/reads.ts` checks each answer against the vendored contracts (`contracts/`, pinned by `CORE_SHA`, locked by
   `contracts.lock.json`) and the data-class denylist; every `account_ref` must match core's `$defs/account_ref` pattern (no run
   of four digits, no account tail). Unreadable rows are skipped and counted.
-- `/api/stream` relays the api's `/sse` with the console's key; `/api/control/*` forwards the Access token the browser already has.
+- `/api/stream` relays the api's `/sse` with the console's key. The browser does not get the api's events as they are: each is
+  checked against its contract, the denylist and the account label, and sent on as its type, its cursor and its time only
+  (`src/lib/stream-relay.ts`); one that does not fit is dropped and counted. `/api/control/*` forwards the Access token the browser
+  already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 - Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
   saw that draw, on one shared one-second clock (`src/components/client/use-now.ts`), so a freshness badge turns late, the
@@ -40,7 +43,10 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   the safety card. Each data pane says "being read" until its own answer is in, and one that throws, on the server or in the
   browser, says it is unknown in its place (`src/components/client/pane-boundary.tsx`) and is drawn again with the next draw.
   The owner controls and the safety card are outside every pane and are handed what they show when it is read; a kill needs
-  no read and is never behind one.
+  no read and is never behind one. The lists the controls offer carry the stamp of the draw they came from: when no draw has
+  confirmed them for 30 s the bar says so, and a delivery cannot be closed from its row until they are current again.
+- A page whose frame throws shows `src/app/error.tsx` with the owner controls, and is tried again with every timed draw until it
+  can be drawn. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing from the layout.
 - One draw at a time (`src/components/client/live-link.tsx`): the timed refresh waits while the draw before it, a navigation
   or a part of the page is still arriving, and runs as soon as that is done.
 - Every page carries a Content-Security-Policy made in `src/proxy.ts` with a nonce for that request (`src/lib/csp.ts`): the

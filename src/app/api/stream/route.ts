@@ -1,8 +1,30 @@
 import { apiOpen } from "@/lib/api";
+import { relayStream, type DropCounts } from "@/lib/stream-relay";
 
-// The api's live stream, relayed with the console's key (a browser cannot sign). The stream is the api's own: events
-// are not read or rewritten here, and `Last-Event-ID` is passed on so a reconnect resumes where it left off.
+// The api's live stream, relayed with the console's key (a browser cannot sign). The browser does not get the api's
+// events as they are: each one is read, checked against its contract, the denylist and the account label, and sent on
+// as its type, its cursor and its time only (src/lib/stream-relay.ts). One that does not fit is dropped and counted.
+// `Last-Event-ID` is passed on so a reconnect resumes where it left off.
 export const dynamic = "force-dynamic";
+
+/** How often, at most, one connection writes its count of dropped events to the log. */
+const DROP_LOG_EVERY_MS = 60_000;
+
+/** The first drop is written at once, later ones at most once a minute, and what is still unwritten when the stream ends. */
+function dropLog(): (counts: DropCounts, ended: boolean) => void {
+  let last = 0;
+  let written = "";
+  return (counts, ended) => {
+    const now = Date.now();
+    // Counts only: no event, no field name, no value.
+    const line = JSON.stringify({ level: "warn", event: "stream_events_dropped", ...counts });
+    if (line === written || Object.values(counts).every((n) => n === 0)) return;
+    if (!ended && now - last < DROP_LOG_EVERY_MS) return;
+    last = now;
+    written = line;
+    process.stdout.write(`${line}\n`);
+  };
+}
 
 export async function GET(req: Request): Promise<Response> {
   const extra: Record<string, string> = {};
@@ -18,7 +40,7 @@ export async function GET(req: Request): Promise<Response> {
       headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
     });
   }
-  return new Response(upstream.body, {
+  return new Response(relayStream(upstream.body, dropLog()), {
     status: 200,
     headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" },
   });
