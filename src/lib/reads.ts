@@ -1,6 +1,7 @@
 import "server-only";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
+import { intentDay } from "./ny";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
 import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
@@ -142,7 +143,49 @@ export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> &
   }
   return { rows, skipped, next_before_id: isNum(b.next_before_id) ? b.next_before_id : null };
 }
-export const readOrders = (engine: string, limit = 200) => read("/orders", { engine, limit }, parseOrders);
+export const readOrders = (engine: string, limit = 200, beforeId?: number) => read("/orders", { before_id: beforeId, engine, limit }, parseOrders);
+
+/** How many order events one request asks for (the api's own most), and how many requests one read of the list makes at most. */
+export const ORDER_PAGE = 500;
+export const ORDER_MAX_PAGES = 3;
+
+type OrdersPage = NonNullable<ReturnType<typeof parseOrders>>;
+export type OrdersList = Counted<OrderEvent & { id: number }> & { older: boolean };
+
+/**
+ * An engine's order events, newest first, read page by page (`next_before_id`) until the api has no more, until a
+ * page reaches back before `since` (a New York day: nothing older is wanted), or until `maxPages` pages are read.
+ * `older` is true when it stopped at that cap with events left unread: the list is then not whole, and whoever draws
+ * from it says so. One page that fails fails the read: a list is not drawn from the pages that happened to answer.
+ */
+export async function pageOrders(
+  page: (beforeId: number | undefined) => Promise<ApiResult<OrdersPage>>,
+  opts: { pageSize: number; maxPages: number; since?: string; dayOf?: (e: OrderEvent) => string | null },
+): Promise<ApiResult<OrdersList>> {
+  const rows: OrdersList["rows"] = [];
+  let skipped = 0;
+  let before: number | undefined;
+  for (let n = 0; n < opts.maxPages; n++) {
+    const r = await page(before);
+    if (!r.ok) return r;
+    rows.push(...r.data.rows);
+    skipped += r.data.skipped;
+    const done = (older: boolean): ApiResult<OrdersList> => ({ ok: true, status: r.status, data: { rows, skipped, older } });
+    const next = r.data.next_before_id;
+    // A page that is not full is the last one; so is one that gives no place to go on from.
+    if (r.data.rows.length + r.data.skipped < opts.pageSize || next === null) return done(false);
+    // A cursor that does not move back would be read for ever: the answer is not the api's contract.
+    if (before !== undefined && next >= before) return invalid(r.status);
+    const oldest = r.data.rows.at(-1);
+    const day = oldest && opts.dayOf ? opts.dayOf(oldest) : null;
+    if (opts.since !== undefined && day !== null && day < opts.since) return done(false);
+    before = next;
+  }
+  return { ok: true, status: 200, data: { rows, skipped, older: true } };
+}
+
+export const readOrdersAll = (engine: string, opts: { since?: string } = {}) =>
+  pageOrders((beforeId) => readOrders(engine, ORDER_PAGE, beforeId), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
 
 export function parseHealth(b: unknown): HealthView | null {
   if (!isObj(b) || !isStr(b.as_of) || !STATUSES.includes(b.status as string) || !isObj(b.api) || !Array.isArray(b.services)) return null;

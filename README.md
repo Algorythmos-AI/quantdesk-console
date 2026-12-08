@@ -28,8 +28,10 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   `contracts.lock.json`) and the data-class denylist; every `account_ref` must match core's `$defs/account_ref` pattern (no run
   of four digits, no account tail). Unreadable rows are skipped and counted.
 - `/api/stream` relays the api's `/sse` with the console's key. The browser does not get the api's events as they are: each is
-  checked against its contract, the denylist and the account label, and sent on as its type, its cursor and its time only
-  (`src/lib/stream-relay.ts`); one that does not fit is dropped and counted. The stream is given only to the console's own pages
+  checked against its contract, the denylist and the account label, and sent on cut down (`src/lib/stream-relay.ts`): a snapshot
+  event as its type, its cursor, its time and the console's clock when it was relayed; an order event with the few fields the page draws a row from as well (no broker
+  id, no account label, no raw text). One that does not fit is dropped and counted. Each comment of the api's stream is sent on
+  as the console's own `beat` event, so the browser can tell a stream that is up from one that says nothing. The stream is given only to the console's own pages
   (`src/lib/same-origin.ts`), and an api that takes the connection and does not begin its answer within five seconds is
   treated as one that is down. `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
@@ -53,6 +55,15 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   from a row of the delivery list is sent only while the list is current and still holds that delivery. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing from the layout.
 - One draw at a time (`src/components/client/live-link.tsx`): the timed refresh waits while the draw before it, a navigation
   or a part of the page is still arriving, and runs as soon as that is done.
+- Between two draws, an engine's order events of today, its fills and its positions are kept current in the browser by one
+  store (`src/lib/live-store.ts` holds the rules, `src/components/client/live-store.tsx` the state). An order event is put in
+  its place from the event itself; a change of the snapshot, a gap in the stream's cursor or a stream that came back is never
+  guessed: the engine is read again through `/api/live/<engine>` (`src/lib/live-read.ts`), one read at a time. Every full draw
+  is put over what the store holds. A burst of events is one update of the page. A read that fails takes nothing off the page:
+  the rows stay, dimmed and marked "Late". When the stream has said nothing for 45 s the header says "Updates silent,
+  retrying", the rows are marked late and the stream is opened again.
+- An engine's order events are read 500 at a time, up to three pages for a draw; when older ones of today were not reached
+  the page says so (`src/lib/reads.ts`).
 - Every page carries a Content-Security-Policy made in `src/proxy.ts` with a nonce for that request (`src/lib/csp.ts`): the
   console's own origin only, scripts by nonce only. Answers under `/api` get a fixed policy from `next.config.ts` that loads nothing.
 

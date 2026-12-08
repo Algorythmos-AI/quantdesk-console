@@ -2,7 +2,7 @@ import { MAX_ASK_USD, STARTING_CAPITAL_USD, EQUITY_FRACTION } from "./capital";
 import { beforeClose, EXEC_LIMITS as L } from "./exec-limits";
 import { usd, words } from "./format";
 import { intentDay, nyTime } from "./ny";
-import type { EngineState, OrderEvent } from "./types";
+import type { EngineState, OrderEvent, OrderFacts } from "./types";
 
 export { duration } from "./freshness";
 
@@ -91,11 +91,11 @@ export interface Funnel {
   refusals: Refusal[];
 }
 
-const todays = (events: readonly OrderEvent[], day: string) => events.filter((e) => intentDay(e.intent_id) === day);
+const todays = <T extends OrderFacts>(events: readonly T[], day: string) => events.filter((e) => intentDay(e.intent_id) === day);
 
-export function funnel(events: readonly OrderEvent[], day: string): Funnel {
+export function funnel(events: readonly OrderFacts[], day: string): Funnel {
   const ev = todays(events, day);
-  const ids = (pred: (e: OrderEvent) => boolean) => new Set(ev.filter(pred).map((e) => e.intent_id)).size;
+  const ids = (pred: (e: OrderFacts) => boolean) => new Set(ev.filter(pred).map((e) => e.intent_id)).size;
   return {
     intents: ids((e) => e.event === "intent_received"),
     entriesSent: ids((e) => e.event === "sent" && legOf(e.client_order_id) === "entry"),
@@ -117,7 +117,7 @@ export interface FillRow {
 }
 
 /** Today's fills, oldest first. A fill event carries the order's running quantity and average price. */
-export function fillsToday(events: readonly OrderEvent[], day: string): FillRow[] {
+export function fillsToday(events: readonly OrderFacts[], day: string): FillRow[] {
   return todays(events, day)
     .filter((e) => e.event === "fill" || e.event === "partial_fill")
     .sort((a, b) => a.seq - b.seq)

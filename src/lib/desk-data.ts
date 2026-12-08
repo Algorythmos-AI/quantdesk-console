@@ -7,6 +7,8 @@ import type { ControlState, Counted, HealthView, SnapshotRow } from "./types";
 export { KNOWN_ENGINES };
 
 export interface Desk {
+  /** The console's clock when these reads were started. */
+  startedAt: number;
   now: Date;
   control: ApiResult<ControlState>;
   engines: string[];
@@ -15,32 +17,16 @@ export interface Desk {
 }
 
 export async function loadDesk(): Promise<Desk> {
+  const startedAt = Date.now();
   const [control, health] = await Promise.all([readControlState(), readHealth()]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
   const snaps = await Promise.all(engines.map((e) => readSnapshot(e)));
   const snapshots: Desk["snapshots"] = {};
   engines.forEach((e, i) => (snapshots[e] = snaps[i]!));
-  return { now: new Date(), control, engines, snapshots, health };
+  return { startedAt, now: new Date(), control, engines, snapshots, health };
 }
 
-/** Why a read failed, in words for a person, never a status code alone. */
-export function failureWords(r: { ok: false; reason: string }): string {
-  switch (r.reason) {
-    case "not_found":
-      return "The api has nothing for this yet.";
-    case "scope":
-      return "This key may not read it.";
-    case "auth":
-      return "The api refused the console's key.";
-    case "no_key":
-    case "no_url":
-      return "The console is not configured to reach the api.";
-    case "invalid":
-      return "The api's answer did not fit its contract, so it is not shown.";
-    default:
-      return "The api could not be reached.";
-  }
-}
+export { failureWords } from "./failure-words";
 
 /**
  * The deliveries the owner may close, for the control bar: null when the list cannot be read or no snapshot carries

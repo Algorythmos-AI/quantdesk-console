@@ -10,6 +10,7 @@ import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
 import { readCalendar } from "@/lib/reads";
 import { SOURCES } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Calendar" };
@@ -30,11 +31,11 @@ const DAYS_AHEAD = 14;
  * calendar check, the expiry of each contract held, and execution's expiry-day times.
  */
 export default async function CalendarPage() {
-  const d = await loadDesk();
-  const nowMs = d.now.getTime();
+  // The desk and the calendar are read together: the days asked for are counted from this draw's own time.
+  const nowMs = stampNow();
   const today = nyDate(nowMs);
   const until = nyDate(nowMs + DAYS_AHEAD * 86_400_000);
-  const calendar = await readCalendar(today, until);
+  const [d, calendar] = await Promise.all([loadDesk(), readCalendar(today, until)]);
   const todayRow = calendar.ok ? calendar.data.days.find((x) => x.date === today) : undefined;
   const todayClose = hhmm(todayRow?.close ?? null);
   const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;

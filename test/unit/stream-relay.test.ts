@@ -14,6 +14,13 @@ const snapshot = (over: Record<string, unknown> = {}) => ({
   engines: [engineState("gap_hunter"), engineState("options_clone")],
   ...over,
 });
+/** What the relay sends on of `order()`: the fields the page draws from, written again, and the console's clock. */
+const SEEN = 4242;
+const sent = (over: Record<string, unknown> = {}) => {
+  const o = order(over);
+  const at = new Date(NOW).toISOString();
+  return JSON.stringify({ at, engine: o.engine, seen: SEEN, order: { event: o.event, seq: o.seq, intent_id: o.intent_id, engine: o.engine, client_order_id: o.client_order_id, qty_filled: o.qty_filled, avg_price: o.avg_price, reason_code: o.reason_code, ts: at } });
+};
 const frame = (id: string, event: string, data: unknown, eol = "\n") => `id: ${id}${eol}event: ${event}${eol}data: ${typeof data === "string" ? data : JSON.stringify(data)}${eol}${eol}`;
 
 function parseAll(chunks: string[]) {
@@ -77,13 +84,19 @@ describe("the stream parser", () => {
 describe("what the relay forwards of an event", () => {
   const raw = (id: string | null, event: string | null, doc: unknown) => ({ kind: "event" as const, id, event, data: typeof doc === "string" ? doc : JSON.stringify(doc) });
 
-  it("an order event becomes its type, its cursor and its time, and nothing of the document", () => {
-    const r = trimEvent(raw("o12;s3", "order", order({ broker_order_id: "b-777", avg_price: 1.23 })));
-    expect(r).toEqual({ ok: true, frame: `id: o12;s3\nevent: order\ndata: {"at":"${new Date(NOW).toISOString()}"}\n\n` });
+  it("an order event becomes its type, its cursor and the fields the page draws from: no broker id or status, no raw text, no account label", () => {
+    const doc = order({ broker_order_id: "b-777", broker_status: "partially_filled", avg_price: 1.23, raw: JSON.stringify({ note: "kept out" }) });
+    const r = trimEvent(raw("o12;s3", "order", doc), SEEN);
+    expect(r).toEqual({ ok: true, frame: `id: o12;s3\nevent: order\ndata: ${sent({ avg_price: 1.23 })}\n\n` });
+    const text = JSON.stringify(r);
+    for (const never of ["b-777", "partially_filled", "kept out", ACCOUNT, "account_ref", "broker", "raw", "schema"]) expect(text).not.toContain(never);
+    const data = JSON.parse((r as { frame: string }).frame.split("data: ")[1]!) as { order: Record<string, unknown> };
+    expect(Object.keys(data)).toEqual(["at", "engine", "seen", "order"]);
+    expect(Object.keys(data.order)).toEqual(["event", "seq", "intent_id", "engine", "client_order_id", "qty_filled", "avg_price", "reason_code", "ts"]);
   });
-  it("a snapshot becomes its type, its cursor and its time, and nothing of the document", () => {
-    const r = trimEvent(raw("o12;s4", "snapshot", snapshot()));
-    expect(r).toEqual({ ok: true, frame: `id: o12;s4\nevent: snapshot\ndata: {"at":"${new Date(NOW).toISOString()}"}\n\n` });
+  it("a snapshot becomes its type, its cursor, its time and the console's clock, and nothing of the document", () => {
+    const r = trimEvent(raw("o12;s4", "snapshot", snapshot()), SEEN);
+    expect(r).toEqual({ ok: true, frame: `id: o12;s4\nevent: snapshot\ndata: {"at":"${new Date(NOW).toISOString()}","seen":${SEEN}}\n\n` });
     expect(JSON.stringify(r)).not.toContain("AAA");
     expect(JSON.stringify(r)).not.toContain(ACCOUNT);
   });
@@ -160,7 +173,7 @@ describe("the relayed stream", () => {
   const good = frame("o5;s1", "order", order());
   const at = new Date(NOW).toISOString();
 
-  it("forwards what fits, in order, with the api's comments as its own keep-alive, drops the rest, and gives the counts once more at the end", async () => {
+  it("forwards what fits, in order, with the api's comments as its own beat, drops the rest, and gives the counts once more at the end", async () => {
     const drops: DropCounts[] = [];
     const ends: boolean[] = [];
     const out = await readAll(
@@ -178,19 +191,20 @@ describe("the relayed stream", () => {
           drops.push({ ...d });
           ends.push(ended);
         },
+        () => SEEN,
       ),
     );
     expect(ends.filter((e) => e)).toHaveLength(1);
     expect(ends.at(-1)).toBe(true);
-    expect(out).toBe(`: keep-alive\n\nid: o5;s1\nevent: order\ndata: {"at":"${at}"}\n\nid: o6;s4\nevent: snapshot\ndata: {"at":"${at}"}\n\n`);
+    expect(out).toBe(`event: beat\ndata: {}\n\nid: o5;s1\nevent: order\ndata: ${sent()}\n\nid: o6;s4\nevent: snapshot\ndata: {"at":"${at}","seen":${SEEN}}\n\n`);
     expect(out).not.toMatch(/never|9999|resume|weird|retry/);
     expect(drops.at(-1)).toMatchObject({ denied: 1, account_ref: 1, unknown_type: 1 });
   });
   it("reads a multi-byte character cut across two chunks", async () => {
     const bytes = enc.encode(frame("o5;s1", "order", order({ raw: JSON.stringify({ note: "é–ok" }) })));
     const cut = bytes.indexOf(0xc3) + 1;
-    const out = await readAll(relayStream(upstreamOf([bytes.slice(0, cut), bytes.slice(cut)])));
-    expect(out).toBe(`id: o5;s1\nevent: order\ndata: {"at":"${at}"}\n\n`);
+    const out = await readAll(relayStream(upstreamOf([bytes.slice(0, cut), bytes.slice(cut)]), undefined, () => SEEN));
+    expect(out).toBe(`id: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
   });
   it("reads from the api only when the browser asks for more", async () => {
     let pulls = 0;
@@ -219,12 +233,12 @@ describe("the relayed stream", () => {
         else c.error(new Error("socket gone"));
       },
     }, { highWaterMark: 0 });
-    expect(await readAll(relayStream(broken))).toBe(`id: o5;s1\nevent: order\ndata: {"at":"${at}"}\n\n`);
+    expect(await readAll(relayStream(broken, undefined, () => SEEN))).toBe(`id: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
   });
   it("counts an oversized event as dropped", async () => {
     const drops: DropCounts[] = [];
-    const out = await readAll(relayStream(upstreamOf([`id: o1;s1\nevent: order\ndata: ${"x".repeat(MAX_EVENT_CHARS + 1)}\n\n`, good]), (d) => drops.push({ ...d })));
-    expect(out).toBe(`id: o5;s1\nevent: order\ndata: {"at":"${at}"}\n\n`);
+    const out = await readAll(relayStream(upstreamOf([`id: o1;s1\nevent: order\ndata: ${"x".repeat(MAX_EVENT_CHARS + 1)}\n\n`, good]), (d) => drops.push({ ...d }), () => SEEN));
+    expect(out).toBe(`id: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
     expect(drops.at(-1)).toMatchObject({ oversized: 1 });
   });
 });

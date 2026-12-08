@@ -45,6 +45,26 @@ export async function emit(kind = "snapshot"): Promise<void> {
   await ctx.dispose();
 }
 
+/** Has the mock api journal order events and write them to its stream; or write an earlier frame again (`replay`). */
+export async function emitOrders(o: { engine?: string; event?: string; n?: number; unsent?: boolean; replay?: number }): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  const q = new URLSearchParams();
+  if (o.engine) q.set("engine", o.engine);
+  if (o.event) q.set("event", o.event);
+  if (o.n) q.set("n", String(o.n));
+  if (o.unsent) q.set("unsent", "1");
+  if (o.replay) q.set("replay", String(o.replay));
+  await ctx.get(`${API}/__orders?${q}`);
+  await ctx.dispose();
+}
+
+/** Makes the mock api's stream say nothing at all (open, and dead), or lets it speak again. */
+export async function streamQuiet(on: boolean): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.get(`${API}/__stream?quiet=${on ? 1 : 0}`);
+  await ctx.dispose();
+}
+
 export async function mockLog(): Promise<{ method: string; path: string; headers: Record<string, string>; body: string }[]> {
   const ctx = await pwRequest.newContext();
   const r = await ctx.get(`${API}/__log`);

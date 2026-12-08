@@ -3,12 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
+import { elapsedS, type Seen } from "@/lib/freshness";
+import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
+import { liveDispatch, liveStreamQuiet } from "./live-store";
 import { drawArriving, drawLanded, navPending } from "./pending";
 
 type Conn = "connecting" | "live" | "reconnecting";
 
-/** Minimum gap between page refreshes caused by the stream: a burst of events draws once. */
+/** Minimum gap between page refreshes caused by the stream: a burst of events draws once, after its last event. */
 const BURST_MS = 2000;
 /** How often a refresh that had to wait looks again. */
 const WAIT_STEP_MS = 250;
@@ -17,12 +20,34 @@ const WAIT_STEP_MS = 250;
  * that does not answer is done well inside this; past it the draw is taken as lost, not as slow.
  */
 const STALL_MS = 20_000;
+/**
+ * The longest the stream may say nothing. The api writes a keep-alive every fifteen seconds when it has no event, and
+ * the console's relay sends each one on as a `beat`: three missed in a row is a stream that is open and dead.
+ */
+export const SILENT_AFTER_S = 45;
+
+const nowSeen = (): Seen => ({ wallMs: Date.now(), monoMs: performance.now() });
+/**
+ * Milliseconds the browser was awake since `then`: the smaller of its two clocks' counts. A computer that slept, or a
+ * clock that was set forward, has not waited that long for an answer, and a refresh is not called lost for it.
+ */
+const awakeMs = (then: Seen): number => {
+  const now = nowSeen();
+  return Math.max(0, Math.min(now.wallMs - then.wallMs, now.monoMs - then.monoMs));
+};
 
 /**
  * The live updates: an EventSource on the console's own `/api/stream`, which relays the api's `/sse` with the
- * console's key. Each event refreshes the server-rendered page (never more than every two seconds), and a timer
- * refreshes it every ten. The badge says whether the stream is up; a page never claims to be live while this says
- * otherwise.
+ * console's key. Each event is handed to the page's live store (live-store.tsx), which puts an order event in its
+ * place and reads an engine again when it must; and each event refreshes the server-rendered page, for everything the
+ * store does not hold (never more than every two seconds, and always once after the last event of a burst). A timer
+ * refreshes the page every ten seconds whatever the stream does. The badge says whether the stream is up; a page never
+ * claims to be live while this says otherwise.
+ *
+ * Up means heard from. The relay answers 200 even when it cannot reach the api, so an open connection says nothing:
+ * the badge reads "Live updates on" only once the relay has sent a word (an event or a `beat`), and when no word has
+ * come for SILENT_AFTER_S it says the updates are silent, tells the store (its panels then say their rows change only
+ * with each draw), and opens the stream anew, again every SILENT_AFTER_S until one answers.
  *
  * One draw at a time. A refresh is not started while the one before it is still arriving, while a navigation is
  * under way, or while a part of the page still shows its "being read" placeholder. A refresh started then would
@@ -36,12 +61,13 @@ const STALL_MS = 20_000;
 export function LiveLink() {
   const router = useRouter();
   const [conn, setConn] = useState<Conn>("connecting");
+  const [silent, setSilent] = useState(false);
   const [refreshing, startTransition] = useTransition();
   const [stalled, setStalled] = useState(false);
   const busy = useRef(false);
   const last = useRef(0);
   // When the wait now under way began: the start of the refresh still arriving, or the first look that had to wait.
-  const since = useRef<number | null>(null);
+  const since = useRef<Seen | null>(null);
   const landed = useRef<() => void>(() => {});
 
   const wasRefreshing = useRef(false);
@@ -55,9 +81,10 @@ export function LiveLink() {
 
   useEffect(() => {
     let waiting: ReturnType<typeof setTimeout> | null = null;
+    let trailing: ReturnType<typeof setTimeout> | null = null;
     const start = () => {
       last.current = Date.now();
-      since.current = last.current;
+      since.current = nowSeen();
       busy.current = true;
       startTransition(() => router.refresh());
     };
@@ -69,8 +96,8 @@ export function LiveLink() {
     const go = () => {
       if (waiting !== null) return;
       if (busy.current || navPending() || drawArriving()) {
-        since.current ??= Date.now();
-        if (Date.now() - since.current >= STALL_MS) {
+        since.current ??= nowSeen();
+        if (awakeMs(since.current) >= STALL_MS) {
           setStalled(true);
           start();
         }
@@ -82,29 +109,77 @@ export function LiveLink() {
       }
       start();
     };
-    const es = new EventSource("/api/stream");
-    const onEvent = () => {
-      if (Date.now() - last.current >= BURST_MS) go();
+    // An event inside the two seconds after a refresh is not lost: one refresh is owed, and runs when they are over.
+    const refreshSoon = () => {
+      const wait = last.current + BURST_MS - Date.now();
+      if (wait <= 0) return go();
+      trailing ??= setTimeout(() => {
+        trailing = null;
+        go();
+      }, wait);
     };
+
+    let es: EventSource | null = null;
+    // When the stream last said anything, or when it was last opened if it has said nothing since.
+    let heard = nowSeen();
+    let up = false;
+    let everUp = false;
+    const word = () => {
+      heard = nowSeen();
+      setSilent(false);
+      liveStreamQuiet(false);
+      if (up) return;
+      up = true;
+      setConn("live");
+      // Up again after being down: whatever passed meanwhile was not seen, so the store reads its engines again.
+      if (everUp) liveDispatch({ kind: "reopened" });
+      everUp = true;
+    };
+    const down = () => {
+      up = false;
+      setConn("reconnecting");
+    };
+    const onEvent = (e: MessageEvent<string>) => {
+      word();
+      const ev = parseStreamEvent(e.type, e.lastEventId, e.data);
+      if (ev) liveDispatch({ kind: "event", event: ev });
+      refreshSoon();
+    };
+    const open = () => {
+      es = new EventSource("/api/stream");
+      es.onerror = down;
+      es.addEventListener("unavailable", down);
+      es.addEventListener("beat", word);
+      es.addEventListener("order", onEvent);
+      es.addEventListener("snapshot", onEvent);
+    };
+    open();
+    const watch = setInterval(() => {
+      if (elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
+      setSilent(true);
+      liveStreamQuiet(true);
+      up = false;
+      es?.close();
+      heard = nowSeen();
+      open();
+    }, 1000);
     // Events refresh at once; the timer refreshes anyway, so a silent stream cannot leave an old page standing.
     const timer = setInterval(go, REFRESH_EVERY_MS);
-    es.onopen = () => setConn("live");
-    es.onerror = () => setConn("reconnecting");
-    es.addEventListener("unavailable", () => setConn("reconnecting"));
-    es.addEventListener("order", onEvent);
-    es.addEventListener("snapshot", onEvent);
     return () => {
       clearInterval(timer);
+      clearInterval(watch);
       if (waiting !== null) clearTimeout(waiting);
+      if (trailing !== null) clearTimeout(trailing);
       landed.current = () => {};
-      es.close();
+      es?.close();
     };
   }, [router]);
 
+  const state = stalled ? "stalled" : silent ? "silent" : conn;
   return (
-    <p className="text-xs" data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined}>
-      <Badge tone={stalled ? "warn" : conn === "live" ? "good" : conn === "connecting" ? "neutral" : "warn"} unknown={!stalled && conn === "connecting"}>
-        {stalled ? "Updates stalled, retrying" : conn === "live" ? "Live updates on" : conn === "connecting" ? "Connecting" : "Updates paused, retrying"}
+    <p className="text-xs" data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
+      <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : "warn"} unknown={state === "connecting"}>
+        {state === "stalled" ? "Updates stalled, retrying" : state === "silent" ? "Updates silent, retrying" : state === "live" ? "Live updates on" : state === "connecting" ? "Connecting" : "Updates paused, retrying"}
       </Badge>
     </p>
   );

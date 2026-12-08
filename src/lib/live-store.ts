@@ -1,0 +1,275 @@
+import type { Ladder } from "./now-state";
+import type { PositionFacts } from "./options-day";
+import type { OrderFacts } from "./types";
+
+export type { OrderFacts };
+
+// The live layer's state, as a pure reducer: an engine's order events of the day and its positions, seeded from the
+// server's draw and kept current from the stream between two draws. Nothing here touches the network or a clock: the
+// browser part (components/client/live-store.tsx) feeds it and carries out the reads it asks for.
+//
+// Orders. The relay hands over each order event's checked fields, so one that follows straight on from the last is
+// put in place. The cursor's order number is the event's id in the api's journal, across all engines: a number that
+// does not follow on (an event the relay dropped, a reconnect that missed some) is a gap, and a gap is never filled by
+// guessing: the engine is read again. A row put in place from the stream stays "unconfirmed" until a read carries it.
+//
+// Positions. They come from the engine's snapshot, and the stream's snapshot event is only a notice (the document it
+// carries has neither the age nor the stale flag the api works out when it is read): the engine is read again through
+// the console (GET /api/live/<engine>).
+//
+// The server is the truth. Every answer of the server (a full draw or one of these reads) replaces what is held when
+// it is newer than what is held; an unconfirmed row survives it only when the answer was asked for before the row
+// arrived and did not reach it, so could not have carried it.
+
+/** One row of an engine's list: the event and its id in the api's journal. */
+export type LiveOrder = OrderFacts & { id: number };
+
+/** Why a read failed: the reason every page words (lib/failure-words.ts) and the api's code, when it sent one. */
+export interface Fail {
+  reason: string;
+  code: string | null;
+}
+
+/** An engine's order events as one server read gave them. */
+export interface OrdersAnswer {
+  /** Today's rows, New York time. Any order. Empty when the read failed. */
+  rows: LiveOrder[];
+  /** Rows the read could not use. */
+  skipped: number;
+  /** True when the read stopped at its cap with older events left unread. */
+  older: boolean;
+  /** How many events the read took in. */
+  read: number;
+  /** The highest id the read saw for this engine, 0 when it saw none: every row at or under it is in `rows` or is not of today. */
+  head: number;
+  /** The time of the newest event the read saw, of any day; null when it saw none. */
+  lastTs: string | null;
+  /** The day the rows are of (New York). */
+  today: string;
+  /** The console's clock when the read was started. */
+  startedAt: number;
+  /** The console's clock when the answer was drawn: the stamp its age is counted from. */
+  stamp: number;
+  fail: Fail | null;
+}
+
+/** One position as the panels draw it: figures worked out by the console's server, with no broker id. */
+export interface PositionView {
+  key: string;
+  symbol: string;
+  occ: string | null;
+  assetClass: string;
+  qty: number;
+  avgPrice: number | null;
+  protectedAtBroker: boolean;
+  /** How many stop orders the snapshot names for it. */
+  stops: number;
+  /** False when the snapshot has no mark field at all for this position. */
+  hasMark: boolean;
+  markAgeS: number | null;
+  facts: PositionFacts;
+  ladder: Ladder | null;
+}
+
+/** An engine's snapshot as one server read gave it. */
+export interface SnapshotAnswer {
+  /** Null when the api holds no snapshot, or the read failed. */
+  view: { ageS: number; stale: boolean; positions: PositionView[] } | null;
+  skipped: number;
+  /** The console's clock when the read was started. */
+  startedAt: number;
+  /** The console's clock when the answer was drawn. */
+  stamp: number;
+  fail: Fail | null;
+}
+
+export interface EngineLive {
+  /** Null for an engine whose page shows no list of order events (only its positions): order events are then not its concern. */
+  orders: OrdersAnswer | null;
+  /** Ids of rows that came from the stream and that no read has carried yet, with the console's clock when the relay sent each. */
+  unconfirmed: Record<number, number>;
+  snapshot: SnapshotAnswer | null;
+  /** The engine has to be read again. */
+  need: boolean;
+  /** A read that was needed failed: what is held may be missing events until the next answer. */
+  behind: boolean;
+}
+
+export interface Cursor {
+  o: number;
+  s: number;
+}
+
+export interface LiveState {
+  /** The cursor of the last event taken from the stream; null before the first. */
+  cursor: Cursor | null;
+  engines: Record<string, EngineLive>;
+  /** The console's clock when its relay sent the newest event the store has taken; 0 before the first. */
+  heard: number;
+  /** The engine being read, if any: one read at a time for the whole store. */
+  reading: string | null;
+  counts: { applied: number; duplicates: number; gaps: number; reads: number };
+}
+
+export const emptyLive = (): LiveState => ({ cursor: null, engines: {}, heard: 0, reading: null, counts: { applied: 0, duplicates: 0, gaps: 0, reads: 0 } });
+
+export type StreamEvent =
+  | { type: "order"; cursor: Cursor; engine: string; seen: number; order: LiveOrder | null }
+  | { type: "snapshot"; cursor: Cursor; seen: number };
+
+export type LiveAction =
+  | { kind: "seed"; engine: string; orders: OrdersAnswer | null; snapshot: SnapshotAnswer }
+  | { kind: "drop"; engine: string }
+  | { kind: "event"; event: StreamEvent }
+  | { kind: "reopened" }
+  | { kind: "read_started"; engine: string }
+  | { kind: "read_done"; engine: string; orders: OrdersAnswer | null; snapshot: SnapshotAnswer }
+  | { kind: "read_failed"; engine: string };
+
+const byId = (a: LiveOrder, b: LiveOrder) => a.id - b.id;
+const blank = (): EngineLive => ({ orders: null, unconfirmed: {}, snapshot: null, need: false, behind: false });
+
+/** A server answer put over what is held, with the unconfirmed rows it could not have carried kept. */
+function takeOrders(e: EngineLive, a: OrdersAnswer): EngineLive {
+  const held = e.orders;
+  // An answer asked for before the one held was: older, so it changes nothing.
+  if (held !== null && a.startedAt < held.startedAt) return e;
+  if (a.fail !== null) return { ...e, orders: a, unconfirmed: {} };
+  const inAnswer = new Set(a.rows.map((r) => r.id));
+  const unconfirmed: Record<number, number> = {};
+  const kept: LiveOrder[] = [];
+  for (const r of held?.rows ?? []) {
+    const seen = e.unconfirmed[r.id];
+    if (seen === undefined || inAnswer.has(r.id)) continue;
+    // The read began before the relay sent this row, and did not reach it: it could not have carried it.
+    if (seen >= a.startedAt && r.id > a.head) {
+      kept.push(r);
+      unconfirmed[r.id] = seen;
+    }
+  }
+  const lastTs = kept.reduce<string | null>((t, r) => (t !== null && t > r.ts ? t : r.ts), a.lastTs);
+  return { ...e, orders: { ...a, rows: [...a.rows, ...kept].sort(byId), lastTs }, unconfirmed };
+}
+
+function takeSnapshot(e: EngineLive, a: SnapshotAnswer): EngineLive {
+  return e.snapshot !== null && a.startedAt < e.snapshot.startedAt ? e : { ...e, snapshot: a };
+}
+
+function every(s: LiveState, f: (e: EngineLive) => EngineLive): LiveState {
+  const engines: Record<string, EngineLive> = {};
+  for (const [name, e] of Object.entries(s.engines)) engines[name] = f(e);
+  return { ...s, engines };
+}
+
+const bump = (s: LiveState, k: keyof LiveState["counts"]): LiveState => ({ ...s, counts: { ...s.counts, [k]: s.counts[k] + 1 } });
+const needAll = (s: LiveState): LiveState => every(s, (e) => (e.need ? e : { ...e, need: true }));
+/**
+ * A read just failed: the engines still waiting for theirs are known to need one and have none, so they are marked
+ * as possibly behind now, not one read's wait at a time. Each is still read in its turn, and its answer clears it.
+ */
+const waitingBehind = (s: LiveState): LiveState => every(s, (e) => (e.need && !e.behind ? { ...e, behind: true } : e));
+/** Every engine whose order events are shown is read again; one that shows only positions has no use for them. */
+const needLists = (s: LiveState): LiveState => every(s, (e) => (e.need || e.orders === null ? e : { ...e, need: true }));
+
+export function liveReducer(s: LiveState, a: LiveAction): LiveState {
+  switch (a.kind) {
+    case "seed": {
+      const known = s.engines[a.engine];
+      const held = known ?? blank();
+      const e = takeSnapshot(a.orders === null ? held : takeOrders(held, a.orders), a.snapshot);
+      // An engine the store did not hold could not be marked by the events that passed while its page was arriving:
+      // if one was sent after this draw's reads began, the draw may not have it, and the engine is read.
+      const missed = known === undefined && s.heard >= Math.min(a.snapshot.startedAt, a.orders?.startedAt ?? Infinity);
+      // A full draw newer than what is held is an answer in full: nothing is "behind" it. The draw already held, put
+      // over the store again (every panel does that at each render), says nothing new and clears nothing.
+      const newer = known === undefined || known.snapshot === null || a.snapshot.startedAt > known.snapshot.startedAt;
+      return { ...s, engines: { ...s.engines, [a.engine]: { ...e, behind: newer ? false : e.behind, need: e.need || missed } } };
+    }
+    case "read_done": {
+      const held = s.engines[a.engine];
+      const reading = s.reading === a.engine ? null : s.reading;
+      if (!held) return { ...s, reading };
+      // A read of this kind that failed takes nothing away: what is held stays, marked as possibly behind.
+      const e = a.orders === null ? { ...held, behind: false } : a.orders.fail !== null ? { ...held, behind: true } : { ...takeOrders(held, a.orders), behind: false };
+      const e2 = a.snapshot.fail !== null && e.snapshot !== null ? { ...e, behind: true } : takeSnapshot(e, a.snapshot);
+      const next = { ...s, reading, engines: { ...s.engines, [a.engine]: e2 } };
+      return e2.behind ? waitingBehind(next) : next;
+    }
+    case "read_failed": {
+      const held = s.engines[a.engine];
+      const reading = s.reading === a.engine ? null : s.reading;
+      return waitingBehind(held ? { ...s, reading, engines: { ...s.engines, [a.engine]: { ...held, behind: true } } } : { ...s, reading });
+    }
+    case "drop": {
+      if (!(a.engine in s.engines)) return s;
+      const engines = { ...s.engines };
+      delete engines[a.engine];
+      return { ...s, engines };
+    }
+    case "reopened":
+      // The stream was down and is up again: whatever passed meanwhile was not seen, so everything is read again.
+      return needAll(s);
+    case "read_started": {
+      const e = s.engines[a.engine];
+      if (!e || s.reading !== null) return s;
+      // What is being read is no longer waiting; an event that arrives during the read marks it again (a trailing read).
+      return { ...bump(s, "reads"), reading: a.engine, engines: { ...s.engines, [a.engine]: { ...e, need: false } } };
+    }
+    case "event": {
+      const ev = a.event;
+      const last = s.cursor;
+      const heard = Math.max(s.heard, ev.seen);
+      if (ev.type === "snapshot") {
+        if (last !== null && ev.cursor.s <= last.s) return bump(s, "duplicates");
+        return needAll({ ...s, heard, cursor: { o: Math.max(last?.o ?? 0, ev.cursor.o), s: ev.cursor.s } });
+      }
+      if (last !== null && ev.cursor.o <= last.o) return bump(s, "duplicates");
+      const next = { ...s, heard, cursor: { o: ev.cursor.o, s: Math.max(last?.s ?? 0, ev.cursor.s) } };
+      // The first event of a stream has nothing to follow on from, and one that skips a number is a gap: both are read.
+      if (last === null || ev.cursor.o !== last.o + 1) return needLists(bump(next, "gaps"));
+      const e = next.engines[ev.engine];
+      if (!e || e.orders === null) return next; // an engine this page does not show, or shows without its order events
+      const mark = (): LiveState => ({ ...next, engines: { ...next.engines, [ev.engine]: { ...e, need: true } } });
+      // It follows on, but its fields did not come with it or there is no list to put it in: the engine is read instead.
+      if (ev.order === null || ev.order.id !== ev.cursor.o || ev.order.engine !== ev.engine) return mark();
+      if (e.orders.fail !== null) return mark();
+      if (ev.order.id <= e.orders.head || e.orders.rows.some((r) => r.id === ev.order!.id)) return bump(next, "duplicates");
+      const placed: EngineLive = {
+        ...e,
+        orders: { ...e.orders, rows: [...e.orders.rows, ev.order].sort(byId), lastTs: e.orders.lastTs !== null && e.orders.lastTs > ev.order.ts ? e.orders.lastTs : ev.order.ts },
+        unconfirmed: { ...e.unconfirmed, [ev.order.id]: ev.seen },
+      };
+      return { ...bump(next, "applied"), engines: { ...next.engines, [ev.engine]: placed } };
+    }
+  }
+}
+
+/** The engine to read now, if any: none while a read is under way. `orders`: whether its order events are wanted with its snapshot. */
+export function nextRead(s: LiveState): { engine: string; orders: boolean } | null {
+  if (s.reading !== null) return null;
+  for (const [engine, e] of Object.entries(s.engines)) if (e.need) return { engine, orders: e.orders !== null };
+  return null;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** One event of the console's own stream (`/api/stream`) as the store takes it, or null when it is not one. */
+export function parseStreamEvent(type: string, lastEventId: string, data: string): StreamEvent | null {
+  const m = /^o(\d{1,15});s(\d{1,15})$/.exec(lastEventId);
+  if (!m) return null;
+  const cursor = { o: Number(m[1]), s: Number(m[2]) };
+  if (type !== "snapshot" && type !== "order") return null;
+  let d: unknown;
+  try {
+    d = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (!isObj(d)) return null;
+  const seen = typeof d.seen === "number" && Number.isFinite(d.seen) ? d.seen : 0;
+  if (type === "snapshot") return { type, cursor, seen };
+  if (typeof d.engine !== "string") return null;
+  const o = d.order;
+  const order = isObj(o) && typeof o.intent_id === "string" && typeof o.event === "string" && typeof o.seq === "number" && typeof o.ts === "string" ? ({ ...(o as OrderFacts), id: cursor.o } as LiveOrder) : null;
+  return { type, cursor, engine: d.engine, seen, order };
+}

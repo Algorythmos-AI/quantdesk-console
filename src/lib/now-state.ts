@@ -2,7 +2,7 @@
 import type { Tone } from "./safety";
 import { intentDay, nyTime } from "./ny";
 import { freshnessOf, isStale } from "./freshness";
-import type { EngineState, OrderEvent, SnapshotRow } from "./types";
+import type { EngineState, OrderEvent, OrderFacts, SnapshotRow } from "./types";
 
 export interface Hero {
   word: string;
@@ -75,7 +75,7 @@ export interface TimelineRow {
   qty: number | null;
 }
 
-export function timeline(events: readonly OrderEvent[], day: string): TimelineRow[] {
+export function timeline(events: readonly OrderFacts[], day: string): TimelineRow[] {
   return events
     .filter((e) => intentDay(e.intent_id) === day)
     .slice()

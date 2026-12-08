@@ -4,7 +4,7 @@ import { relayStream, type DropCounts } from "@/lib/stream-relay";
 
 // The api's live stream, relayed with the console's key (a browser cannot sign). The browser does not get the api's
 // events as they are: each one is read, checked against its contract, the denylist and the account label, and sent on
-// as its type, its cursor and its time only (src/lib/stream-relay.ts). One that does not fit is dropped and counted.
+// as the fields the page draws from (src/lib/stream-relay.ts). One that does not fit is dropped and counted.
 // `Last-Event-ID` is passed on so a reconnect resumes where it left off.
 export const dynamic = "force-dynamic";
 

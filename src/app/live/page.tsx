@@ -1,5 +1,7 @@
 import { Sourced } from "@/components/client/ages";
-import { ArmLimits, ProtectedBadge } from "@/components/desk-parts";
+import { LivePositionRows } from "@/components/client/live-panels";
+import type { Seed } from "@/components/client/live-store";
+import { ArmLimits } from "@/components/desk-parts";
 import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -7,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
+import { snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
 import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
@@ -136,7 +139,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
       ) : !snap ? (
         <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
       ) : (
-        <EnginePanel snap={snap} />
+        <EnginePanel snap={snap} seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.startedAt, stampNow()) }} />
       )}
     </Card>
   );
@@ -161,7 +164,7 @@ function Reconcile({ d }: { d: Desk }) {
   );
 }
 
-function EnginePanel({ snap }: { snap: SnapshotRow }) {
+function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
   const s = snap.state;
   const f = freshnessOf({ ageS: snap.age_s, stale: snap.stale });
   const stale = isStale(f);
@@ -177,32 +180,8 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
         Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced>}
       </p>
 
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Positions</h3>
-        {s.positions.length === 0 ? (
-          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
-        ) : (
-          <ScrollBox label={`${label(s.engine)} positions`}>
-            <table className="w-full min-w-[34rem] text-left text-sm">
-              <thead className="bg-muted text-xs">
-                <tr><th scope="col" className="p-2">Position</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
-              </thead>
-              <tbody>
-                {s.positions.map((p, i) => (
-                  <tr key={`${p.symbol}-${p.occ ?? i}`} className="border-border border-t" data-testid="position-row">
-                    <td className="p-2">{p.symbol}{p.occ ? ` ${p.occ}` : ""}</td>
-                    <td className="p-2 tabular-nums">{num(p.qty)}</td>
-                    <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
-                    <td className="p-2">
-                      <Sourced f={f} stamp={stampNow()}><ProtectedBadge p={p} stale={stale} /></Sourced>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollBox>
-        )}
-      </div>
+      {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
+      <LivePositionRows seed={seed} name={label(s.engine)} />
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>
