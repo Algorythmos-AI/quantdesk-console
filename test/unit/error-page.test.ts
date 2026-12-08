@@ -47,7 +47,9 @@ describe("the last-resort screen, when the frame itself could not be drawn", () 
   });
 
   it("offers no arm, no disarm and no clearing of a kill", () => {
-    const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+    const buttons = [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]!);
+    // Every button is plain words, so none is missed by the pattern above.
+    expect(html.match(/<button/g)).toHaveLength(4);
     expect(buttons).toHaveLength(4);
     for (const b of buttons) expect(b).toMatch(/^(Kill [123] · |Try again$)/);
     expect(html).not.toMatch(/step-up|Clear kill|Close delivery/i);
