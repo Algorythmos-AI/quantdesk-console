@@ -1,4 +1,5 @@
 import { apiOpen } from "@/lib/api";
+import { CURSOR } from "@/lib/cursor";
 import { fromOwnPage } from "@/lib/same-origin";
 import { relayStream, type DropCounts } from "@/lib/stream-relay";
 
@@ -34,7 +35,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   const extra: Record<string, string> = {};
   const last = req.headers.get("last-event-id");
-  if (last && /^o\d{1,18};s\d{1,18}$/.test(last)) extra["last-event-id"] = last;
+  if (last && CURSOR.test(last)) extra["last-event-id"] = last;
   const upstream = await apiOpen("/sse", extra, req.signal);
   if (!upstream || upstream.status !== 200 || !upstream.body) {
     upstream?.body?.cancel().catch(() => undefined);

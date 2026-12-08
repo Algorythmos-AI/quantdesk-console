@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { emit, emitOrders, expect, mockLog, streamQuiet, test } from "./fixtures";
+import { emit, emitOrders, expect, mockLog, streamQuiet, streamRewind, test } from "./fixtures";
 
 // The live layer: an order event, a fill or a change of the positions is on screen within two seconds of reaching the
 // console, in its place, without the page being drawn again. In most of these tests the page's own redraw requests are
@@ -24,6 +24,52 @@ async function open(page: Page, path = "/gap-hunter", engine = "gap_hunter"): Pr
 
 /** From here on no redraw of the page is answered. */
 const holdRedraws = (page: Page) => page.route(/_rsc=/, () => undefined);
+
+/** The page's reads through `/api/live/...`: how many were asked for, and a wait until none has been under way for a moment. */
+function watchReads(page: Page) {
+  const asked: string[] = [];
+  let open_ = 0;
+  let quietSince = Date.now();
+  const mine = (u: string) => new URL(u).pathname.startsWith("/api/live/");
+  const done = (u: string) => {
+    if (!mine(u)) return;
+    open_ -= 1;
+    quietSince = Date.now();
+  };
+  page.on("request", (r) => {
+    if (!mine(r.url())) return;
+    asked.push(new URL(r.url()).pathname + new URL(r.url()).search);
+    open_ += 1;
+  });
+  page.on("requestfinished", (r) => done(r.url()));
+  page.on("requestfailed", (r) => done(r.url()));
+  return {
+    asked,
+    /** The reads the page makes when its stream comes up are over. */
+    settled: async (atLeast = 1) => {
+      await expect.poll(() => asked.length >= atLeast && open_ === 0 && Date.now() - quietSince > 700, { timeout: 15_000 }).toBe(true);
+    },
+  };
+}
+
+// What one draw of each page asks of the api. A change here is a change of what a page reads: make it on purpose.
+const PINNED_READS: Record<string, Record<string, number>> = {
+  "/": { "/control/state": 1, "/deliveries": 1, "/health": 1, "/readiness": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/live": { "/control/state": 1, "/deliveries": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/options": {
+    "/api/edition/…?kind=options": 1,
+    "/api/focus": 1,
+    "/control/state": 1,
+    "/decisions?day=…&engine=options_clone": 1,
+    "/health": 1,
+    "/orders?engine=options_clone&limit=500": 1,
+    "/snapshot/gap_hunter": 1,
+    "/snapshot/options_clone": 1,
+    "/tca?engine=options_clone&limit=30": 1,
+  },
+  "/gap-hunter": { "/control/state": 1, "/health": 1, "/orders?engine=gap_hunter&limit=500": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/calendar": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+};
 
 test.describe("the live layer", () => {
   test("an order event is on screen within two seconds, put in its place: no redraw, no read, and the rows that were there are not drawn again", async ({ page }, info) => {
@@ -227,6 +273,158 @@ test.describe("the live layer", () => {
     }).toPass({ timeout: 20_000 });
   });
 
+  test("a read that failed is tried again by itself, with no new event and no redraw", async ({ page, scenario }) => {
+    const reads = watchReads(page);
+    await page.goto("/live");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await reads.settled();
+    await expect(page.getByTestId("engine-options_clone").getByTestId("position-row")).toHaveCount(0);
+    await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    await holdRedraws(page);
+    await scenario("down");
+    await emit("snapshot");
+    await expect(page.getByTestId("engine-gap_hunter").getByTestId("live-note")).toHaveAttribute("data-late", "");
+    // The api answers again, with a new position. Nothing tells the page: its own next try finds it.
+    const before = reads.asked.length;
+    await scenario("options_trade");
+    await expect(page.getByTestId("engine-options_clone").getByTestId("position-row")).toHaveCount(1, { timeout: 6000 });
+    await expect(page.getByTestId("engine-gap_hunter").getByTestId("live-note")).not.toHaveAttribute("data-late", "", { timeout: 6000 });
+    expect(reads.asked.length).toBeGreaterThan(before);
+  });
+
+  test("a failed read is tried again three times, each after a longer wait, and then left to the page's next draw", async ({ page, scenario }) => {
+    const reads = watchReads(page);
+    await page.goto("/live");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await reads.settled();
+    await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    await holdRedraws(page);
+    await scenario("down");
+    const before = reads.asked.length;
+    await emit("snapshot");
+    // Two engines: the read of each fails, and each is tried again after 1 s, 2 s and 4 s. Then no more.
+    await expect.poll(() => reads.asked.length - before, { timeout: 15_000 }).toBe(8);
+    await page.waitForTimeout(6000);
+    expect(reads.asked.length - before).toBe(8);
+  });
+
+  test("a change made before the stream had said its first word is read when it does", async ({ page, scenario }) => {
+    // The stream is held back: the page is drawn and on screen well before the stream is up.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/stream", async (r) => {
+      await held;
+      await r.continue();
+    });
+    const reads = watchReads(page);
+    await page.goto("/options");
+    await expect(page.getByTestId("positions")).toContainText("Flat: no open contract.");
+    await holdRedraws(page);
+    // The desk changes now: after the draw, and before the stream could tell the page of anything.
+    await scenario("options_trade");
+    expect(reads.asked).toEqual([]);
+    release();
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await expect(page.getByTestId("option-position-row")).toHaveCount(1, { timeout: ON_SCREEN_MS });
+  });
+
+  test("a stream whose numbering went back is not taken as old news for ever: the page reads again and follows it", async ({ page }) => {
+    const n = await open(page);
+    await holdRedraws(page);
+    // The api's journal was put back from a copy: the event this page opened with is gone from it, and its next
+    // events are numbered below what the page has seen.
+    await streamRewind(5500);
+    for (let i = 0; i < 4; i += 1) await emitOrders({ engine: "gap_hunter" });
+    await expect(rows(page)).toHaveCount(n - 1 + 4, { timeout: 5000 });
+    // And the ones after follow on, in place.
+    await emitOrders({ engine: "gap_hunter" });
+    await expect(rows(page)).toHaveCount(n - 1 + 5, { timeout: ON_SCREEN_MS });
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+  });
+
+  test("twenty snapshot events cost a bounded number of reads and no redraw of the page", async ({ page }) => {
+    const reads = watchReads(page);
+    let redraws = 0;
+    // A redraw of this page: not the router looking again at the pages its links lead to.
+    page.on("request", (r) => void (/_rsc=/.test(r.url()) && r.headers()["next-router-prefetch"] === undefined ? (redraws += 1) : null));
+    await page.goto("/live");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await reads.settled();
+    await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    const [reads0, redraws0, gets0] = [reads.asked.length, redraws, (await mockLog()).filter((l) => l.method === "GET").length];
+    const t0 = Date.now();
+    for (let i = 0; i < 20; i += 1) {
+      await emit("snapshot");
+      await page.waitForTimeout(250);
+    }
+    await reads.settled(reads0 + 1);
+    const s = (Date.now() - t0) / 1000;
+    const cost = { reads: reads.asked.length - reads0, redraws: redraws - redraws0, gets: (await mockLog()).filter((l) => l.method === "GET").length - gets0 };
+    console.log(`snapshot-burst-cost live ${JSON.stringify(cost)} in ${s.toFixed(1)} s`);
+    // Two engines, each read at most once per interval of 1.5 s (and once at the end); the page's own timer may draw once.
+    expect(cost.reads).toBeLessThanOrEqual(2 * (Math.ceil(s / 1.5) + 1));
+    expect(cost.redraws).toBeLessThanOrEqual(1);
+  });
+
+  test("on a page with no live rows a snapshot event still redraws the page", async ({ page, scenario }) => {
+    const reads = watchReads(page);
+    await page.goto("/");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await scenario("latched");
+    await emit("snapshot");
+    await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear", { timeout: 5000 });
+    expect(reads.asked).toEqual([]);
+  });
+
+  test("on a page with live rows a snapshot event that changes more than the positions still redraws the page, within seconds", async ({ page, scenario }) => {
+    let redraws = 0;
+    page.on("request", (r) => void (/_rsc=/.test(r.url()) && r.headers()["next-router-prefetch"] === undefined ? (redraws += 1) : null));
+    await page.goto("/live");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    // The page's timed draw has just run: the next one is ten seconds away.
+    await expect.poll(() => redraws, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    await scenario("latched");
+    await emit("snapshot");
+    await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear", { timeout: 4000 });
+  });
+
+  test("a position entered on an earlier day is drawn the same by the page's draw and by a read between draws", async ({ page, scenario }) => {
+    await scenario("overnight");
+    const reads = watchReads(page);
+    await page.goto("/options");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    const row = page.getByTestId("option-position-row");
+    await expect(row).toHaveCount(1);
+    await reads.settled();
+    await expect(row).not.toContainText("entry fill not found");
+    await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
+    await holdRedraws(page);
+    const before = reads.asked.length;
+    await emit("snapshot");
+    await reads.settled(before + 1);
+    await expect(row).not.toContainText("entry fill not found");
+    await expect(row).toContainText(/\d+ (h|d)/);
+  });
+
+  test("the api reads behind one draw of each page are these, and this many", async ({ page }) => {
+    // One draw and nothing else: the document alone, with no script run, no stream and no read from the browser.
+    const draw = async (path: string) => {
+      const before = (await mockLog()).length;
+      const r = await page.request.get(path);
+      expect(r.status()).toBe(200);
+      const paths = (await mockLog()).slice(before).filter((l) => l.method === "GET").map((l) => l.path.replace(/(since|date|day|session)=[^&]*/g, "$1=…").replace(/\d{4}-\d{2}-\d{2}/g, "…"));
+      const counts: Record<string, number> = {};
+      for (const p of paths) counts[p] = (counts[p] ?? 0) + 1;
+      return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
+    };
+    const got: Record<string, Record<string, number>> = {};
+    for (const path of ["/", "/live", "/options", "/gap-hunter", "/calendar"]) got[path] = await draw(path);
+    expect(got).toEqual(PINNED_READS);
+  });
+
   test("what the browser is handed for the live layer holds no broker id, no account label and no raw text; and only the console's own pages may ask", async ({ page, scenario }) => {
     await scenario("options_trade");
     // The mock api marks the broker's order id of every emitted event.
@@ -235,7 +433,7 @@ test.describe("the live layer", () => {
     const kept = ["e2e-stream-mark-7c1e", "b-ostop", "b-stop-1", "broker_order_id", "stop_order_ids", "broker_status", "account_ref", "live-main"];
     const handed: Record<string, string> = {};
     for (const path of ["/api/live/options_clone", "/api/live/gap_hunter", "/api/live/gap_hunter?part=snapshot"]) {
-      const r = await page.request.get(path);
+      const r = await page.request.get(path, { headers: { "sec-fetch-site": "same-origin" } });
       expect(r.status()).toBe(200);
       expect(r.headers()["cache-control"]).toBe("no-store");
       handed[path] = await r.text();
@@ -257,9 +455,26 @@ test.describe("the live layer", () => {
     const cross = await page.request.get("/api/live/gap_hunter", { headers: { "sec-fetch-site": "cross-site" } });
     expect(cross.status()).toBe(403);
     expect(await cross.json()).toMatchObject({ error: "CROSS_SITE" });
-    expect((await page.request.get("/api/live/gap_hunter", { headers: { "sec-fetch-site": "same-site" } })).status()).toBe(403);
+    const own = new URL(page.url()).origin;
+    const refused: Record<string, Record<string, string>> = {
+      "a sister site": { "sec-fetch-site": "same-site" },
+      "typed into the address bar": { "sec-fetch-site": "none" },
+      "no word from the browser and another origin": { origin: "https://evil.example" },
+      "no word from the browser and a page elsewhere": { referer: "https://evil.example/x" },
+      "the browser's word wins over the origin": { "sec-fetch-site": "cross-site", origin: own },
+      "nothing at all": {},
+    };
+    const logged = (await mockLog()).length;
+    for (const [name, headers] of Object.entries(refused)) expect((await page.request.get("/api/live/gap_hunter", { headers })).status(), name).toBe(403);
+    expect((await mockLog()).length, "nothing is asked of the api for a request that is refused").toBe(logged);
+    const let_in: Record<string, Record<string, string>> = {
+      "the console's own page": { "sec-fetch-site": "same-origin" },
+      "no word from the browser, the console's own origin": { origin: own },
+      "no word from the browser, a page of the console": { referer: `${own}/live` },
+    };
+    for (const [name, headers] of Object.entries(let_in)) expect((await page.request.get("/api/live/gap_hunter", { headers })).status(), name).toBe(200);
     const before = (await mockLog()).length;
-    for (const name of ["Gap_Hunter", "g", "gap-hunter", "gap_hunter%2F..%2Fx", "a".repeat(40)]) expect((await page.request.get(`/api/live/${name}`)).status(), name).toBe(404);
+    for (const name of ["Gap_Hunter", "g", "gap-hunter", "gap_hunter%2F..%2Fx", "a".repeat(40)]) expect((await page.request.get(`/api/live/${name}`, { headers: { "sec-fetch-site": "same-origin" } })).status(), name).toBe(404);
     // A name that is not an engine's is refused before anything is asked of the api.
     expect((await mockLog()).filter((l) => l.path.includes("Gap_Hunter") || l.path.includes("gap-hunter")).length).toBe(0);
     expect(before).toBeGreaterThan(0);

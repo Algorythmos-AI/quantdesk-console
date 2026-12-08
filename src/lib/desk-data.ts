@@ -9,6 +9,8 @@ export { KNOWN_ENGINES };
 export interface Desk {
   /** The console's clock when these reads were started. */
   startedAt: number;
+  /** The console's clock when the snapshots were asked for: after the control state, which names the engines, was in. */
+  snapshotsStartedAt: number;
   now: Date;
   control: ApiResult<ControlState>;
   engines: string[];
@@ -20,10 +22,11 @@ export async function loadDesk(): Promise<Desk> {
   const startedAt = Date.now();
   const [control, health] = await Promise.all([readControlState(), readHealth()]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
+  const snapshotsStartedAt = Date.now();
   const snaps = await Promise.all(engines.map((e) => readSnapshot(e)));
   const snapshots: Desk["snapshots"] = {};
   engines.forEach((e, i) => (snapshots[e] = snaps[i]!));
-  return { startedAt, now: new Date(), control, engines, snapshots, health };
+  return { startedAt, snapshotsStartedAt, now: new Date(), control, engines, snapshots, health };
 }
 
 export { failureWords } from "./failure-words";

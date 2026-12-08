@@ -1,3 +1,4 @@
+import { CURSOR } from "./cursor";
 import { findDenied } from "./denylist";
 import { isAccountRef, isOrderEvent, isSnapshotDoc } from "./schemas";
 
@@ -148,7 +149,6 @@ const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, no
   },
 };
 
-const CURSOR = /^o(\d{1,18});s(\d{1,18})$/;
 
 /** One event of the api's, as the browser gets it: a frame built here from checked values, or the reason it is dropped. */
 export function trimEvent(raw: { id: string | null; event: string | null; data: string }, now: number = Date.now()): { ok: true; frame: string } | { ok: false; why: DropReason } {
@@ -179,9 +179,14 @@ export function trimEvent(raw: { id: string | null; event: string | null; data: 
 /**
  * What the relay sends for each comment of the api's (its first line and its keep-alives): this console's own event,
  * never the api's text. It is an event and not a comment so that the page can hear it: a stream that is open and says
- * nothing is not up (components/client/live-link.tsx).
+ * nothing is not up (components/client/live-link.tsx). It carries the console's clock, as every event does, so the
+ * page knows which of its draws were read before the stream was up.
+ *
+ * A dropped event sends one too, at most once every DROP_BEAT_EVERY_MS: the api did say something, and a run of
+ * events that are all dropped must not read as a stream that has gone silent.
  */
-export const BEAT = "event: beat\ndata: {}\n\n";
+export const beat = (now: number): string => `event: beat\ndata: {"seen":${now}}\n\n`;
+export const DROP_BEAT_EVERY_MS = 1000;
 
 /**
  * The api's stream as the browser gets it. It reads from the api only when the browser has taken what was sent (so a
@@ -196,9 +201,17 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
   const encoder = new TextEncoder();
   const counts = noDrops();
   let ended = false;
+  let dropBeatAt = -Infinity;
   const dropped = (why: DropReason, n = 1) => {
     counts[why] += n;
     onDrop?.(counts, false);
+  };
+  /** The beat a drop is owed, or null when one was sent within the last second. */
+  const dropBeat = (): string | null => {
+    const t = now();
+    if (t - dropBeatAt < DROP_BEAT_EVERY_MS) return null;
+    dropBeatAt = t;
+    return beat(t);
   };
   const end = () => {
     if (ended) return;
@@ -226,7 +239,7 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           let sent = false;
           for (const item of parser.push(decoder.decode(chunk.value, { stream: true }))) {
             if (item.kind === "comment") {
-              controller.enqueue(encoder.encode(BEAT));
+              controller.enqueue(encoder.encode(beat(now())));
               sent = true;
               continue;
             }
@@ -234,9 +247,23 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
             if (r.ok) {
               controller.enqueue(encoder.encode(r.frame));
               sent = true;
-            } else dropped(r.why);
+              continue;
+            }
+            dropped(r.why);
+            const b = dropBeat();
+            if (b !== null) {
+              controller.enqueue(encoder.encode(b));
+              sent = true;
+            }
           }
-          if (parser.oversized > before) dropped("oversized", parser.oversized - before);
+          if (parser.oversized > before) {
+            dropped("oversized", parser.oversized - before);
+            const b = dropBeat();
+            if (b !== null) {
+              controller.enqueue(encoder.encode(b));
+              sent = true;
+            }
+          }
           if (sent) return;
         }
       },

@@ -139,7 +139,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
       ) : !snap ? (
         <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
       ) : (
-        <EnginePanel snap={snap} seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.startedAt, stampNow()) }} />
+        <EnginePanel snap={snap} seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} />
       )}
     </Card>
   );

@@ -66,7 +66,7 @@ async function dayOf(desk: Promise<Desk>, ordersRead: Promise<StartedOrders>): P
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   const nowMs = d.now.getTime();
   const today = nyDate(nowMs);
-  const seed = { engine: ENGINE, orders: ordersAnswer(orders, startedAt, stampNow(), today), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, d.startedAt, stampNow()) };
+  const seed = { engine: ENGINE, orders: ordersAnswer(orders, startedAt, stampNow(), today), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, d.snapshotsStartedAt, stampNow()) };
   return { d, orders, snap, f, stale: isStale(f), nowMs, today, seed };
 }
 

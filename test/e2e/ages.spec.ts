@@ -285,7 +285,8 @@ test.describe("an api that answers slowly", () => {
           w.__pending = Math.max(w.__pending, document.querySelectorAll("[data-pending]").length);
         }).observe(document, { childList: true, subtree: true });
       });
-      await emit();
+      // An order event: on a page with live rows a snapshot event is a read of the engine and asks for no redraw.
+      await emit(path === "/" ? "snapshot" : "order");
       await expect(page.getByTestId("live-link")).toHaveAttribute("data-refreshing", "");
       await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "", { timeout: 15_000 });
       expect(await page.evaluate(() => (window as unknown as { __pending: number }).__pending)).toBe(0);

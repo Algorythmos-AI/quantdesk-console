@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -188,16 +188,17 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
-  if (scenario === "options_trade" || scenario === "old_mark") {
+  if (scenario === "options_trade" || scenario === "old_mark" || scenario === "overnight") {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
+    // "overnight": the same contract, entered two days ago, with more than a page of events since (below).
     const now2 = Date.now();
-    const id = intentId("options_clone", now2, 0x77);
+    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : now2 - 30 * 60_000;
+    const id = intentId("options_clone", at, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
     st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"], mark_price: 1.4, mark_at: iso(now2 - (scenario === "old_mark" ? 300_000 : 4000)) }];
     st.entries_off_codes = ["ENTITLEMENT_LOST"];
     st.working_orders = [{ client_order_id: `${id}-p1`, broker_order_id: "b-ostop", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 0.8, broker_status: "new" }];
-    const at = now2 - 30 * 60_000;
     const ev = (seq: number, o: Record<string, unknown>) => orderEvent("options_clone", at + seq * 1000, 900 + seq, 0x77, { intent_id: id, ...o });
     const add = [
       ev(1, { event: "intent_received", client_order_id: null }),
@@ -207,6 +208,14 @@ function view(): Fixtures {
       ev(5, { event: "protected", client_order_id: `${id}-p1`, broker_order_id: "b-ostop" }),
     ];
     f.orders.unshift(...add.reverse().map((event, i) => ({ id: 5000 - i, event })));
+    if (scenario === "overnight") {
+      // Newest first: three events of today, then 550 of yesterday, then the entry above. So the first page of 500
+      // reaches back before today and does not reach the entry fill; the second page does.
+      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", now2 - (i + 1) * 60_000, 30_000 - i, 0x78, {}) }));
+      const filler = Array.from({ length: 550 }, (_, i) => ({ id: -1, event: orderEvent("options_clone", now2 - 86_400_000 - i * 1000, 20_000 - i, 0x79, {}) }));
+      f.orders.unshift(...late, ...filler);
+      f.orders.forEach((o, i) => (o.id = f.orders.length - i));
+    }
   }
   if (scenario === "first_live") {
     // What production looked like on the day of the audit: the clone alone in control, not armed, nothing sent yet.
@@ -331,6 +340,15 @@ const server = createServer((req, res) => {
       return send(res, 200, { clients: sseClients.size, cursor });
     }
     if (path === "/__stream") {
+      // `rewind=n`: the stream's cursor goes back to n, as after the api's journal was put back from a copy.
+      const rewind = url.searchParams.get("rewind");
+      if (rewind !== null) {
+        cursor.o = Number(rewind);
+        cursor.s = 0;
+        // The copy holds nothing journalled after it was taken.
+        fx.orders = fx.orders.filter((o) => o.id <= cursor.o);
+        return send(res, 200, { cursor });
+      }
       quiet = url.searchParams.get("quiet") === "1";
       return send(res, 200, { quiet });
     }

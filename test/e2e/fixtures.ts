@@ -65,6 +65,13 @@ export async function streamQuiet(on: boolean): Promise<void> {
   await ctx.dispose();
 }
 
+/** Puts the mock api's stream cursor back to `to`: the next event it writes is numbered from there. */
+export async function streamRewind(to: number): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.get(`${API}/__stream?rewind=${to}`);
+  await ctx.dispose();
+}
+
 export async function mockLog(): Promise<{ method: string; path: string; headers: Record<string, string>; body: string }[]> {
   const ctx = await pwRequest.newContext();
   const r = await ctx.get(`${API}/__log`);

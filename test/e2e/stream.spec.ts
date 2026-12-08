@@ -87,7 +87,7 @@ test.describe("the relayed event stream", () => {
     expect(text).not.toContain(MARK);
     expect(text).not.toMatch(/headlines|subject|98765/);
     // Every line is one this console writes: its beat, a cursor, a known type, or the time and this console's clock alone.
-    for (const line of text.split("\n")) expect(line).toMatch(/^(|id: o\d+;s\d+|event: (snapshot|beat)|data: \{\}|data: \{"at":"[0-9T:.Z-]+","seen":\d+\})$/);
+    for (const line of text.split("\n")) expect(line).toMatch(/^(|id: o\d+;s\d+|event: (snapshot|beat)|data: \{"seen":\d+\}|data: \{"at":"[0-9T:.Z-]+","seen":\d+\})$/);
     expect(text.match(/event: snapshot/g)).toHaveLength(1);
     expect(text).not.toMatch(/event: order/);
   });

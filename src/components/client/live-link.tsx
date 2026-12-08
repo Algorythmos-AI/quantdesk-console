@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { elapsedS, type Seen } from "@/lib/freshness";
 import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
-import { liveDispatch, liveStreamQuiet } from "./live-store";
+import { liveDispatch, liveHolds, liveStreamQuiet, onLiveRestChanged } from "./live-store";
 import { drawArriving, drawLanded, navPending } from "./pending";
 
 type Conn = "connecting" | "live" | "reconnecting";
@@ -39,9 +39,10 @@ const awakeMs = (then: Seen): number => {
 /**
  * The live updates: an EventSource on the console's own `/api/stream`, which relays the api's `/sse` with the
  * console's key. Each event is handed to the page's live store (live-store.tsx), which puts an order event in its
- * place and reads an engine again when it must; and each event refreshes the server-rendered page, for everything the
- * store does not hold (never more than every two seconds, and always once after the last event of a burst). A timer
- * refreshes the page every ten seconds whatever the stream does. The badge says whether the stream is up; a page never
+ * place and reads an engine again when it must. An order event also refreshes the server-rendered page, for everything
+ * the store does not hold (never more than every two seconds, and always once after the last event of a burst); a
+ * snapshot event does so only on a page with no live rows, since on the others the store's read is what it costs. A
+ * timer refreshes the page every ten seconds whatever the stream does. The badge says whether the stream is up; a page never
  * claims to be live while this says otherwise.
  *
  * Up means heard from. The relay answers 200 even when it cannot reach the api, so an open connection says nothing:
@@ -123,37 +124,53 @@ export function LiveLink() {
     // When the stream last said anything, or when it was last opened if it has said nothing since.
     let heard = nowSeen();
     let up = false;
-    let everUp = false;
-    const word = () => {
+    /** `seen`: the console's clock in the word (every beat and event of the relay carries it). */
+    const word = (seen: number) => {
       heard = nowSeen();
       setSilent(false);
       liveStreamQuiet(false);
       if (up) return;
       up = true;
       setConn("live");
-      // Up again after being down: whatever passed meanwhile was not seen, so the store reads its engines again.
-      if (everUp) liveDispatch({ kind: "reopened" });
-      everUp = true;
+      // The first word, or the first after being down: whatever passed before it was told to no one, so the store
+      // reads its engines, and those drawn before this word whose panels are still arriving.
+      liveDispatch({ kind: "up", seen });
+    };
+    const seenOf = (data: string): number => {
+      try {
+        const d: unknown = JSON.parse(data);
+        const seen = typeof d === "object" && d !== null ? (d as { seen?: unknown }).seen : undefined;
+        return typeof seen === "number" && Number.isFinite(seen) ? seen : 0;
+      } catch {
+        return 0;
+      }
     };
     const down = () => {
       up = false;
       setConn("reconnecting");
     };
     const onEvent = (e: MessageEvent<string>) => {
-      word();
       const ev = parseStreamEvent(e.type, e.lastEventId, e.data);
+      word(ev ? ev.seen : seenOf(e.data));
       if (ev) liveDispatch({ kind: "event", event: ev });
+      // One way of catching up per event, not two. A snapshot event on a page with live rows is the store's: it
+      // reads the engines again, and the page is drawn only if that read shows a change outside the positions
+      // (onLiveRestChanged, below); otherwise the rest of the page follows with its next timed draw. Every other event (an
+      // order event, which the store puts in place without a read; anything on a page with no live rows) is the
+      // page's: one refresh, after the last of a burst.
+      if (ev !== null && ev.type === "snapshot" && liveHolds()) return;
       refreshSoon();
     };
     const open = () => {
       es = new EventSource("/api/stream");
       es.onerror = down;
       es.addEventListener("unavailable", down);
-      es.addEventListener("beat", word);
+      es.addEventListener("beat", (e) => word(seenOf((e as MessageEvent<string>).data)));
       es.addEventListener("order", onEvent);
       es.addEventListener("snapshot", onEvent);
     };
     open();
+    onLiveRestChanged(refreshSoon);
     const watch = setInterval(() => {
       if (elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
       setSilent(true);
@@ -171,6 +188,7 @@ export function LiveLink() {
       if (waiting !== null) clearTimeout(waiting);
       if (trailing !== null) clearTimeout(trailing);
       landed.current = () => {};
+      onLiveRestChanged(null);
       es?.close();
     };
   }, [router]);

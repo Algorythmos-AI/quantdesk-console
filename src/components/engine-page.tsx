@@ -23,7 +23,10 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
   const [d, { orders, startedAt }] = await Promise.all([desk, ordersRead]);
   // An engine the control state does not list is not in the desk's reads: ask for its snapshot directly, so "none" is
   // the api's answer and never an assumption.
-  const r = d.snapshots[engine] ?? (await readSnapshot(engine));
+  const listed = d.snapshots[engine];
+  // Each read is placed by when it was itself begun (lib/live-store.ts): the desk's snapshots, or this one.
+  const snapStartedAt = listed ? d.snapshotsStartedAt : Date.now();
+  const r = listed ?? (await readSnapshot(engine));
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
   const killRoot = d.control.ok ? d.control.data.kill.root.state !== null || d.control.data.kill.root.unreadable : null;
   const ef = d.control.ok ? d.control.data.kill.engines[engine] : undefined;
@@ -33,7 +36,7 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
   // What the panels that are kept current between two draws start from (client/live-panels.tsx): one object, so the
   // page carries it once however many panels read it.
   const nowMs = d.now.getTime();
-  const seed = { engine, orders: ordersAnswer(orders, startedAt, stampNow(), nyDate(nowMs)), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, d.startedAt, stampNow()) };
+  const seed = { engine, orders: ordersAnswer(orders, startedAt, stampNow(), nyDate(nowMs)), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, snapStartedAt, stampNow()) };
   const dormant =
     nextPhase !== undefined &&
     d.control.ok &&

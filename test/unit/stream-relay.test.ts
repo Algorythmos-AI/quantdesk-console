@@ -196,9 +196,26 @@ describe("the relayed stream", () => {
     );
     expect(ends.filter((e) => e)).toHaveLength(1);
     expect(ends.at(-1)).toBe(true);
-    expect(out).toBe(`event: beat\ndata: {}\n\nid: o5;s1\nevent: order\ndata: ${sent()}\n\nid: o6;s4\nevent: snapshot\ndata: {"at":"${at}","seen":${SEEN}}\n\n`);
+    // The api's first line is a beat; the first dropped event is one too (the others follow within the second).
+    const beat = `event: beat\ndata: {"seen":${SEEN}}\n\n`;
+    expect(out).toBe(`${beat}id: o5;s1\nevent: order\ndata: ${sent()}\n\n${beat}id: o6;s4\nevent: snapshot\ndata: {"at":"${at}","seen":${SEEN}}\n\n`);
     expect(out).not.toMatch(/never|9999|resume|weird|retry/);
     expect(drops.at(-1)).toMatchObject({ denied: 1, account_ref: 1, unknown_type: 1 });
+  });
+  it("a run of dropped events still says the stream is up: a beat for the first, and then at most one a second", async () => {
+    const bad = (n: number) => frame(`o${n};s1`, "order", order({ headlines: ["never"] }));
+    let clock = 10_000;
+    const out = await readAll(relayStream(upstreamOf([bad(6), bad(7), bad(8), bad(9), bad(10)]), undefined, () => (clock += 200)));
+    // The relay reads its clock twice for a dropped event. Five drops, 400 ms apart: the first, and the ones a full second after the beat before.
+    const beats = [...out.matchAll(/event: beat\ndata: \{"seen":(\d+)\}\n\n/g)].map((m) => Number(m[1]));
+    expect(beats.length).toBe(2);
+    expect(beats[1]! - beats[0]!).toBeGreaterThanOrEqual(1000);
+    expect(out.replace(/event: beat\ndata: \{"seen":\d+\}\n\n/g, "")).toBe("");
+  });
+  it("reads the cursor by the one pattern the browser reads it with: fifteen digits, no more", () => {
+    const raw = (id: string, event: string, doc: unknown) => ({ kind: "event" as const, id, event, data: JSON.stringify(doc) });
+    expect(trimEvent(raw("o123456789012345;s1", "snapshot", snapshot()), SEEN).ok).toBe(true);
+    expect(trimEvent(raw("o1234567890123456;s1", "snapshot", snapshot()), SEEN)).toMatchObject({ ok: false });
   });
   it("reads a multi-byte character cut across two chunks", async () => {
     const bytes = enc.encode(frame("o5;s1", "order", order({ raw: JSON.stringify({ note: "é–ok" }) })));
@@ -238,7 +255,7 @@ describe("the relayed stream", () => {
   it("counts an oversized event as dropped", async () => {
     const drops: DropCounts[] = [];
     const out = await readAll(relayStream(upstreamOf([`id: o1;s1\nevent: order\ndata: ${"x".repeat(MAX_EVENT_CHARS + 1)}\n\n`, good]), (d) => drops.push({ ...d }), () => SEEN));
-    expect(out).toBe(`id: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
+    expect(out).toBe(`event: beat\ndata: {"seen":${SEEN}}\n\nid: o5;s1\nevent: order\ndata: ${sent()}\n\n`);
     expect(drops.at(-1)).toMatchObject({ oversized: 1 });
   });
 });

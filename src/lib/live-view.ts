@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ApiResult } from "./api";
 import { markAgeAt } from "./freshness";
 import type { Fail, LiveOrder, OrdersAnswer, PositionView, SnapshotAnswer } from "./live-store";
@@ -48,12 +49,64 @@ export function ordersAnswer(r: OrdersRead, startedAt: number, stamp: number, to
   };
 }
 
+/**
+ * One engine's order events and snapshot, read now: what a read between two draws answers (GET /api/live/<engine>).
+ * `read.orders` reads the order events back to the start of the New York day it is given, or as far back as a page's
+ * own draw reads them when it is given none; null when the page shows no order events, and the snapshot is then read
+ * alone.
+ *
+ * Today's events are enough for the list, and for a position entered today. A position whose entry fill is not in
+ * them was entered on an earlier day: the events are then read as far back as a draw reads them, so this read and
+ * the draw say the same of it. (`wide`: read that far from the start, as a draw does.)
+ *
+ * Each answer is stamped with the start of these reads. Never throws: a read that fails is a value.
+ */
+export async function liveAnswer(
+  read: { orders: ((since?: string) => Promise<OrdersRead>) | null; snapshot: () => Promise<SnapshotRead> },
+  today: string,
+  clock: () => number,
+  opts: { wide?: boolean } = {},
+): Promise<{ orders: OrdersAnswer | null; snapshot: SnapshotAnswer }> {
+  const startedAt = clock();
+  if (read.orders === null) {
+    const snap = await read.snapshot();
+    const now = clock();
+    return { orders: null, snapshot: snapshotAnswer(snap, [], now, startedAt, now) };
+  }
+  const [first, snap] = await Promise.all([read.orders(opts.wide ? undefined : today), read.snapshot()]);
+  let orders = first;
+  let now = clock();
+  let snapshot = snapshotAnswer(snap, orders.ok ? orders.data.rows : [], now, startedAt, now);
+  if (!opts.wide && orders.ok && snapshot.view !== null && snapshot.view.positions.some((p) => p.facts.inTradeS === null)) {
+    const wider = await read.orders(undefined);
+    if (wider.ok) {
+      orders = wider;
+      now = clock();
+      snapshot = snapshotAnswer(snap, wider.data.rows, now, startedAt, now);
+    }
+  }
+  return { orders: ordersAnswer(orders, startedAt, now, today), snapshot };
+}
+
+/**
+ * What the snapshot says of the engine outside its positions, as a short mark the browser can only compare. The live
+ * layer keeps the positions current by itself; the rest is drawn by the page, so a read whose mark differs from the
+ * one before it is a reason to draw the page again. Not in it: figures that move with every mark (gross exposure),
+ * the health and service-level figures, and any broker id.
+ */
+function restMark(row: SnapshotRow): string {
+  const s = row.state;
+  const orders = s.working_orders.map((w) => [w.client_order_id, w.kind, w.side, w.type, w.qty, w.limit_price, w.stop_price, w.broker_status]);
+  const said = [row.stale, s.armed, s.kill_state, s.budget_usd, s.used_usd, s.left_usd, s.latches, s.entries_off_codes ?? null, s.disarmed_codes ?? null, orders, row.account.brokerPositionCount];
+  return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
+}
+
 /** `events`: the engine's order events as read (they tie a position to the intent that entered it); `nowMs`: the console's clock. */
 export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly OrderEvent[], nowMs: number, startedAt: number, stamp: number): SnapshotAnswer {
-  if (r === undefined) return { view: null, skipped: 0, startedAt, stamp, fail: null };
-  if (!r.ok) return { view: null, skipped: 0, startedAt, stamp, fail: failOf(r) };
+  if (r === undefined) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: null };
+  if (!r.ok) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: failOf(r) };
   const row = r.data.rows[0] ?? null;
-  if (row === null) return { view: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  if (row === null) return { view: null, rest: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
   const positions: PositionView[] = row.state.positions.map((p, i) => {
     const facts = positionFacts(row.state, i, events, nowMs);
     return {
@@ -72,5 +125,5 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
       ladder: ladder(row.state, i),
     };
   });
-  return { view: { ageS: row.age_s, stale: row.stale, positions }, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  return { view: { ageS: row.age_s, stale: row.stale, positions }, rest: restMark(row), skipped: r.data.skipped, startedAt, stamp, fail: null };
 }

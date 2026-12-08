@@ -30,9 +30,10 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 - `/api/stream` relays the api's `/sse` with the console's key. The browser does not get the api's events as they are: each is
   checked against its contract, the denylist and the account label, and sent on cut down (`src/lib/stream-relay.ts`): a snapshot
   event as its type, its cursor, its time and the console's clock when it was relayed; an order event with the few fields the page draws a row from as well (no broker
-  id, no account label, no raw text). One that does not fit is dropped and counted. Each comment of the api's stream is sent on
-  as the console's own `beat` event, so the browser can tell a stream that is up from one that says nothing. The stream is given only to the console's own pages
-  (`src/lib/same-origin.ts`), and an api that takes the connection and does not begin its answer within five seconds is
+  id, no account label, no raw text). One that does not fit is dropped and counted, and the browser is sent a `beat` for it,
+  at most one a second. Each comment of the api's stream is sent on as the console's own `beat` event too, so the browser can
+  tell a stream that is up from one that says nothing. The stream and `/api/live/<engine>` are given only to the console's
+  own pages (`src/lib/same-origin.ts`; anything else gets 403), and an api that takes the connection and does not begin its answer within five seconds is
   treated as one that is down. `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 - Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
@@ -58,9 +59,20 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 - Between two draws, an engine's order events of today, its fills and its positions are kept current in the browser by one
   store (`src/lib/live-store.ts` holds the rules, `src/components/client/live-store.tsx` the state). An order event is put in
   its place from the event itself; a change of the snapshot, a gap in the stream's cursor or a stream that came back is never
-  guessed: the engine is read again through `/api/live/<engine>` (`src/lib/live-read.ts`), one read at a time. Every full draw
-  is put over what the store holds. A burst of events is one update of the page. A read that fails takes nothing off the page:
-  the rows stay, dimmed and marked "Late". When the stream has said nothing for 45 s the header says "Updates silent,
+  guessed: the engine is read again through `/api/live/<engine>` (`src/lib/live-read.ts`), one read at a time and an engine
+  at most once every 1.5 s. That read and a draw use the same rules (`src/lib/live-view.ts`): today's events, and the
+  wider window when a held position was entered before today. Every full draw is put over what the store holds, each part
+  placed by when its own read began. A burst of events is one update of the page.
+- What costs what: on a page with live rows a snapshot event is one read per shown engine, and the page is drawn again
+  only when that read shows a change outside the positions (a latch, a budget, a working order, the codes, a stale
+  snapshot: `restMark` in `src/lib/live-view.ts`); otherwise the rest of the page follows the ten-second draw; an order event is put in place and the page is drawn once after the burst; on a page
+  with no live rows every event draws the page once after the burst.
+- When the stream says its first word, and each time it comes back, every shown engine is read once: what changed while
+  nothing was listening is not waited for. Events numbered at or below the last one are taken as repeats; three in a row, or
+  one far below, are taken as a stream that started over, which is followed from there with every engine read again.
+- A read between two draws that fails takes nothing off the page: the rows stay, dimmed and marked "Late", and the read is
+  tried again after 1 s, 2 s and 4 s, then left to the next draw. A full draw whose own read failed is the server's answer
+  and replaces the rows with why it failed, in words. When the stream has said nothing for 45 s the header says "Updates silent,
   retrying", the rows are marked late and the stream is opened again.
 - An engine's order events are read 500 at a time, up to three pages for a draw; when older ones of today were not reached
   the page says so (`src/lib/reads.ts`).
