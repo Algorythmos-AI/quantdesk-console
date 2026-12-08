@@ -94,10 +94,3 @@ export function subscribeEvery(ms: number): (onChange: () => void) => () => void
   subscribers.set(ms, subscribe);
   return subscribe;
 }
-
-/** For the tests: how many timers run now (one per interval with readers). */
-export function runningTickers(): number {
-  let n = 0;
-  for (const t of tickers.values()) if (t.lead !== null || t.every !== null) n++;
-  return n;
-}

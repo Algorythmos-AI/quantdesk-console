@@ -29,6 +29,9 @@ describe("freshness", () => {
   });
   it("describes an age", () => {
     expect(describeAge(null)).toBe("not sent");
+    expect(describeAge(-1)).toBe("age not known");
+    expect(describeAge(Number.NaN)).toBe("age not known");
+    expect(describeAge(0)).toBe("just now");
     expect(describeAge(30)).toBe("30 s ago");
     expect(describeAge(125)).toBe("2 min ago");
   });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runningTickers, subscribeEvery, tickAll } from "@/components/client/use-now";
+import { subscribeEvery, tickAll } from "@/components/client/use-now";
 import { elapsedS } from "@/lib/freshness";
 
 describe("the shared clock", () => {
@@ -16,7 +16,7 @@ describe("the shared clock", () => {
     const b = vi.fn();
     const c = vi.fn();
     const offs = [a, b, c].map((fn) => subscribeEvery(1000)(fn));
-    expect(runningTickers()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
     expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(750);
     expect([a, b, c].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
@@ -46,15 +46,15 @@ describe("the shared clock", () => {
     const offA = subscribeEvery(1000)(a);
     const offB = subscribeEvery(1000)(b);
     offA();
-    expect(runningTickers()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
     offB();
-    expect(runningTickers()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(5000);
     expect(a).not.toHaveBeenCalled();
     expect(b).not.toHaveBeenCalled();
     const offC = subscribeEvery(1000)(a);
-    expect(runningTickers()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
     offC();
   });
 
@@ -78,7 +78,7 @@ describe("the shared clock's edges", () => {
     const off: { fn: () => void } = { fn: () => undefined };
     off.fn = subscribeEvery(1000)(() => off.fn());
     vi.advanceTimersByTime(750);
-    expect(runningTickers()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 

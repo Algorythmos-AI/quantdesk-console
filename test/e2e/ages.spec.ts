@@ -402,6 +402,54 @@ test.describe("an api that does not answer", () => {
   });
 });
 
+test.describe("a refresh that gets no answer", () => {
+  test("is given up on: the header says updates are stalled, and the refreshes resume by themselves", async ({ page }) => {
+    test.setTimeout(120_000);
+    const controlReads = async () => (await mockLog()).filter((r) => r.method === "GET" && r.path === "/control/state").length;
+    await page.goto("/live");
+    const link = page.getByTestId("live-link");
+    await expect(link).toContainText("Live updates on");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    // Exactly one refresh of the page is held and never answered; every other request is answered.
+    let held = 0;
+    let after = 0;
+    await page.route("**/*", async (route) => {
+      const h = route.request().headers();
+      if (h["rsc"] === "1" && !h["next-router-prefetch"] && !h["next-router-segment-prefetch"]) {
+        if (held === 0) {
+          held += 1;
+          return;
+        }
+        after += 1;
+        // The first refresh after the held one is answered, three seconds late: long enough to read the header.
+        if (after === 1) await new Promise((done) => setTimeout(done, 3000));
+      }
+      await route.fallback();
+    });
+    await emit();
+    await expect.poll(() => held, { timeout: 15_000 }).toBe(1);
+    await expect(link).toHaveAttribute("data-refreshing", "");
+    // Past the limit the header stops saying the updates are on.
+    await expect(link).toContainText("Updates stalled", { timeout: 30_000 });
+    await expect(link).not.toContainText("Live updates on");
+    await expect(link).toHaveAttribute("data-stalled", "");
+    // Nothing was sent on top of the held refresh before the limit: one draw at a time still holds.
+    expect(after).toBeLessThanOrEqual(1);
+    // With no click, a new refresh is sent and lands, and the ones after it too.
+    const before = await controlReads();
+    await expect.poll(controlReads, { timeout: 30_000 }).toBeGreaterThan(before);
+    expect(after).toBeGreaterThan(0);
+    await expect(link).toContainText("Live updates on", { timeout: 30_000 });
+    await expect(link).not.toHaveAttribute("data-stalled", "");
+    await expect(link).not.toHaveAttribute("data-refreshing", "", { timeout: 15_000 });
+    const later = await controlReads();
+    await expect.poll(controlReads, { timeout: 20_000 }).toBeGreaterThan(later);
+    await expect(page.getByTestId("not-current")).toHaveCount(0);
+    expect(held).toBe(1);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+});
+
 test.describe("content security policy", () => {
   for (const path of ["/", "/options", "/live", "/trades", "/no-such-page"]) {
     test(`${path} runs under a nonce policy with nothing blocked`, async ({ page }) => {
