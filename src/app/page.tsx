@@ -1,45 +1,51 @@
 import Link from "next/link";
-import { ControlBar } from "@/components/client/control-bar";
-import { PaneBoundary } from "@/components/client/pane-boundary";
-import { Age, FreshBadge, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
+import { PendingMark } from "@/components/client/pending-mark";
+import { Sourced } from "@/components/client/ages";
+import { controlLists, Controls, headStart, Late, Pane, Safety, When } from "@/components/pane";
+import { Age, FreshBadge, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ReadinessSource } from "@/components/readiness-source";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { deliveryList, loadDesk, type Desk } from "@/lib/desk-data";
+import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf } from "@/lib/freshness";
 import { hero } from "@/lib/now-state";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
-import { accountsOf, deskSafety } from "@/lib/safety-input";
 import { serviceSource, sourceWords } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Today" };
 
 const FIRST = "options_clone";
 
+/** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */
 export default async function TodayPage() {
-  const [d, ready] = await Promise.all([loadDesk(), readReadinessDoc()]);
-  const view = deskSafety(d);
+  const desk = loadDesk();
+  const ready = readReadinessDoc();
+  const lists = controlLists(desk);
+  await headStart(desk, ready, lists);
   return (
     <>
       <PageTitle title="Today" />
-      {!d.control.ok ? <ReadFailed what="Control state" r={d.control} /> : null}
-      <SafetyPanel view={view} />
+      <Late>
+        <When p={desk}>{(d) => (!d.control.ok ? <ReadFailed what="Control state" r={d.control} /> : null)}</When>
+      </Late>
+      <Safety desk={desk} />
 
-      {/* Each data panel is drawn on its own: one that throws says so in its place, and the safety panel and the controls stay. */}
-      <PaneBoundary name="Options Clone">
-        <FirstEngine d={d} />
-      </PaneBoundary>
-      <PaneBoundary name="Desk health">
-        <DeskHealth d={d} />
-      </PaneBoundary>
-      <PaneBoundary name="Readiness">
-        <ReadinessCard ready={ready} />
-      </PaneBoundary>
+      {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the safety card and the controls stay. */}
+      <Pane name="Options Clone">
+        <When p={desk}>{(d) => <FirstEngine d={d} />}</When>
+      </Pane>
+      <Pane name="Desk health">
+        <When p={desk}>{(d) => <DeskHealth d={d} />}</When>
+      </Pane>
+      <Pane name="Readiness">
+        <When p={ready}>{(r) => <ReadinessCard ready={r} />}</When>
+      </Pane>
 
-      {/* Always drawn: a kill must not depend on a read that has just failed. */}
-      <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
+      {/* Always drawn, and at once: a kill must not depend on a read that is slow or has just failed. */}
+      <Controls lists={lists} />
     </>
   );
 }
@@ -58,12 +64,16 @@ function FirstEngine({ d }: { d: Desk }) {
     <Card aria-labelledby="clone-h" data-testid="today-options">
       <CardTitle id="clone-h">Options Clone, the first live engine</CardTitle>
       <p className="mt-2 flex flex-wrap items-center gap-2">
-        <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
+        <Sourced f={f} stamp={stampNow()}>
+          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
+        </Sourced>
         <FreshBadge f={f} />
-        <span className="text-sm">{h.line}</span>
+        <Sourced f={f} stamp={stampNow()}>
+          <span className="text-sm">{h.line}</span>
+        </Sourced>
       </p>
       <p className="mt-2 text-sm">
-        <Link href="/options" className="text-primary underline">Open the Options desk</Link>
+        <Link href="/options" className="text-primary underline">Open the Options desk<PendingMark /></Link>
       </p>
     </Card>
   );
@@ -113,13 +123,13 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <Badge tone={sum.done === sum.total ? "good" : "warn"}>{sum.done} of {sum.total} items done</Badge>
             {sum.current ? <span>Current phase: {sum.current.id} {sum.current.name}.</span> : null}
-            <Link href="/readiness" className="text-primary underline">Checklist and next actions</Link>
+            <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
           </p>
           {/* The count above is the api's only when this line says so: the committed copy is named as such. */}
           <ReadinessSource doc={ready.doc} source={ready.source} apiReason={ready.apiReason} testId="today-readiness-source" className="text-muted-foreground mt-1 text-xs" />
         </>
       ) : (
-        <p className="mt-2 text-sm"><Link href="/readiness" className="text-primary underline">Readiness</Link>: the checklist could not be read.</p>
+        <p className="mt-2 text-sm"><Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>: the checklist could not be read.</p>
       )}
     </Card>
   );

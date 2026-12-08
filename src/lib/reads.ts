@@ -3,7 +3,7 @@ import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
-import type { AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -37,6 +37,16 @@ function killFile(v: unknown): (KillFile & { source: string | null }) | null {
   return { state: v.state as number | null, unreadable: v.unreadable, source: isStr(v.source) ? v.source : null };
 }
 
+const isUsd = (v: unknown): v is number => isNum(v) && Number.isFinite(v) && v >= 0;
+
+/** An arming record every panel may draw: each budget names its engine and a dollar figure, and every limit is a figure. */
+function isArmRecord(v: unknown): v is ArmRecord {
+  if (!isObj(v) || !isStr(v.expires_at) || !Array.isArray(v.budgets)) return false;
+  if (!v.budgets.every((x) => isObj(x) && isStr(x.engine) && isUsd(x.usd))) return false;
+  if (!isUsd(v.per_trade_max_loss_usd) || !isUsd(v.per_day_max_loss_usd) || !isUsd(v.per_week_max_loss_usd) || !isUsd(v.max_gross_usd)) return false;
+  return isNum(v.max_positions) && Number.isInteger(v.max_positions) && v.max_positions >= 0;
+}
+
 export function parseControlState(b: unknown): ControlState | null {
   if (!isObj(b) || !isStr(b.as_of) || !Array.isArray(b.arms) || !isObj(b.kill) || !isObj(b.audit_head)) return null;
   const root = killFile(b.kill.root);
@@ -50,7 +60,9 @@ export function parseControlState(b: unknown): ControlState | null {
   const arms: ControlState["arms"] = [];
   for (const a of b.arms) {
     if (!isObj(a) || !isAccountRef(a.account_ref) || typeof a.armed !== "boolean") return null;
-    const rec = isObj(a.record) && isStr(a.record.expires_at) && Array.isArray(a.record.budgets) ? (a.record as unknown as ControlState["arms"][number]["record"]) : null;
+    // A record that is there must fit in full: one that does not makes the whole answer invalid (drawn as unknown).
+    if (a.record !== null && a.record !== undefined && !isArmRecord(a.record)) return null;
+    const rec = isArmRecord(a.record) ? a.record : null;
     if (a.armed && rec === null) return null; // armed with no record to show is not a state we can draw
     if (rec !== null && !isAccountRef(rec.account_ref)) return null; // the record's own copy of the label is checked too
     arms.push({ account_ref: a.account_ref, armed: a.armed, record: rec, seq: isNum(a.seq) ? a.seq : null });

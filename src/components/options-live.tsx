@@ -1,16 +1,17 @@
 import Link from "next/link";
-import { LiveDuration, LiveHeartbeat, MarkFigure } from "@/components/client/ages";
-import { PaneBoundary } from "@/components/client/pane-boundary";
+import { PendingMark } from "@/components/client/pending-mark";
+import { LiveDuration, LiveHeartbeat, MarkFigure, Sourced } from "@/components/client/ages";
 import { ProtectedBadge, ProtectionRecord, TileBadge, TimelineList } from "@/components/desk-parts";
 import { OptionsDesk } from "@/components/options-desk";
-import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, Skipped } from "@/components/panels";
+import { headStart, Late, Pane, Safety, When } from "@/components/pane";
+import { FreshBadge, NotReported, PageTitle, ReadFailed, Skipped } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { MAX_ASK_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
-import { freshnessOf, isStale, MARK_OLD_AFTER_S, type Freshness } from "@/lib/freshness";
+import { freshnessOf, isStale, MARK_OLD_AFTER_S, markAgeAt, type Freshness } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { hero, timeline } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
@@ -61,61 +62,83 @@ function positionsOf({ snap, orders, nowMs }: Day) {
   const events = eventsOf(orders);
   return snap.state.positions.map((p, i) => {
     const facts = positionFacts(snap.state, i, events, nowMs);
-    const at = facts.markAt ? Date.parse(facts.markAt) : NaN;
-    return { p, facts, markAgeS: Number.isFinite(at) ? Math.max(0, Math.round((nowMs - at) / 1000)) : null };
+    // A mark dated in the future is undated: its age is not known, so it is not read as a mark of this moment.
+    return { p, facts, markAgeS: markAgeAt(facts.markAt, nowMs) };
   });
 }
 
 /** The Options Clone as a live desk: now, today's decisions, positions, fills, expiry, focus, protection record. */
-export async function OptionsLive() {
-  const [d, orders, tca] = await Promise.all([loadDesk(), readOrders(ENGINE, ORDER_LIMIT), readReports("tca", ENGINE)]);
-  const view = deskSafety(d);
+async function dayOf(desk: Promise<Desk>, ordersRead: Promise<Orders>): Promise<Day> {
+  const [d, orders] = await Promise.all([desk, ordersRead]);
   const r = d.snapshots[ENGINE];
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   const nowMs = d.now.getTime();
-  const today = nyDate(nowMs);
-  const decisions = await readDecisions(ENGINE, today);
-  const day: Day = { d, orders, snap, f, stale: isStale(f), nowMs, today };
-  const expiryDay = snap ? snap.state.positions.some((p) => occExpiry(p.occ ?? null) === today) : false;
+  return { d, orders, snap, f, stale: isStale(f), nowMs, today: nyDate(nowMs) };
+}
+
+/**
+ * The Options Clone as a live desk: now, today's decisions, positions, fills, expiry, focus, protection record.
+ * Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives
+ * with its own answer.
+ */
+export async function OptionsLive() {
+  const desk = loadDesk();
+  const orders = readOrders(ENGINE, ORDER_LIMIT);
+  const tca = readReports("tca", ENGINE);
+  const day = dayOf(desk, orders);
+  const decisions = day.then((x) => readDecisions(ENGINE, x.today));
+  const view = desk.then(deskSafety);
+  const now = Promise.all([day, view]);
+  const decided = Promise.all([day, decisions]);
+  const fills = Promise.all([day, tca]);
+  await headStart(desk, orders, day, now, decided, fills);
 
   return (
     <>
       <PageTitle title="Options Clone">
         <span className="flex flex-wrap items-center gap-2">
           <Badge tone="info">First live engine</Badge>
-          {expiryDay ? <a href="#expiry-h" className="no-underline"><Badge tone="warn">Expiry day</Badge></a> : null}
-          <FreshBadge f={f} />
+          <Late>
+            <When p={day}>
+              {({ snap, f, today }) => (
+                <>
+                  {snap && snap.state.positions.some((p) => occExpiry(p.occ ?? null) === today) ? <a href="#expiry-h" className="no-underline"><Badge tone="warn">Expiry day</Badge></a> : null}
+                  <FreshBadge f={f} />
+                </>
+              )}
+            </When>
+          </Late>
         </span>
       </PageTitle>
       <p className="text-muted-foreground text-sm">
         The engine that goes live first: single-leg long options, one contract at a time, on {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
-        <Link href="/readiness" className="text-primary underline">Readiness</Link>; its limits are on <Link href="/live" className="text-primary underline">Live</Link>.
+        <Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>; its limits are on <Link href="/live" className="text-primary underline">Live<PendingMark /></Link>.
       </p>
 
-      {/* Each data panel is drawn on its own: one that throws says so in its place, and the rest, the safety panel included, stay. */}
-      <PaneBoundary name="Now">
-        <NowCard day={day} view={view} />
-      </PaneBoundary>
-      <PaneBoundary name="Today's decisions">
-        <DecisionsCard day={day} decisions={decisions} />
-      </PaneBoundary>
-      <PaneBoundary name="Positions">
-        <PositionsCard day={day} />
-      </PaneBoundary>
-      <PaneBoundary name="Fills and execution quality">
-        <FillsCard day={day} tca={tca} />
-      </PaneBoundary>
-      <PaneBoundary name="Expiry day">
-        <ExpiryBanner day={day} />
-      </PaneBoundary>
-      <PaneBoundary name="Focus names">
+      {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the rest, the safety card included, stay. */}
+      <Pane name="Now">
+        <When p={now}>{([x, v]) => <NowCard day={x} view={v} />}</When>
+      </Pane>
+      <Pane name="Today's decisions">
+        <When p={decided}>{([x, dec]) => <DecisionsCard day={x} decisions={dec} />}</When>
+      </Pane>
+      <Pane name="Positions">
+        <When p={day}>{(x) => <PositionsCard day={x} />}</When>
+      </Pane>
+      <Pane name="Fills and execution quality">
+        <When p={fills}>{([x, t]) => <FillsCard day={x} tca={t} />}</When>
+      </Pane>
+      <Pane name="Expiry day">
+        <When p={day}>{(x) => <ExpiryBanner day={x} />}</When>
+      </Pane>
+      <Pane name="Focus names">
         <OptionsDesk />
-      </PaneBoundary>
-      <PaneBoundary name="Protection record">
-        <ProtectionRecord orders={orders} limit={ORDER_LIMIT} />
-      </PaneBoundary>
-      <SafetyPanel view={view} />
+      </Pane>
+      <Pane name="Protection record">
+        <When p={orders}>{(o) => <ProtectionRecord orders={o} limit={ORDER_LIMIT} />}</When>
+      </Pane>
+      <Safety desk={desk} />
     </>
   );
 }
@@ -132,25 +155,35 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   const armTile = view.tiles.find((t) => t.kind === "arm" && (snap ? t.key === `arm-${snap.account_ref}` : true));
   const killTile = view.tiles.find((t) => t.key === `kill-${ENGINE}`);
   const src = snapshotSource(ENGINE);
+  // Arming and kill are the control state's words: they are as current as it is.
+  const control = view.sources.find((s) => s.key === "control");
+  const stamp = stampNow();
   return (
     <Card aria-labelledby="now-h" data-testid="now-state">
       <CardTitle id="now-h">Now</CardTitle>
       <p className="mt-2 flex flex-wrap items-center gap-2">
-        <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
-        <span className="text-sm">{h.line}</span>
+        <Sourced f={f} stamp={stamp}>
+          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
+          <span className="text-sm">{h.line}</span>
+        </Sourced>
       </p>
       <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Fact term="Arming" testId="fact-arming">
-          <TileBadge tile={armTile} missing="Unknown" />
+          <Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stamp}>
+            <TileBadge tile={armTile} missing="Unknown" />
+          </Sourced>
         </Fact>
         <Fact term="Kill switch" testId="fact-kill">
-          <TileBadge tile={killTile} missing="Unknown" />
+          <Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stamp}>
+            <TileBadge tile={killTile} missing="Unknown" />
+          </Sourced>
         </Fact>
         <Fact term="Entries off (latches, pauses, disarms, health codes)" testId="fact-entries-off">
-          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
+          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
         </Fact>
+        {/* Execution works the heartbeat's age out when it builds the snapshot, so the snapshot's own age is added: the age now. */}
         <Fact term="Heartbeat" testId="fact-heartbeat">
-          {!snap || snap.state.slo.heartbeat_age_s === null ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : <LiveHeartbeat key={stampNow()} ageS={snap.state.slo.heartbeat_age_s} maxS={HEARTBEAT_MAX_S} snapshot={f} />}
+          {!snap || snap.state.slo.heartbeat_age_s === null ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : <LiveHeartbeat ageS={snap.state.slo.heartbeat_age_s + Math.round(snap.age_s)} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
         </Fact>
       </dl>
       <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
@@ -225,7 +258,7 @@ function PositionsCard({ day }: { day: Day }) {
       {!snap ? (
         <div className="mt-2"><NotReported what="Positions" why="There is no snapshot to read them from." source={src} /></div>
       ) : positions.length === 0 ? (
-        <p className="text-muted-foreground mt-2 text-sm">{stale ? "None known: the snapshot is late." : "Flat: no open contract."}</p>
+        <p className="text-muted-foreground mt-2 text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known: the snapshot is late." : "Flat: no open contract."}</Sourced></p>
       ) : (
         <ScrollBox label="Options Clone positions">
           <table className="w-full min-w-[46rem] text-left text-sm">
@@ -238,15 +271,15 @@ function PositionsCard({ day }: { day: Day }) {
                   <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}</th>
                   <td className="p-2 tabular-nums">{num(p.qty)}</td>
                   <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
-                  <td className="p-2"><ProtectedBadge p={p} stale={stale} /></td>
+                  <td className="p-2"><Sourced f={f} stamp={stampNow()}><ProtectedBadge p={p} stale={stale} /></Sourced></td>
                   <td className="p-2 tabular-nums">{facts.stop === null ? <span className="text-muted-foreground">not among working orders</span> : price(facts.stop)}</td>
-                  <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration key={stampNow()} s={facts.inTradeS} />}</td>
+                  <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration s={facts.inTradeS} stamp={stampNow()} />}</td>
                   <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>
                   <td className="p-2 tabular-nums" data-testid="mark">
-                    {p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure key={stampNow()} markAgeS={markAgeS} snapshot={f} showAge>{price(facts.mark)}</MarkFigure>}
+                    {p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} showAge stamp={stampNow()}>{price(facts.mark)}</MarkFigure>}
                   </td>
-                  <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure key={stampNow()} markAgeS={markAgeS} snapshot={f}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
-                  <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure key={stampNow()} markAgeS={markAgeS} snapshot={f}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
+                  <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={stampNow()}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
+                  <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={stampNow()}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
                 </tr>
               ))}
             </tbody>

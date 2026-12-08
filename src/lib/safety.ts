@@ -20,6 +20,11 @@ export interface SafetyTile {
   stale: boolean;
   /** Control and the snapshot say different things about this switch. */
   conflict: boolean;
+  /**
+   * For a kill in dispute where the control state says on: the tile to show once the snapshot that disputes it is
+   * late. A late snapshot's "off" is an old answer, so it no longer disputes a kill the control state holds on.
+   */
+  whenSnapshotLate?: SafetyTile;
 }
 
 export interface SourceStamp {
@@ -110,31 +115,34 @@ function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView
   return { onCount, unknownCount, overall: onCount > 0 ? "on" : notKnown ? "unknown" : anyStale ? "stale" : "clear" };
 }
 
-function killTile(key: string, label: string, f: KillFile | null, snapKill: number | null): SafetyTile {
+/**
+ * One kill switch. The control state is the source; a fresh snapshot that says otherwise puts the tile in dispute. A
+ * late snapshot is not a witness against a kill that is on (`snapLate`): its "off" is from before, and "a switch is
+ * on" must win. A late snapshot that says on while the control state says off still disputes it: off is never
+ * vouched for over a doubt.
+ */
+function killTile(key: string, label: string, f: KillFile | null, snapKill: number | null, snapLate = false): SafetyTile {
   if (f === null) {
     return { key, kind: "kill", label, on: null, word: "Unknown", tone: "warn", detail: "The control state could not be read, so this kill is not known.", source: "control", stale: false, conflict: false };
   }
   const on = inForce(f);
   const state = f.unreadable ? 1 : (f.state ?? 0);
-  const conflict = snapKill !== null && (snapKill > 0) !== on;
-  return {
+  const held: SafetyTile = {
     key,
     kind: "kill",
     label,
-    on: conflict ? null : on,
-    word: conflict ? "In dispute" : on ? `On, state ${state}` : "Off",
-    tone: conflict ? "warn" : on ? "bad" : "good",
-    detail: conflict
-      ? "The control state and the engine's snapshot disagree."
-      : on
-        ? f.unreadable
-          ? "The kill file could not be read: treated as on (no entries)."
-          : `${KILL_WORDS[state] ?? "In force"}; exits are still managed.`
-        : null,
+    on,
+    word: on ? `On, state ${state}` : "Off",
+    tone: on ? "bad" : "good",
+    detail: on ? (f.unreadable ? "The kill file could not be read: treated as on (no entries)." : `${KILL_WORDS[state] ?? "In force"}; exits are still managed.`) : null,
     source: "control",
     stale: false,
-    conflict,
+    conflict: false,
   };
+  const differs = snapKill !== null && (snapKill > 0) !== on;
+  if (!differs || (on && snapLate)) return held;
+  const disputed: SafetyTile = { ...held, on: null, word: "In dispute", tone: "warn", detail: "The control state and the engine's snapshot disagree.", conflict: true };
+  return on ? { ...disputed, whenSnapshotLate: held } : disputed;
 }
 
 export function safetyView(input: SafetyInput): SafetyView {
@@ -191,7 +199,7 @@ export function safetyView(input: SafetyInput): SafetyView {
   for (const e of engines) {
     const snap = snapOf(e);
     const kf = c ? (c.kill.engines[e] ?? null) : null;
-    const t = killTile(`kill-${e}`, `${label(e)} kill`, kf, snap ? snap.state.kill_state : null);
+    const t = killTile(`kill-${e}`, `${label(e)} kill`, kf, snap ? snap.state.kill_state : null, snap ? isStale(freshnessOf({ ageS: snap.age_s, stale: snap.stale })) : false);
     if (c && c.kill.root.state !== null && inForce(c.kill.root) && t.on === false) t.detail = "Its own file is off, but the root kill stops it too.";
     tiles.push(t);
   }
@@ -245,7 +253,14 @@ export function ageSafetyView(view: SafetyView, elapsedS: number): SafetyView {
     if (stale && !s.stale) newlyLate.add(s.key);
     return { ...s, fresh, stale };
   });
-  const tiles = view.tiles.map((t) => (newlyLate.has(sourceKeyOf(t)) ? lateTile(t, t.source === "control" ? "control state" : "snapshot") : t));
+  const lateNow = new Set(sources.filter((x) => x.stale).map((x) => x.key));
+  const tiles = view.tiles.map((t) => {
+    // A snapshot that has gone late no longer disputes a kill the control state holds on.
+    const held = t.whenSnapshotLate && lateNow.has(`snap-${t.key.replace(/^kill-/, "")}`) ? t.whenSnapshotLate : null;
+    const x = held ?? t;
+    const late = newlyLate.has(sourceKeyOf(x)) || (held !== null && lateNow.has(sourceKeyOf(x)));
+    return late ? lateTile(x, x.source === "control" ? "control state" : "snapshot") : x;
+  });
   return { tiles, sources, ...overallOf(tiles, sources) };
 }
 

@@ -1,17 +1,17 @@
-// Ported from trading-lab-research@96b66c09 dashboard/src/components/client/use-now.ts; changes: none to the logic.
+// Ported from trading-lab-research@96b66c09 dashboard/src/components/client/use-now.ts (the shared ticker, subscribeEvery); changes: the hooks that read the clock are left out (the console's readers are in currency.ts), every reader is also told at once when the tab becomes visible again, and the timer is not started for an interval whose last reader left during the first tick.
 "use client";
-
-import { useSyncExternalStore } from "react";
 
 /**
  * One timer per interval for the whole page, however many parts read the clock. Every reader of the same interval is
- * told in the same task, so React draws them in one pass. Before this each reader had its own `setInterval`, each at
- * its own phase: seven 1 s clocks and two 250 ms ones redrew the Options page about fifteen times a second.
+ * told in the same task, so React draws them in one pass.
  *
  * The timer is lined up on the wall clock's boundary (a 1 s clock fires just after each whole second), so a reader
  * whose value is a wall-clock bucket sees it change on the tick, not up to one interval later. It starts with the
  * first reader and stops with the last. The timers are looked up on `globalThis` at each start, so a test's fake timers
  * apply.
+ *
+ * A browser may run no timer while a tab is hidden or the computer sleeps. When the tab is shown again every reader is
+ * told at once, so what it draws is worked out again from the clock before anyone reads it.
  */
 interface Ticker {
   listeners: Set<() => void>;
@@ -31,6 +31,8 @@ function start(ms: number, t: Ticker) {
   t.lead = globalThis.setTimeout(() => {
     t.lead = null;
     fire(t);
+    // The last reader may have left while being told: its ticker is gone, and no timer is started for it.
+    if (t.listeners.size === 0) return;
     t.every = globalThis.setInterval(() => fire(t), ms);
   }, wait);
 }
@@ -40,6 +42,26 @@ function stop(t: Ticker) {
   if (t.every !== null) globalThis.clearInterval(t.every);
   t.lead = null;
   t.every = null;
+}
+
+/** Tells every reader of every interval now. */
+export function tickAll(): void {
+  for (const t of [...tickers.values()]) fire(t);
+}
+
+function onVisible() {
+  if (document.visibilityState === "visible") tickAll();
+}
+let watching = false;
+function watchVisibility(on: boolean) {
+  if (typeof document === "undefined" || on === watching) return;
+  watching = on;
+  if (on) document.addEventListener("visibilitychange", onVisible);
+  else document.removeEventListener("visibilitychange", onVisible);
+  // A page the browser kept whole and puts back (Back, Forward) is shown again without that event.
+  if (typeof window === "undefined") return;
+  if (on) window.addEventListener("pageshow", tickAll);
+  else window.removeEventListener("pageshow", tickAll);
 }
 
 /**
@@ -57,6 +79,7 @@ export function subscribeEvery(ms: number): (onChange: () => void) => () => void
     }
     t.listeners.add(onChange);
     if (t.lead === null && t.every === null) start(ms, t);
+    watchVisibility(true);
     return () => {
       const cur = tickers.get(ms);
       if (!cur) return;
@@ -64,6 +87,7 @@ export function subscribeEvery(ms: number): (onChange: () => void) => () => void
       if (cur.listeners.size === 0) {
         stop(cur);
         tickers.delete(ms);
+        if (tickers.size === 0) watchVisibility(false);
       }
     };
   };
@@ -76,36 +100,4 @@ export function runningTickers(): number {
   let n = 0;
   for (const t of tickers.values()) if (t.lead !== null || t.every !== null) n++;
   return n;
-}
-
-const off = () => () => undefined;
-const nothing = () => null;
-
-/**
- * The current time, re-read every `intervalMs`. Null during server render and hydration, so
- * time-dependent text is only ever produced in the browser (no hydration mismatch). `active` false: no clock at all
- * (null), so a part that only needs the time now and then does not redraw every tick while it does not.
- */
-export function useNow(intervalMs = 1000, active = true): number | null {
-  const bucket = useSyncExternalStore(
-    active ? subscribeEvery(intervalMs) : off,
-    active ? () => Math.floor(Date.now() / intervalMs) : nothing,
-    nothing,
-  );
-  return bucket === null ? null : bucket * intervalMs;
-}
-
-/**
- * The browser's monotonic clock (`performance.now()`, ms), re-read every `intervalMs`: for measuring how long ago
- * something reached the page. Unlike the wall clock it never steps back when the computer's time is changed, so an
- * old answer cannot be made to look new. Null during server render and hydration.
- */
-export function usePerfNow(intervalMs = 1000): number | null {
-  const bucket = useSyncExternalStore(
-    subscribeEvery(intervalMs),
-    // Rounded up, not down: an age measured against this clock may read up to one interval old, never young.
-    () => Math.ceil(performance.now() / intervalMs),
-    nothing,
-  );
-  return bucket === null ? null : bucket * intervalMs;
 }

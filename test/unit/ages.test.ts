@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { agedBy, freshnessOf, heartbeatView, markAge, MARK_OLD_AFTER_S, SNAPSHOT_LATE_AFTER_S } from "@/lib/freshness";
+import { agedBy, CLOCK_SLACK_S, freshnessOf, heartbeatView, markAge, markAgeAt, MARK_OLD_AFTER_S, SNAPSHOT_LATE_AFTER_S } from "@/lib/freshness";
 import { hero } from "@/lib/now-state";
 import { ageSafetyView, CONTROL_CLOCK_SLACK_S, CONTROL_LATE_AFTER_S, controlFreshness, safetyView, type Read, type SafetyInput } from "@/lib/safety";
 import type { ControlState, SnapshotRow } from "@/lib/types";
 import { buildFixtures } from "../fixtures/data";
-import { PROVOKED, serverErrorLines } from "../e2e/server-errors";
+import { serverErrorLines } from "../e2e/server-errors";
 
 const NOW = new Date("2026-12-01T15:00:00Z");
 const fx = buildFixtures(NOW.getTime());
@@ -177,21 +177,82 @@ describe("the safety view a while after it was drawn", () => {
   });
 });
 
+describe("a stale snapshot is not a witness against a kill that is on", () => {
+  const killOn = () => control((c) => void (c.kill.engines.options_clone = { ...c.kill.engines.options_clone!, state: 1 }));
+  const snapOff = (ageS: number, stale = false) =>
+    snap("options_clone", (r) => {
+      r.age_s = ageS;
+      r.stale = stale;
+      r.state.kill_state = 0;
+    });
+  const view = (ageS: number, stale = false) => safetyView(input({ control: killOn(), snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snapOff(ageS, stale) } }));
+
+  it("a fresh snapshot that says off puts the kill in dispute", () => {
+    const v = view(3);
+    expect(tile(v, "kill-options_clone")).toMatchObject({ on: null, word: "In dispute", conflict: true });
+    expect(v.overall).toBe("unknown");
+  });
+  it("a late snapshot that says off does not: the kill reads on, and the panel says a switch is on", () => {
+    for (const v of [view(SNAPSHOT_LATE_AFTER_S + 5), view(3, true), view(SNAPSHOT_LATE_AFTER_S * 3 + 1)]) {
+      expect(tile(v, "kill-options_clone")).toMatchObject({ on: true, word: "On, state 1", conflict: false });
+      expect(v.overall).toBe("on");
+      expect(v.onCount).toBe(1);
+    }
+  });
+  it("a snapshot that goes late in the browser stops disputing the kill there", () => {
+    const drawn = view(SNAPSHOT_LATE_AFTER_S - 3);
+    expect(drawn.overall).toBe("unknown");
+    expect(ageSafetyView(drawn, 2).overall).toBe("unknown");
+    const later = ageSafetyView(drawn, 5);
+    expect(tile(later, "kill-options_clone")).toMatchObject({ on: true, word: "On, state 1", conflict: false });
+    expect(later.overall).toBe("on");
+    // And once the control state is late too, the kill still reads on.
+    const muchLater = ageSafetyView(drawn, CONTROL_LATE_AFTER_S + 5);
+    expect(tile(muchLater, "kill-options_clone")).toMatchObject({ on: true, stale: true });
+    expect(muchLater.overall).toBe("on");
+  });
+  it("a late snapshot that says on, against a control state that says off, is still a dispute: off is not vouched for", () => {
+    const v = safetyView(
+      input({
+        snapshots: {
+          gap_hunter: snap("gap_hunter"),
+          options_clone: snap("options_clone", (r) => {
+            r.age_s = SNAPSHOT_LATE_AFTER_S + 5;
+            r.state.kill_state = 1;
+          }),
+        },
+      }),
+    );
+    expect(tile(v, "kill-options_clone")).toMatchObject({ on: null, word: "In dispute" });
+    expect(v.overall).not.toBe("clear");
+  });
+});
+
+describe("the age of a mark from its own time", () => {
+  const now = NOW.getTime();
+  it("is the seconds since it", () => {
+    expect(markAgeAt(ago(4), now)).toBe(4);
+    expect(markAgeAt(ago(300), now)).toBe(300);
+  });
+  it("is zero for a time within the clocks' slack of now", () => {
+    expect(markAgeAt(ago(-CLOCK_SLACK_S), now)).toBe(0);
+  });
+  it("is not known for a time in the future, a missing time or one that cannot be read: never a mark of this moment", () => {
+    expect(markAgeAt(ago(-(CLOCK_SLACK_S + 1)), now)).toBeNull();
+    expect(markAgeAt(ago(-3600), now)).toBeNull();
+    expect(markAgeAt(null, now)).toBeNull();
+    expect(markAgeAt(undefined, now)).toBeNull();
+    expect(markAgeAt("soon", now)).toBeNull();
+    expect(markAge({ markAgeS: markAgeAt(ago(-3600), now), snapshotLate: false })).toBe("undated");
+  });
+});
+
 describe("the browser tests' server-error gate", () => {
-  const p = PROVOKED[0]!;
   const ours = (route: string, error: string) => JSON.stringify({ level: "error", event: "request_error", path: route, route, error });
-  it("lets through only the one provoked throw, by its exact route and message", () => {
-    expect(serverErrorLines([`⨯ ${p.error}`, ours(p.route, p.error), "ready"].join("\n"))).toEqual([]);
-    // As Next prints it: the mark wrapped in colour codes.
-    expect(serverErrorLines([`\u001b[31m\u001b[1m⨯\u001b[22m\u001b[39m ${p.error}`, ours(p.route, p.error)].join("\n"))).toEqual([]);
-  });
-  it("still fails on the same message from another route, and keeps both of its lines", () => {
-    const text = [`⨯ ${p.error}`, ours("/risk", p.error)].join("\n");
-    expect(serverErrorLines(text)).toEqual([`⨯ ${p.error}`, ours("/risk", p.error)]);
-  });
-  it("still fails on any other error", () => {
-    expect(serverErrorLines(ours(p.route, "TypeError: something else"))).toHaveLength(1);
+  it("fails on every server error: none is let through by name", () => {
+    expect(serverErrorLines(ours("/live", "TypeError: Cannot read properties of null (reading 'engine')"))).toHaveLength(1);
     expect(serverErrorLines("⨯ Error: boom")).toEqual(["⨯ Error: boom"]);
     expect(serverErrorLines("Unhandled rejection")).toHaveLength(1);
+    expect(serverErrorLines(["ready", JSON.stringify({ level: "warn", event: "read_failed" })].join("\n"))).toEqual([]);
   });
 });

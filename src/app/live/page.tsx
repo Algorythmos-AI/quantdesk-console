@@ -1,18 +1,18 @@
-import { ControlBar } from "@/components/client/control-bar";
-import { PaneBoundary } from "@/components/client/pane-boundary";
+import { Sourced } from "@/components/client/ages";
 import { ArmLimits, ProtectedBadge } from "@/components/desk-parts";
-import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
+import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
+import { FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { deliveryList, loadDesk, type Desk } from "@/lib/desk-data";
+import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, price, usd, words } from "@/lib/format";
 import { label } from "@/lib/safety";
-import { accountsOf, deskSafety } from "@/lib/safety-input";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 import type { SnapshotRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -33,19 +33,22 @@ function Budget({ s }: { s: SnapshotRow }) {
   );
 }
 
+/** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */
 export default async function LivePage() {
-  const d = await loadDesk();
-  const view = deskSafety(d);
+  const desk = loadDesk();
+  const lists = controlLists(desk);
+  await headStart(desk, lists);
   return (
     <>
       <PageTitle title="Live" />
-      <SafetyPanel view={view} />
-      <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
+      <Safety desk={desk} />
+      {/* Always drawn, and at once: a kill must not depend on a read that is slow or has just failed. */}
+      <Controls lists={lists} />
 
-      {/* Each data panel is drawn on its own: one that throws says so in its place, and the safety panel and the controls above stay. */}
-      <PaneBoundary name="Arming and dollar limits">
-        <Limits d={d} />
-      </PaneBoundary>
+      {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the safety card and the controls above stay. */}
+      <Pane name="Arming and dollar limits">
+        <When p={desk}>{(d) => <Limits d={d} />}</When>
+      </Pane>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
         <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
@@ -57,15 +60,22 @@ export default async function LivePage() {
         <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
       </Card>
 
-      {d.engines.map((e) => (
-        <PaneBoundary key={e} name={label(e)}>
-          <EngineCard d={d} e={e} />
-        </PaneBoundary>
-      ))}
+      {/* Which engines there are is itself read; then each engine is a pane of its own. */}
+      <Pane name="Engines">
+        <When p={desk}>
+          {(d) =>
+            d.engines.map((e) => (
+              <Pane key={e} name={label(e)}>
+                <When p={desk}>{(x) => <EngineCard d={x} e={e} />}</When>
+              </Pane>
+            ))
+          }
+        </When>
+      </Pane>
 
-      <PaneBoundary name="Reconcile">
-        <Reconcile d={d} />
-      </PaneBoundary>
+      <Pane name="Reconcile">
+        <When p={desk}>{(d) => <Reconcile d={d} />}</When>
+      </Pane>
     </>
   );
 }
@@ -149,13 +159,13 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
       </p>
       <Budget s={snap} />
       <p className="text-sm">
-        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge>}
+        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced>}
       </p>
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Positions</h3>
         {s.positions.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{stale ? "None known (the snapshot is late)." : "None."}</p>
+          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
         ) : (
           <ScrollBox label={`${label(s.engine)} positions`}>
             <table className="w-full min-w-[34rem] text-left text-sm">
@@ -169,7 +179,7 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
                     <td className="p-2">
-                      <ProtectedBadge p={p} stale={stale} />
+                      <Sourced f={f} stamp={stampNow()}><ProtectedBadge p={p} stale={stale} /></Sourced>
                     </td>
                   </tr>
                 ))}
@@ -182,7 +192,7 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>
         {s.working_orders.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{stale ? "None known (the snapshot is late)." : "None."}</p>
+          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
         ) : (
           <ScrollBox label={`${label(s.engine)} working orders`}>
             <table className="w-full min-w-[40rem] text-left text-sm">
@@ -210,7 +220,8 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
         ) : null}
         <ul className="grid gap-1 text-sm sm:grid-cols-2">
           {SLO_ROWS.map((row) => {
-            const v = s.slo[row.key];
+            // The heartbeat's age is as of the snapshot: the snapshot's own age is added, so it is the age now.
+            const v = row.key === "heartbeat_age_s" && s.slo[row.key] !== null ? s.slo[row.key]! + Math.round(snap.age_s) : s.slo[row.key];
             const verdict = sloVerdict(row, v, s.engine);
             return (
               <li key={row.key} className="flex flex-wrap items-center gap-2">

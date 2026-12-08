@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { PendingMark } from "./pending-mark";
 
 export const NAV = [
   { href: "/", label: "Today" },
@@ -50,6 +51,7 @@ export function NavTabs() {
               )}
             >
               {item.label}
+              <PendingMark />
             </Link>
           </li>
         ))}

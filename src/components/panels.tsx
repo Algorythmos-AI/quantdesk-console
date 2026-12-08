@@ -1,13 +1,12 @@
 import type { ReactNode } from "react";
 import { LiveAge, LiveFreshBadge } from "@/components/client/ages";
 import { RenderStamp } from "@/components/client/render-stamp";
-import { SafetyPanel as SafetyPanelClient } from "@/components/client/safety-panel";
 import { Badge } from "@/components/ui/badge";
 import type { Freshness } from "@/lib/freshness";
 import { stampNow } from "@/lib/stamp";
 import { failureWords } from "@/lib/desk-data";
 import { isNoneYet, sourceWords, type Source } from "@/lib/sources";
-import type { Tone, SafetyView } from "@/lib/safety";
+import type { Tone } from "@/lib/safety";
 import type { Status } from "@/lib/types";
 
 /** A read that failed: said in words, drawn as unknown, never as "ok" and never as "nothing there". */
@@ -46,12 +45,12 @@ export function Skipped({ n }: { n: number }) {
 
 /** How fresh a feed is. The browser keeps the age counting and turns the badge late when its limit passes (client/ages.tsx). */
 export function FreshBadge({ f }: { f: Freshness }) {
-  return <LiveFreshBadge key={stampNow()} f={f} />;
+  return <LiveFreshBadge f={f} stamp={stampNow()} />;
 }
 
 /** "12 s ago" that keeps counting in the browser. */
 export function Age({ ageS }: { ageS: number | null }) {
-  return <LiveAge key={stampNow()} ageS={ageS} />;
+  return <LiveAge ageS={ageS} stamp={stampNow()} />;
 }
 
 export const statusTone = (s: Status): Tone => (s === "ok" ? "good" : s === "degraded" ? "warn" : "bad");
@@ -59,15 +58,10 @@ export function StatusBadge({ s }: { s: Status }) {
   return <Badge tone={statusTone(s)}>{s === "ok" ? "OK" : s === "degraded" ? "Degraded" : "Down"}</Badge>;
 }
 
-/** The safety tiles (#707). A client component so it can say it is not current when the page stops being redrawn. */
-export function SafetyPanel({ view }: { view: SafetyView }) {
-  return <SafetyPanelClient key={stampNow()} view={view} />;
-}
-
 export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <>
-      <RenderStamp key={stampNow()} />
+      <RenderStamp stamp={stampNow()} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold">{title}</h1>
         {children}

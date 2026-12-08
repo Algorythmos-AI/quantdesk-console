@@ -1,8 +1,8 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { Card, CardTitle } from "@/components/ui/card";
 import { describeAge } from "@/lib/freshness";
+import { useEffect, useSyncExternalStore } from "react";
 import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
 import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 
@@ -14,27 +14,78 @@ const OVERALL: Record<SafetyView["overall"] | "not_current", { tone: Tone; word:
   not_current: { tone: "warn", word: "Not current", line: "This page has stopped refreshing, so none of it can be trusted as the present state. Reload it." },
 };
 
+// The safety view as last read, with the stamp of the draw it came with. It is kept outside any component, like the
+// control bar's lists: the card is on the page at once and is never replaced or taken off by a read that is slow, has
+// failed or could not be drawn. `view` null: the desk was read but the switches could not be worked out from it.
+type Held = { view: SafetyView | null; stamp: number };
+let held: Held | null = null;
+const listeners = new Set<() => void>();
+function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/** Hands the safety view of the latest draw to the card. Draws nothing. */
+export function SafetySync({ view, stamp }: Held) {
+  useEffect(() => {
+    held = { view, stamp };
+    for (const fn of [...listeners]) fn();
+  }, [view, stamp]);
+  return null;
+}
+
+/**
+ * The inside of the safety card. Before anything has been read it says so, in words and never as an all-clear. After
+ * that it shows the last view read, at its true age: a page whose reads have stopped answering keeps the last known
+ * switches on screen, turning late and then "not current", and a switch that is on stays shown.
+ */
+export function SafetyPanelHost() {
+  const h = useSyncExternalStore(subscribe, () => held, () => null);
+  if (h === null) {
+    return (
+      <p role="status" data-testid="safety-reading" className="flex flex-wrap items-center gap-2 text-sm">
+        <Badge tone="warn" unknown>
+          Being read
+        </Badge>
+        <span className="text-muted-foreground">No switch is known yet. This is not an all-clear. The owner controls work without it.</span>
+      </p>
+    );
+  }
+  if (h.view === null) {
+    return (
+      <p role="alert" data-testid="safety-panel" data-overall="unknown" className="flex flex-wrap items-center gap-2 text-sm">
+        <Badge tone="warn" unknown>
+          Not known
+        </Badge>
+        <span className="text-muted-foreground">The switches could not be worked out from what was read. This is not an all-clear. The owner controls still work.</span>
+      </p>
+    );
+  }
+  return <SafetyPanel view={h.view} stamp={h.stamp} />;
+}
+
 /**
  * The safety tiles: three states, never colour alone, and never "all clear" while a source is stale, unknown or in
  * dispute (#707), nor once the page itself has stopped being redrawn. The sources' ages count on in the browser. A "switch is on" stays shown: a stopped page
  * never hides a kill, it only stops claiming that nothing is wrong.
  */
-export function SafetyPanel({ view: drawn }: { view: SafetyView }) {
-  const age = useAgeS();
+export function SafetyPanel({ view: drawn, stamp }: { view: SafetyView; stamp: number }) {
+  const age = useAgeS(stamp);
   // Every source is as old as the server found it plus the time since: one that passes its limit here turns late here.
   const view = ageSafetyView(drawn, age);
   const stalled = age > NOT_CURRENT_AFTER_S;
   const overall = stalled && view.overall !== "on" ? "not_current" : view.overall;
   const o = OVERALL[overall];
   return (
-    <Card aria-labelledby="safety-h" data-testid="safety-panel" data-overall={overall}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <CardTitle id="safety-h">Safety switches</CardTitle>
+    <div data-testid="safety-panel" data-overall={overall}>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
         <Badge tone={o.tone} unknown={overall === "unknown" || overall === "not_current"}>
           {o.word}
         </Badge>
-      </div>
-      <p className="text-muted-foreground mt-1 text-sm">{o.line}</p>
+        <span className="text-muted-foreground">{o.line}</span>
+      </p>
       <ul className={`mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 ${stalled ? "opacity-60" : ""}`}>
         {view.tiles.map((t) => (
           <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border rounded-md border p-3">
@@ -58,6 +109,6 @@ export function SafetyPanel({ view: drawn }: { view: SafetyView }) {
           </span>
         ))}
       </p>
-    </Card>
+    </div>
   );
 }
