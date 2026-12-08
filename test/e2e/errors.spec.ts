@@ -287,7 +287,8 @@ test.describe("the lists the owner controls offer", () => {
     await expect(confirm).toBeEnabled();
     // The list is read again and the delivery is not in it any more (closed elsewhere, or gone). The list is not late.
     await scenario("default");
-    await emit();
+    // An order event: on a page with live rows a snapshot event is a read of the engines, and draws the page only if that read shows a change.
+    await emit("order");
     await expect(page.getByTestId("deliveries")).toContainText("None recorded", { timeout: 15_000 });
     await expect(page.getByTestId("lists-late")).toHaveCount(0);
     await expect(page.getByTestId("gone-row")).toContainText("no longer in the list");

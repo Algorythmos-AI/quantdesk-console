@@ -314,7 +314,8 @@ test.describe("an api that does not answer", () => {
     await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await scenario("hang");
-    await emit();
+    // An order event: on a page with live rows a snapshot event is a read of the engines, and draws the page only if that read shows a change.
+    await emit("order");
     await expect(page.getByTestId("live-link")).toHaveAttribute("data-refreshing", "", { timeout: 4000 });
   };
   /** After the api is back: the kill shows, and the timed refresh is still running (a later draw starts and lands). */
@@ -455,7 +456,8 @@ test.describe("a refresh that gets no answer", () => {
       }
       await route.fallback();
     });
-    await emit();
+    // An order event: on a page with live rows a snapshot event is a read of the engines, and draws the page only if that read shows a change.
+    await emit("order");
     await expect.poll(() => held, { timeout: 15_000 }).toBe(1);
     await expect(link).toHaveAttribute("data-refreshing", "");
     // Past the limit the header stops saying the updates are on.
