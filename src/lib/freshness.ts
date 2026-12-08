@@ -60,6 +60,7 @@ export const isStale = (f: Freshness): boolean => f.state === "late" || f.state 
 
 export function describeAge(ageS: number | null): string {
   if (ageS === null) return "not sent";
+  if (!Number.isFinite(ageS) || ageS < 0) return "age not known";
   const s = Math.floor(ageS);
   if (s < 2) return "just now";
   if (s < 60) return `${s} s ago`;
@@ -75,6 +76,7 @@ export function describeAge(ageS: number | null): string {
  */
 export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean): { ok: boolean; note: string | null } {
   if (snapshotLate) return { ok: false, note: "snapshot late" };
+  if (!Number.isFinite(ageS) || ageS < 0) return { ok: false, note: "age not known" };
   if (ageS > maxS) return { ok: false, note: `over ${maxS} s` };
   return { ok: true, note: null };
 }

@@ -48,6 +48,28 @@ describe("typed reads", () => {
     c.arms[0]!.record = null;
     expect(parseControlState(c)).toBeNull();
   });
+  it("an age below zero is not an age: the snapshot row is skipped and counted, the health read is invalid", () => {
+    const snaps = structuredClone(fx.snapshots.options_clone) as { snapshots: { age_s: number }[] };
+    expect(parseSnapshots(snaps)).toMatchObject({ skipped: 0 });
+    expect(parseSnapshots(snaps)!.rows).toHaveLength(1);
+    for (const bad of [-1, -0.001, -3600]) {
+      snaps.snapshots[0]!.age_s = bad;
+      expect(parseSnapshots(snaps)).toEqual({ rows: [], skipped: 1 });
+    }
+    snaps.snapshots[0]!.age_s = 0;
+    expect(parseSnapshots(snaps)!.rows).toHaveLength(1);
+    // The heartbeat's age is added to the snapshot's: a negative one is refused with its row as well.
+    (snaps.snapshots[0] as unknown as { state: { slo: { heartbeat_age_s: number } } }).state.slo.heartbeat_age_s = -1;
+    expect(parseSnapshots(snaps)).toEqual({ rows: [], skipped: 1 });
+    const health = structuredClone(fx.health) as { services: { age_s: number | null }[] };
+    expect(parseHealth(health)).not.toBeNull();
+    health.services[0]!.age_s = -5;
+    expect(parseHealth(health)).toBeNull();
+    // No age at all is still "not sent", not a failure.
+    health.services[0]!.age_s = null;
+    expect(parseHealth(health)!.services[0]!.age_s).toBeNull();
+  });
+
   it("an arming record that does not fit in full makes the control read invalid, and never throws", () => {
     type Rec = Record<string, unknown> & { budgets: unknown[] };
     const withRecord = (over: (rec: Rec) => void, armed = true) => {

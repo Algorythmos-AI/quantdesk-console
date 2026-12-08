@@ -93,8 +93,6 @@ function view(): Fixtures {
   }
   // "control_old": a control document two minutes old, as a cache or a stalled api would hand over.
   (f.control as { as_of: string }).as_of = iso(scenario === "control_old" ? now - 120_000 : now);
-  // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read accepts
-  // the record, and the panel that draws its limits cannot.
   if (scenario === "pane_fault") {
     // One service is degraded and its last report carries the marked age: only the health pane draws that figure.
     const svc = (f.health as { status: string; services: Record<string, unknown>[] }).services.find((x) => x.service === "market-data") ?? (f.health as { services: Record<string, unknown>[] }).services[0]!;
@@ -102,6 +100,8 @@ function view(): Fixtures {
     svc.age_s = FAULT_AGE_S;
     (f.health as { status: string }).status = "degraded";
   }
+  // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
+  // the whole document, and the pages draw the control state as unknown.
   if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
   // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
   // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.

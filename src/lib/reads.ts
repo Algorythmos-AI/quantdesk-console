@@ -17,6 +17,8 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/** An age in seconds: never below zero. A negative one would make whatever it is added to look younger than it is. */
+const isAge = (v: unknown): v is number => isNum(v) && v >= 0;
 const STATUSES = ["ok", "degraded", "down"];
 
 function invalid(status: number): ApiResult<never> {
@@ -79,7 +81,7 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   const rows: SnapshotRow[] = [];
   let skipped = 0;
   for (const s of b.snapshots) {
-    if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isNum(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
+    if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isAge(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
       const acct = isObj(s.account) ? s.account : {};
       const account = { grossUsd: isNum(acct.gross_usd) && acct.gross_usd >= 0 ? acct.gross_usd : null, brokerPositionCount: isNum(acct.broker_position_count) && Number.isInteger(acct.broker_position_count) && acct.broker_position_count >= 0 ? acct.broker_position_count : null };
       rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account });
@@ -150,6 +152,8 @@ export function parseHealth(b: unknown): HealthView | null {
   const services: HealthView["services"] = [];
   for (const s of b.services) {
     if (!isObj(s) || !isStr(s.service) || !STATUSES.includes(s.status as string)) return null;
+    // An age below zero is not an age, and the whole read is refused: "no age sent" is a different statement.
+    if (isNum(s.age_s) && s.age_s < 0) return null;
     // A check that does not fit is left out, never read: a service with a bad entry still draws, without it.
     const checks = Array.isArray(s.checks)
       ? s.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string)).map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))

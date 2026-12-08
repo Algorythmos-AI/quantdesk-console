@@ -314,7 +314,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                 </select>
                 {noAccount ? (
                   <span className="text-bad mt-1 block" data-testid="no-account">
-                    The account list could not be read, so there is no account to name. A kill needs no account and works now; this opens again when the list is back.
+                    The account list is not in: it is still being read, or it could not be read. So there is no account to name. A kill needs no account and works now; this opens again when the list is in.
                   </span>
                 ) : null}
               </label>

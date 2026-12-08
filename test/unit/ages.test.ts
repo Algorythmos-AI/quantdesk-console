@@ -59,6 +59,8 @@ describe("heartbeat", () => {
     expect(heartbeatView(30, 30, false).ok).toBe(true);
     expect(heartbeatView(31, 30, false)).toEqual({ ok: false, note: "over 30 s" });
     expect(heartbeatView(4, 30, true)).toEqual({ ok: false, note: "snapshot late" });
+    expect(heartbeatView(-4, 30, false)).toEqual({ ok: false, note: "age not known" });
+    expect(heartbeatView(0, 30, false).ok).toBe(true);
   });
 });
 
