@@ -227,6 +227,44 @@ test.describe("the live layer", () => {
     }).toPass({ timeout: 20_000 });
   });
 
+  test("what the browser is handed for the live layer holds no broker id, no account label and no raw text; and only the console's own pages may ask", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    // The mock api marks the broker's order id of every emitted event.
+    await emitOrders({ engine: "options_clone", event: "fill" });
+    await emitOrders({ engine: "gap_hunter" });
+    const kept = ["e2e-stream-mark-7c1e", "b-ostop", "b-stop-1", "broker_order_id", "stop_order_ids", "broker_status", "account_ref", "live-main"];
+    const handed: Record<string, string> = {};
+    for (const path of ["/api/live/options_clone", "/api/live/gap_hunter", "/api/live/gap_hunter?part=snapshot"]) {
+      const r = await page.request.get(path);
+      expect(r.status()).toBe(200);
+      expect(r.headers()["cache-control"]).toBe("no-store");
+      handed[path] = await r.text();
+    }
+    // The answers are real ones: rows and positions are in them.
+    expect(JSON.parse(handed["/api/live/options_clone"]!).snapshot.view.positions).toHaveLength(1);
+    expect(JSON.parse(handed["/api/live/gap_hunter"]!).orders.rows.length).toBeGreaterThan(0);
+    expect(JSON.parse(handed["/api/live/gap_hunter?part=snapshot"]!).orders).toBeNull();
+    // The pages' own payload carries the same seed to the panels.
+    for (const path of ["/options", "/gap-hunter", "/live"]) {
+      await page.goto(path);
+      await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+      handed[path] = await page.content();
+    }
+    // The owner controls name the account by its label on every page, so a page is not searched for that.
+    const onPage = (word: string) => word !== "live-main" && word !== "account_ref";
+    for (const [path, text] of Object.entries(handed)) for (const word of kept) if (path.startsWith("/api/") || onPage(word)) expect(text.includes(word), `${path} holds ${word}`).toBe(false);
+
+    const cross = await page.request.get("/api/live/gap_hunter", { headers: { "sec-fetch-site": "cross-site" } });
+    expect(cross.status()).toBe(403);
+    expect(await cross.json()).toMatchObject({ error: "CROSS_SITE" });
+    expect((await page.request.get("/api/live/gap_hunter", { headers: { "sec-fetch-site": "same-site" } })).status()).toBe(403);
+    const before = (await mockLog()).length;
+    for (const name of ["Gap_Hunter", "g", "gap-hunter", "gap_hunter%2F..%2Fx", "a".repeat(40)]) expect((await page.request.get(`/api/live/${name}`)).status(), name).toBe(404);
+    // A name that is not an engine's is refused before anything is asked of the api.
+    expect((await mockLog()).filter((l) => l.path.includes("Gap_Hunter") || l.path.includes("gap-hunter")).length).toBe(0);
+    expect(before).toBeGreaterThan(0);
+  });
+
   test("more order events than one page are read page by page up to a cap, and the page says older ones are not shown", async ({ page, scenario }) => {
     await scenario("many_orders");
     await page.goto("/gap-hunter");
