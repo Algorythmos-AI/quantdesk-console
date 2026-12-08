@@ -71,7 +71,8 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   nothing was listening is not waited for. Events numbered at or below the last one are taken as repeats; three in a row, or
   one far below, are taken as a stream that started over, which is followed from there with every engine read again.
 - A read between two draws that fails takes nothing off the page: the rows stay, dimmed and marked "Late", and the read is
-  tried again after 1 s, 2 s and 4 s, then left to the next draw. A full draw whose own read failed is the server's answer
+  tried again after 1 s, 2 s and 4 s, then left to the next draw. When what is held is itself a read that failed, there is nothing to keep: the newer answer
+  takes its place, with no "Late" mark and no retry. A full draw whose own read failed is the server's answer
   and replaces the rows with why it failed, in words. When the stream has said nothing for 45 s the header says "Updates silent,
   retrying", the rows are marked late and the stream is opened again.
 - An engine's order events are read 500 at a time, up to three pages for a draw; when older ones of today were not reached

@@ -167,8 +167,11 @@ test.describe("the live layer", () => {
   });
 
   test("on Live, a new position is drawn in place while the owner is in a kill dialog: what was typed stays, the rows that were there stay", async ({ page, scenario }) => {
+    const first = watchReads(page);
     await page.goto("/live");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    // The reads the page makes when its stream comes up are over before the change this test is about.
+    await first.settled(2);
     const held = page.getByTestId("engine-gap_hunter").getByTestId("position-row");
     await expect(held).toHaveCount(1);
     await expect(page.getByTestId("engine-options_clone").getByTestId("position-row")).toHaveCount(0);
@@ -189,7 +192,7 @@ test.describe("the live layer", () => {
     await expect(typed).toHaveValue("OWNER_CHECK");
     await expect(page.getByRole("dialog")).toBeVisible();
     // Live shows positions only, so the order events are not read for it.
-    expect([...asked].sort()).toEqual(["/api/live/gap_hunter?part=snapshot", "/api/live/options_clone?part=snapshot"]);
+    await expect.poll(() => [...asked].sort()).toEqual(["/api/live/gap_hunter?part=snapshot", "/api/live/options_clone?part=snapshot"]);
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Done and audited");
   });
@@ -464,7 +467,10 @@ test.describe("the live layer", () => {
       "the browser's word wins over the origin": { "sec-fetch-site": "cross-site", origin: own },
       "nothing at all": {},
     };
-    const logged = (await mockLog()).length;
+    // The page is left, and what it had under way is over: from here only this test asks anything of the console.
+    await page.goto("about:blank");
+    let logged = -1;
+    await expect.poll(async () => { const was = logged; logged = (await mockLog()).length; return logged === was; }, { intervals: [700] }).toBe(true);
     for (const [name, headers] of Object.entries(refused)) expect((await page.request.get("/api/live/gap_hunter", { headers })).status(), name).toBe(403);
     expect((await mockLog()).length, "nothing is asked of the api for a request that is refused").toBe(logged);
     const let_in: Record<string, Record<string, string>> = {
