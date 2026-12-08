@@ -29,8 +29,9 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   of four digits, no account tail). Unreadable rows are skipped and counted.
 - `/api/stream` relays the api's `/sse` with the console's key. The browser does not get the api's events as they are: each is
   checked against its contract, the denylist and the account label, and sent on as its type, its cursor and its time only
-  (`src/lib/stream-relay.ts`); one that does not fit is dropped and counted. `/api/control/*` forwards the Access token the browser
-  already has.
+  (`src/lib/stream-relay.ts`); one that does not fit is dropped and counted. The stream is given only to the console's own pages
+  (`src/lib/same-origin.ts`), and an api that takes the connection and does not begin its answer within five seconds is
+  treated as one that is down. `/api/control/*` forwards the Access token the browser already has.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 - Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
   saw that draw, on one shared one-second clock (`src/components/client/use-now.ts`), so a freshness badge turns late, the
@@ -46,7 +47,10 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   no read and is never behind one. The lists the controls offer carry the stamp of the draw they came from: when no draw has
   confirmed them for 30 s the bar says so, and a delivery cannot be closed from its row until they are current again.
 - A page whose frame throws shows `src/app/error.tsx` with the owner controls, and is tried again with every timed draw until it
-  can be drawn. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing from the layout.
+  can be drawn. A try waits while a control dialog is open or a control call is on its way, and the api's answer to a
+  control call is held outside the bar (`src/components/client/control-outcome.ts`), so it stays on screen through every try
+  and when the page is back. One control call at a time: a second confirm in the same moment sends nothing. A close picked
+  from a row of the delivery list is sent only while the list is current and still holds that delivery. If the root layout itself throws, `src/app/global-error.tsx` draws kill 1/2/3 on its own, with nothing from the layout.
 - One draw at a time (`src/components/client/live-link.tsx`): the timed refresh waits while the draw before it, a navigation
   or a part of the page is still arriving, and runs as soon as that is done.
 - Every page carries a Content-Security-Policy made in `src/proxy.ts` with a nonce for that request (`src/lib/csp.ts`): the

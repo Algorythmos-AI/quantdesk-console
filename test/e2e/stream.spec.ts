@@ -24,6 +24,42 @@ const listen = (page: Page) =>
 const heard = (page: Page) => page.evaluate(() => (window as unknown as { __stream: string }).__stream);
 
 test.describe("the relayed event stream", () => {
+  test("is given only to the console's own pages", async ({ page, baseURL }) => {
+    const ask = async (headers: Record<string, string>) => {
+      const ctl = new AbortController();
+      const res = await fetch(`${baseURL}/api/stream`, { headers: { "cf-access-jwt-assertion": "e2e.access.token", ...headers }, signal: ctl.signal });
+      const out = { status: res.status, type: res.headers.get("content-type") ?? "" };
+      ctl.abort();
+      return out;
+    };
+    const own = new URL(baseURL!).origin;
+    for (const [name, headers] of Object.entries({
+      "another site, by the browser's word": { "sec-fetch-site": "cross-site" },
+      "a sister site": { "sec-fetch-site": "same-site" },
+      "typed into the address bar": { "sec-fetch-site": "none" },
+      "no word from the browser and another origin": { origin: "https://evil.example" },
+      "no word from the browser and a page elsewhere": { referer: "https://evil.example/x" },
+      "the browser's word wins over the origin": { "sec-fetch-site": "cross-site", origin: own },
+      "nothing at all": {},
+    } as Record<string, Record<string, string>>)) {
+      const r = await ask(headers);
+      expect(r.status, name).toBe(403);
+      expect(r.type, name).toContain("application/json");
+    }
+    for (const [name, headers] of Object.entries({
+      "the console's own page": { "sec-fetch-site": "same-origin" },
+      "no word from the browser, the console's own origin": { origin: own },
+      "no word from the browser, a page of the console": { referer: `${own}/live` },
+    } as Record<string, Record<string, string>>)) {
+      const r = await ask(headers);
+      expect(r.status, name).toBe(200);
+      expect(r.type, name).toContain("text/event-stream");
+    }
+    // In a page, as the header's live link asks for it.
+    await page.goto("/engineering");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+  });
+
   test("an order event reaches the browser as its type, its cursor and its time, and nothing of the document", async ({ page }) => {
     await page.goto("/engineering");
     await listen(page);

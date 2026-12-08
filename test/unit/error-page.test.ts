@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import ErrorPage from "@/app/error";
 import GlobalError from "@/app/global-error";
 import { ControlBar } from "@/components/client/control-bar";
-import { clearControlLists, ControlBarHost, controlListsNow, setControlLists } from "@/components/client/control-bar-host";
+import { beginControlPost, controlOutcomeNow, controlPosting, endControlPost, setControlOutcome } from "@/components/client/control-outcome";
 import { PaneBoundary } from "@/components/client/pane-boundary";
 import { Late } from "@/components/pane";
 
@@ -67,11 +67,19 @@ describe("the last-resort screen, when the frame itself could not be drawn", () 
   });
 });
 
+// The lists are held by the module itself, so each test takes the module anew: nothing read yet.
+type Host = typeof import("@/components/client/control-bar-host");
+let host: Host;
+const freshHost = async () => {
+  vi.resetModules();
+  host = await import("@/components/client/control-bar-host");
+};
+
 describe("the owner controls before any list has been read", () => {
-  beforeEach(() => clearControlLists());
+  beforeEach(freshHost);
 
   it("are drawn in full with no account, the desk's own engines and no delivery list", () => {
-    const html = renderToStaticMarkup(createElement(ControlBarHost));
+    const html = renderToStaticMarkup(createElement(host.ControlBarHost));
     for (const name of ["Kill 1", "Kill 2", "Kill 3", "Disarm"]) expect(html).toContain(name);
     expect(html).not.toContain('data-testid="deliveries"');
     expect(html).not.toContain('data-testid="lists-late"');
@@ -79,7 +87,9 @@ describe("the owner controls before any list has been read", () => {
 });
 
 describe("the lists the owner controls offer, and the draw they came from", () => {
-  beforeEach(() => clearControlLists());
+  beforeEach(freshHost);
+  const controlListsNow = () => host.controlListsNow();
+  const setControlLists = (...a: Parameters<Host["setControlLists"]>) => host.setControlLists(...a);
   const lists = { accounts: ["live-main"], engines: ["options_clone"], deliveries: [{ id: "dlv-20261201-0001", qty: 100, kind: "exercise" as const, date: "2026-12-01", closed: false }] };
 
   it("hold no stamp before the first read", () => {
@@ -117,6 +127,36 @@ describe("the lists the owner controls offer, and the draw they came from", () =
     expect(buttonOf(html, /Close delivery dlv-/)).toMatch(/ disabled=""/);
     expect(html).toContain("off: this list is late");
     for (const kill of [/Kill 1/, /Kill 2/, /Kill 3/, />Disarm</, /Close delivery…/]) expect(buttonOf(html, kill)).not.toMatch(/ disabled=""/);
+  });
+});
+
+describe("the api's answer to a control call", () => {
+  const done = { tone: "good" as const, headline: "Done and audited", detail: "Recorded in the audit log as entry 7." };
+
+  it("is held outside the bar, so a bar that is drawn anew still says it", () => {
+    setControlOutcome(done);
+    expect(controlOutcomeNow()).toEqual(done);
+    // Two separate draws of the bar, as after the error screen is tried again, and of the error screen itself.
+    for (let i = 0; i < 2; i += 1) expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).toContain("Recorded in the audit log as entry 7.");
+    expect(renderToStaticMarkup(createElement(ErrorPage, { error: new Error("boom"), reset: () => undefined }))).toContain("Recorded in the audit log as entry 7.");
+    setControlOutcome(null);
+    expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).not.toContain("Done and audited");
+  });
+
+  it("one call at a time: a second one in the same moment is not begun", () => {
+    expect(controlPosting()).toBe(false);
+    expect(beginControlPost()).toBe(true);
+    expect(controlPosting()).toBe(true);
+    expect(beginControlPost()).toBe(false);
+    endControlPost();
+    expect(controlPosting()).toBe(false);
+    expect(beginControlPost()).toBe(true);
+    endControlPost();
+  });
+
+  it("no export of the control bar's host exists only for tests", () => {
+    const src = readFileSync(new URL("../../src/components/client/control-bar-host.tsx", import.meta.url), "utf8");
+    expect(src).not.toMatch(/clearControlLists/);
   });
 });
 

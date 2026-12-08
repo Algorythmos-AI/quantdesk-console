@@ -17,6 +17,31 @@ export function sentNow(): number {
   return Date.now();
 }
 
+/** A delivery as the control bar's list holds it, as far as sending a close needs to know. */
+export interface ListedDelivery {
+  id: string;
+  qty: number;
+  closed: boolean;
+}
+
+/**
+ * Why a control call may not be sent now, or null when it may. Asked when the confirm is drawn (it is then off, and
+ * the dialog says why) and again at the moment of sending, against the lists as they are then.
+ *
+ * A kill and the clearing of a kill need no list and are never refused here. An arm or a disarm names an account. A
+ * close picked from a row of the delivery list (`pickedId`) is sent only while that list is current and still holds
+ * that delivery, long and open: a list read again without it means it was closed, or is gone. A close whose id the
+ * owner typed is not held to the list.
+ */
+export function sendRefusal(p: { kind: string; account: string; pickedId?: string; deliveries: readonly ListedDelivery[] | null; listsLate: boolean }): "no_account" | "late_row" | "gone_row" | null {
+  if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return "no_account";
+  if (p.kind === "close_delivery" && p.pickedId !== undefined) {
+    if (p.listsLate) return "late_row";
+    if (!(p.deliveries ?? []).some((d) => d.id === p.pickedId && !d.closed && d.qty > 0)) return "gone_row";
+  }
+  return null;
+}
+
 // What follows is shared by the control bar and by the last-resort error screen (app/global-error.tsx), which draws
 // its own kill buttons with nothing from the page: one wording of the api's answer and one body for a kill.
 

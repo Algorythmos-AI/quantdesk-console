@@ -5,6 +5,7 @@ import { TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect } from "react";
 import { ControlBarHost } from "@/components/client/control-bar-host";
+import { controlPosting } from "@/components/client/control-outcome";
 import { REFRESH_EVERY_MS } from "@/components/client/currency";
 import { onDrawLanded } from "@/components/client/pending";
 import { Button } from "@/components/ui/button";
@@ -17,15 +18,17 @@ import { Card, CardTitle } from "@/components/ui/card";
  *
  * It does not wait for a click. The header's timed refresh keeps running while this is shown, and each time one of
  * its draws arrives the page is tried again with it: when the page can be drawn, it is back by itself. No second
- * timer and no second refresh is started here, so nothing stacks. A try is skipped while a control dialog is open:
- * trying the page again redraws this screen, and a kill being typed is never taken out of the owner's hands.
+ * timer and no second refresh is started here, so nothing stacks. A try is skipped while a control dialog is open or
+ * a control call is on its way: trying the page again redraws this screen, and a kill being typed or sent is never
+ * taken out of the owner's hands. What the api answered is held outside the screen (client/control-outcome.ts), so
+ * it is still said after every try, and when the page is back.
  */
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const router = useRouter();
   useEffect(
     () =>
       onDrawLanded(() => {
-        if (document.querySelector("dialog[open]") !== null) return;
+        if (document.querySelector("dialog[open]") !== null || controlPosting()) return;
         startTransition(() => reset());
       }),
     [reset],

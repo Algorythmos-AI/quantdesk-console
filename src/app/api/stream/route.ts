@@ -1,4 +1,5 @@
 import { apiOpen } from "@/lib/api";
+import { fromOwnPage } from "@/lib/same-origin";
 import { relayStream, type DropCounts } from "@/lib/stream-relay";
 
 // The api's live stream, relayed with the console's key (a browser cannot sign). The browser does not get the api's
@@ -27,6 +28,10 @@ function dropLog(): (counts: DropCounts, ended: boolean) => void {
 }
 
 export async function GET(req: Request): Promise<Response> {
+  // Only the console's own pages are given the stream (lib/same-origin.ts). Nothing is asked of the api for anyone else.
+  if (!fromOwnPage(req.headers)) {
+    return new Response(JSON.stringify({ error: "CROSS_SITE", codes: ["CROSS_SITE"] }), { status: 403, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  }
   const extra: Record<string, string> = {};
   const last = req.headers.get("last-event-id");
   if (last && /^o\d{1,18};s\d{1,18}$/.test(last)) extra["last-event-id"] = last;

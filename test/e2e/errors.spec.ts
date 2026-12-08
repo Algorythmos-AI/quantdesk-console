@@ -56,6 +56,44 @@ test.describe("the last-resort screen", () => {
   });
 });
 
+test.describe("the last-resort screen, tried again", () => {
+  const broken = (page: Page) =>
+    page.addInitScript(() => {
+      (window as unknown as { EventSource: unknown }).EventSource = function () {
+        throw new Error("e2e synthetic frame fault 9a2f");
+      };
+    });
+
+  test("the answer to a kill stays when the console is tried again and still cannot be drawn", async ({ page }) => {
+    await broken(page);
+    await page.goto("/");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 1" }).click();
+    const result = page.getByTestId("global-kill-result");
+    await expect(result).toContainText("Done and audited");
+    const said = /Done and audited.*entry \d+\./s.exec(await result.innerText())![0].replace(/\s+/g, " ");
+    for (let i = 0; i < 2; i += 1) {
+      await page.getByTestId("global-error").evaluate((el) => ((el as unknown as { seen?: boolean }).seen = true));
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(() => page.getByTestId("global-error").evaluate((el) => (el as unknown as { seen?: boolean }).seen === true)).toBe(false);
+      await expect(result).toHaveText(said, { useInnerText: true });
+    }
+  });
+
+  test("two clicks on the confirm in one moment send one kill", async ({ page }) => {
+    await broken(page);
+    await page.goto("/");
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 2" }).evaluate((b) => {
+      (b as HTMLButtonElement).click();
+      (b as HTMLButtonElement).click();
+    });
+    await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
+    await page.waitForTimeout(500);
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+});
+
 test.describe("a page whose frame could not be drawn", () => {
   // The safety panel, which is in the frame of the page, is the only reader of a tile's source key: with the flag up,
   // working that key out throws, in this browser only.
@@ -104,12 +142,76 @@ test.describe("a page whose frame could not be drawn", () => {
     await expect(page.getByLabel("Reason code")).toHaveValue("E2E_HELD");
     await expect(page.getByTestId("page-error")).toBeVisible();
     await page.getByRole("button", { name: "Set kill 2" }).click();
-    await expect(page.getByTestId("control-result").or(page.getByTestId("safety-panel")).first()).toBeVisible();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
     const calls = (await mockLog()).filter((r) => r.method === "POST");
     expect(JSON.parse(calls.at(-1)!.body)).toEqual({ scope: "root", state: 2, reason_code: "E2E_HELD" });
-    // With the dialog closed the page comes back, and shows the kill.
+    // With the dialog closed the page comes back, shows the kill, and still says what the api answered.
     await expect(page.getByTestId("page-error")).toHaveCount(0, { timeout: 15_000 });
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+  });
+
+  test("the answer to a kill set on it stays through every retry, and is still there when the page is back", async ({ page }) => {
+    test.setTimeout(90_000); // three retries and the way back, each on the page's ten-second rhythm
+    await fault(page);
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await flag(page, true);
+    await expect(page.getByTestId("page-error")).toBeVisible();
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    const result = page.getByTestId("control-result");
+    await expect(result).toContainText("Done and audited");
+    const said = /Done and audited.*entry \d+\./s.exec(await result.innerText())![0].replace(/\s+/g, " ");
+    // The cause stays: each draw that lands tries the page again and draws this screen again. Three of them.
+    const screen = page.getByTestId("page-error");
+    for (let i = 0; i < 3; i += 1) {
+      await screen.evaluate((el) => ((el as unknown as { seen?: boolean }).seen = true));
+      await emit();
+      await expect.poll(() => screen.evaluate((el) => (el as unknown as { seen?: boolean }).seen === true), { timeout: 15_000 }).toBe(false);
+      await expect(result).toHaveText(said, { useInnerText: true });
+    }
+    await flag(page, false);
+    await expect(page.getByTestId("page-error")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+    await expect(result).toHaveText(said, { useInnerText: true });
+  });
+
+  test("a retry does not take the screen away while a kill is on its way to the api", async ({ page }) => {
+    await fault(page);
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await flag(page, true);
+    const screen = page.getByTestId("page-error");
+    await expect(screen).toBeVisible();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/control/kill", async (r) => {
+      await held;
+      await r.continue();
+    });
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await screen.evaluate((el) => ((el as unknown as { seen?: boolean }).seen = true));
+    await emit();
+    await page.waitForTimeout(3000);
+    await emit();
+    await page.waitForTimeout(1500);
+    expect(await screen.evaluate((el) => (el as unknown as { seen?: boolean }).seen === true), "the screen was not drawn again while the kill was on its way").toBe(true);
+    release();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+  });
+
+  test("two clicks on the confirm in one moment send one kill", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).evaluate((b) => {
+      (b as HTMLButtonElement).click();
+      (b as HTMLButtonElement).click();
+    });
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+    await page.waitForTimeout(500);
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(1);
   });
 });
 
@@ -171,6 +273,31 @@ test.describe("the lists the owner controls offer", () => {
     await expect(page.getByTestId("lists-late")).toContainText(/4\d s ago/);
     await expect(row(page)).toBeDisabled();
     await expect(page.getByTestId("delivery-row").first()).toContainText("off: this list is late");
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+  });
+
+  test("a close opened from a row is not sent once that delivery has left the list, and the dialog says so", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/live");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await row(page).click();
+    const confirm = page.getByRole("button", { name: "Close it" });
+    await expect(confirm).toBeEnabled();
+    // The list is read again and the delivery is not in it any more (closed elsewhere, or gone). The list is not late.
+    await scenario("default");
+    await emit();
+    await expect(page.getByTestId("deliveries")).toContainText("None recorded", { timeout: 15_000 });
+    await expect(page.getByTestId("lists-late")).toHaveCount(0);
+    await expect(page.getByTestId("gone-row")).toContainText("no longer in the list");
+    await expect(confirm).toBeDisabled();
+    // Not sent even when the form is submitted past the button.
+    await page.getByRole("dialog").locator("form").evaluate((f) => (f as HTMLFormElement).requestSubmit());
+    await page.waitForTimeout(500);
+    expect((await mockLog()).filter((r) => r.method === "POST")).toHaveLength(0);
+    // A kill is not held up by any of this.
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: /Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Done and audited");

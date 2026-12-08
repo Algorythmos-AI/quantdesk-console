@@ -24,14 +24,26 @@ const danger: CSSProperties = { ...button, borderColor: "#b91c1c", background: "
 const field: CSSProperties = { font: "inherit", display: "block", width: "100%", boxSizing: "border-box", minHeight: 44, padding: "6px 10px", marginTop: 4, borderRadius: 6, border: "1px solid #6b7280", background: "#ffffff", color: "inherit" };
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8 };
 
+// "Try again" draws this screen anew when the frame still fails. What the api answered to the last kill, and whether
+// one is on its way, are kept here, outside the component, so the answer is still on screen after that.
+let lastOutcome: Outcome | null = null;
+let sending = false;
+
 function KillControls() {
   const [pending, setPending] = useState<1 | 2 | 3 | null>(null);
   const [scope, setScope] = useState("root");
   const [reason, setReason] = useState("OWNER");
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [outcome, setShown] = useState<Outcome | null>(() => lastOutcome);
+  const setOutcome = (o: Outcome | null) => {
+    lastOutcome = o;
+    setShown(o);
+  };
 
   const send = async (state: 1 | 2 | 3) => {
+    // Set at once, not at the next draw: two confirms in one moment are one kill.
+    if (sending) return;
+    sending = true;
     setBusy(true);
     setOutcome(null);
     try {
@@ -41,6 +53,7 @@ function KillControls() {
     } catch {
       setOutcome(describeOutcome("kill", 502, null));
     } finally {
+      sending = false;
       setBusy(false);
       setPending(null);
     }

@@ -48,13 +48,6 @@ export function setControlLists(next: Lists, stamp: number): void {
   for (const fn of [...listeners]) fn();
 }
 
-/** Back to "nothing read yet" (the unit tests start from it). */
-export function clearControlLists(): void {
-  held = EMPTY;
-  listsKey = JSON.stringify(EMPTY.lists);
-  for (const fn of [...listeners]) fn();
-}
-
 function ListsAge({ stamp }: { stamp: number }) {
   return <>{describeAge(useAgeS(stamp))}</>;
 }
