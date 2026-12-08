@@ -222,7 +222,7 @@ test.describe("a page that stops being current never reads all clear", () => {
     await page.clock.runFor(11_000);
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
   });
-  test("an event from the stream redraws the page (the relay passes events through)", async ({ page, scenario }) => {
+  test("an event from the stream redraws the page", async ({ page, scenario }) => {
     await page.goto("/");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await scenario("stale");

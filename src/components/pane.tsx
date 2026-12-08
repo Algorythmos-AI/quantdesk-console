@@ -62,9 +62,17 @@ export function Pane({ name, children }: { name: string; children: ReactNode }) 
   );
 }
 
-/** A small part inside the frame (a badge in the title, a notice): nothing is shown in its place while it is read. */
-export function Late({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<span hidden data-pending="" />}>{children}</Suspense>;
+/**
+ * A small part inside the frame (a badge in the title, a notice): nothing is shown in its place while it is read. It
+ * fails on its own like a pane: if its read is refused or drawing it throws, `name` is said to be unknown in its
+ * place, and the rest of the page, the owner controls included, stays.
+ */
+export function Late({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <PaneBoundary name={name} stamp={stampNow()} inline>
+      <Suspense fallback={<span hidden data-pending="" />}>{children}</Suspense>
+    </PaneBoundary>
+  );
 }
 
 /**
@@ -100,7 +108,7 @@ export function Safety({ desk }: { desk: Promise<Desk> }) {
       <div className="mt-2">
         <SafetyPanelHost stamp={stampNow()} />
       </div>
-      <Late>
+      <Late name="Safety switches">
         <When p={desk}>{(d) => <SafetySync view={safetyOf(d)} stamp={stampNow()} />}</When>
       </Late>
     </Card>
@@ -121,8 +129,8 @@ export function Controls({ lists }: { lists: ReturnType<typeof controlLists> }) 
   return (
     <div data-testid="controls">
       <ControlBarHost />
-      <Late>
-        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} />}</When>
+      <Late name="The lists of the owner controls">
+        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} stamp={stampNow()} />}</When>
       </Late>
     </div>
   );

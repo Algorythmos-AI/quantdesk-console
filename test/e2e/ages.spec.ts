@@ -99,6 +99,34 @@ test.describe("the control state's own age", () => {
     await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed, but late");
     await expect(page.getByTestId("safety-panel")).toContainText(/Control state 2 min ago \(late\)/);
   });
+  test("Live does not call an old arming record armed: it agrees with the safety card", async ({ page, scenario }) => {
+    await scenario("control_old");
+    await page.goto("/live");
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed, but late");
+    const limits = page.getByTestId("limits-live-main");
+    await expect(limits).toContainText("Armed, but late");
+    await expect(limits.getByTestId("armed-late")).toContainText("The control state is late: this may no longer hold.");
+  });
+  test("Live says an old 'not armed' is late too", async ({ page, scenario }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
+    await scenario("control_old");
+    await page.reload();
+    await expect(page.getByTestId("tile-arm-live-main")).toContainText("Not armed, but late");
+    await expect(page.getByTestId("limits-live-main")).toContainText("Not armed, but late");
+  });
+  test("Live's Armed turns late in the browser when the control state passes its limit with no new draw", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/live");
+    const limits = page.getByTestId("limits-live-main");
+    await expect(limits).toContainText("Armed");
+    await expect(limits.locator('[data-sourced="late"]')).toHaveCount(0);
+    await page.route(/_rsc=/, () => undefined);
+    await page.clock.runFor(35_000);
+    await expect(limits.locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
+  });
   test("a control document of this moment is current", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("tile-kill-root")).toHaveText(/Off$/);

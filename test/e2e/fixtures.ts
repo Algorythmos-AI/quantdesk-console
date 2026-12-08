@@ -38,9 +38,10 @@ export async function scan(page: Page): Promise<string[]> {
   return violations.map((v) => `${v.id} x${v.nodes.length}: ${v.nodes[0]?.target.join(" ") ?? ""}`);
 }
 
-export async function emit(): Promise<void> {
+/** Has the mock api write one event to its stream: a real-shaped snapshot, or the `kind` named (test/mock-api/server.ts). */
+export async function emit(kind = "snapshot"): Promise<void> {
   const ctx = await pwRequest.newContext();
-  await ctx.get(`${API}/__emit`);
+  await ctx.get(`${API}/__emit?kind=${kind}`);
   await ctx.dispose();
 }
 
@@ -53,3 +54,12 @@ export async function mockLog(): Promise<{ method: string; path: string; headers
 }
 
 export const PAGES = ["/", "/options", "/live", "/risk", "/calendar", "/readiness", "/gap-hunter", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;
+
+/** How many streams the mock api holds open now. */
+export async function streamClients(): Promise<number> {
+  const ctx = await pwRequest.newContext();
+  const r = await ctx.get(`${API}/__clients`);
+  const j = (await r.json()) as { clients: number };
+  await ctx.dispose();
+  return j.clients;
+}

@@ -99,7 +99,7 @@ export async function OptionsLive() {
       <PageTitle title="Options Clone">
         <span className="flex flex-wrap items-center gap-2">
           <Badge tone="info">First live engine</Badge>
-          <Late>
+          <Late name="Freshness">
             <When p={day}>
               {({ snap, f, today }) => (
                 <>

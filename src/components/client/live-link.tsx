@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { REFRESH_EVERY_MS } from "./currency";
-import { drawArriving, navPending } from "./pending";
+import { drawArriving, drawLanded, navPending } from "./pending";
 
 type Conn = "connecting" | "live" | "reconnecting";
 
@@ -44,9 +44,13 @@ export function LiveLink() {
   const since = useRef<number | null>(null);
   const landed = useRef<() => void>(() => {});
 
+  const wasRefreshing = useRef(false);
   useEffect(() => {
     busy.current = refreshing;
     if (!refreshing) landed.current();
+    // A refresh that was under way has arrived: whoever waits for a new draw is told (client/pending.ts).
+    if (wasRefreshing.current && !refreshing) drawLanded();
+    wasRefreshing.current = refreshing;
   }, [refreshing]);
 
   useEffect(() => {
