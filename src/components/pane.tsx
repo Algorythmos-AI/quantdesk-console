@@ -98,7 +98,7 @@ export function Safety({ desk }: { desk: Promise<Desk> }) {
     <Card aria-labelledby="safety-h" data-testid="safety-card">
       <CardTitle id="safety-h">Safety switches</CardTitle>
       <div className="mt-2">
-        <SafetyPanelHost />
+        <SafetyPanelHost stamp={stampNow()} />
       </div>
       <Late>
         <When p={desk}>{(d) => <SafetySync view={safetyOf(d)} stamp={stampNow()} />}</When>

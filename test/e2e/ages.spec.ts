@@ -272,10 +272,58 @@ test.describe("an api that does not answer", () => {
   const killOne = async (page: Page) => {
     const kill = page.getByRole("button", { name: /Kill 1/ });
     await expect(kill).toBeVisible({ timeout: 2000 });
-    await kill.click({ timeout: 2000 });
+    // The button is in the page before the browser has taken it over; a click in that moment does nothing, so it is tried until the dialog opens.
+    await expect(async () => {
+      await kill.click({ timeout: 500 });
+      await expect(page.getByRole("button", { name: "Set kill 1" })).toBeVisible({ timeout: 300 });
+    }).toPass({ timeout: 2000 });
     await page.getByRole("button", { name: "Set kill 1" }).click({ timeout: 2000 });
     await expect(page.getByTestId("control-result")).toContainText("Done and audited", { timeout: 5000 });
   };
+  /** A refresh is under way and cannot finish: the state a loaded page is in most of the time once the api stops answering. */
+  const hangMidRefresh = async (page: Page, scenario: (name: string) => Promise<void>) => {
+    await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
+    await scenario("hang");
+    await emit();
+    await expect(page.getByTestId("live-link")).toHaveAttribute("data-refreshing", "", { timeout: 4000 });
+  };
+  /** After the api is back: the kill shows, and the timed refresh is still running (a later draw starts and lands). */
+  const recovers = async (page: Page, scenario: (name: string) => Promise<void>) => {
+    await scenario("default");
+    await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "on", { timeout: 45_000 });
+    await expect(page.locator("#main").getByTestId("read-failed")).toHaveCount(0, { timeout: 15_000 });
+    const link = page.getByTestId("live-link");
+    await expect(link).not.toHaveAttribute("data-refreshing", "", { timeout: 15_000 });
+    const before = (await mockLog()).filter((r) => r.method === "GET" && r.path === "/control/state").length;
+    await expect.poll(async () => (await mockLog()).filter((r) => r.method === "GET" && r.path === "/control/state").length, { timeout: 15_000 }).toBeGreaterThan(before);
+    await expect(link).not.toHaveAttribute("data-refreshing", "", { timeout: 15_000 });
+    await expect(page.getByTestId("not-current")).toHaveCount(0);
+    await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
+  };
+
+  test("a refresh is under way when the api stops answering: the kill on the same page still posts, and the refreshes go on after", async ({ page, scenario }) => {
+    test.setTimeout(120_000);
+    await page.goto("/live");
+    await hangMidRefresh(page, scenario);
+    await killOne(page);
+    expect(await killPosted()).toBe(true);
+    await recovers(page, scenario);
+  });
+
+  test("a refresh is under way when the api stops answering: a tab click still brings the new page's kill within 2 s, and the refreshes go on after", async ({ page, scenario }) => {
+    test.setTimeout(120_000);
+    await page.goto("/");
+    await hangMidRefresh(page, scenario);
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Live", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible({ timeout: 2000 });
+    await killOne(page);
+    expect(await killPosted()).toBe(true);
+    // The card came with the page before: it does not repeat that page's all-clear while this page's read is out.
+    await expect(page.locator("#main").getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear");
+    await recovers(page, scenario);
+  });
+
   const killPosted = async () => (await mockLog()).some((r) => r.method === "POST" && r.path === "/control/kill");
 
   for (const path of ["/", "/live"]) {
