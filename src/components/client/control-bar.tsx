@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { armExpiry, pickAccount, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
 
 /**
@@ -79,6 +80,8 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
+  // Read from the current list on every draw: the list may arrive, or change, after the bar first drew.
+  const account = pickAccount(form.account, accounts);
 
   const open = (p: Pending) => {
     setPending(p);
@@ -98,19 +101,19 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
 
   const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
   const armBody = (startMs: number) => ({
-    account_ref: form.account,
+    account_ref: account,
     budgets: engines.filter((e) => (budgets[e] ?? "") !== "").map((e) => ({ engine: e, usd: num(budgets[e] ?? "") })),
     per_trade_max_loss_usd: num(form.trade),
     per_day_max_loss_usd: num(form.day),
     per_week_max_loss_usd: num(form.week),
     max_positions: num(form.positions),
     max_gross_usd: num(form.gross),
-    expires_at: Number.isFinite(num(form.hours)) ? new Date(startMs + num(form.hours) * 3_600_000).toISOString() : "",
+    expires_at: armExpiry(startMs, num(form.hours)),
   });
   const armProblems = (): string[] => {
     const b = armBody(0);
     const out: string[] = [];
-    if (!form.account) out.push("Pick an account.");
+    if (!account) out.push("Pick an account.");
     if (b.budgets.length === 0 || b.budgets.some((x) => !Number.isFinite(x.usd) || x.usd < 0)) out.push("Give every engine you arm a budget in dollars.");
     for (const [k, v] of [["per trade", b.per_trade_max_loss_usd], ["per day", b.per_day_max_loss_usd], ["per week", b.per_week_max_loss_usd], ["gross", b.max_gross_usd]] as const) {
       if (!Number.isFinite(v) || v < 0) out.push(`Give the ${k} limit in dollars.`);
@@ -122,6 +125,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
 
   const send = async () => {
     if (!pending) return;
+    if ((pending.kind === "disarm" || pending.kind === "arm") && account === "") return; // never a call naming no account
     setBusy(true);
     setOutcome(null);
     const action: string = pending.kind;
@@ -130,7 +134,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
     if (pending.kind === "kill") {
       body = form.scope === "root" ? { scope: "root", state: pending.state, reason_code: form.reason } : { scope: "engine", engine: form.scope, state: pending.state, reason_code: form.reason };
     } else if (pending.kind === "disarm") {
-      body = { account_ref: form.account };
+      body = { account_ref: account };
     } else if (pending.kind === "kill_clear") {
       const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
@@ -138,7 +142,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
       // Execution acts only on requests addressed to itself (gateway `close_deliveries`: engine "execution").
       body = { engine: "execution", symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
     } else {
-      body = armBody(reviewedAt);
+      body = armBody(sentNow()); // the arming runs from the moment it is sent, not from the review
       headers["x-qd-step-up"] = form.code.trim();
     }
     try {
@@ -156,6 +160,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
   };
 
   const problems = pending?.kind === "arm" ? armProblems() : [];
+  const noAccount = (pending?.kind === "disarm" || pending?.kind === "arm") && account === "";
   const title =
     pending?.kind === "kill"
       ? `Kill state ${pending.state}: ${KILL_WORDS[pending.state]}`
@@ -224,7 +229,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
               e.preventDefault();
               if (pending.kind === "arm" && !review) {
                 if (armProblems().length === 0) {
-                  setReviewedAt(Date.now());
+                  setReviewedAt(sentNow());
                   setReview(true);
                 }
                 return;
@@ -297,11 +302,16 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
             {pending.kind === "disarm" || pending.kind === "arm" ? (
               <label className="block text-sm">
                 Account
-                <select className={field} value={form.account} onChange={set("account")} required>
+                <select className={field} value={account} onChange={set("account")} required>
                   {accounts.map((a) => (
                     <option key={a} value={a}>{a}</option>
                   ))}
                 </select>
+                {noAccount ? (
+                  <span className="text-bad mt-1 block" data-testid="no-account">
+                    The account list could not be read, so there is no account to name. A kill needs no account and works now; this opens again when the list is back.
+                  </span>
+                ) : null}
               </label>
             ) : null}
             {pending.kind === "arm" && !review ? (
@@ -334,7 +344,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={busy}>
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={busy || noAccount}>
                 {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>
@@ -371,7 +381,7 @@ function ArmReview({ body }: { body: ArmBody }) {
         <li>Most lost in a week: {usd(body.per_week_max_loss_usd)}</li>
         <li>Most gross exposure: {usd(body.max_gross_usd)}</li>
         <li>Most positions: {body.max_positions}</li>
-        <li>Ends at {body.expires_at}</li>
+        <li>Ends about {body.expires_at} (counted from the moment you confirm)</li>
       </ul>
     </div>
   );
