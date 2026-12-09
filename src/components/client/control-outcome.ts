@@ -1,12 +1,13 @@
 "use client";
 
-import { anySending, askBeforeLeaving, beginCall, endCall, type ControlCall, type Outcome } from "@/lib/control-form";
+import { anySending, askBeforeLeaving, beginCall, dismissCall, endCall, type ControlCall, type Outcome } from "@/lib/control-form";
 
 // The control calls on their way and the api's answers to the last ones. They are kept outside any component, as the
 // control bar's lists are (control-bar-host.tsx): the bar is drawn anew when the error screen tries its page again
 // and when the page comes back, and what the api answered to a kill must still be on screen then. Each call has its
 // own line (lib/control-form.ts `beginCall`): an answer is put on the line of the call it answers, whatever else was
-// sent meanwhile, and is replaced by a later call, and by nothing else.
+// sent meanwhile. An answer gives way to a later call; a kill's answer that did not say "done" stays until that kill
+// is sent again, a clear that covers it is done, or the owner dismisses it.
 let calls: readonly ControlCall[] = [];
 const listeners = new Set<() => void>();
 // A reload or a closed tab can cancel a call that is out: the browser asks before leaving while one is.
@@ -51,5 +52,11 @@ export function beginControlPost(key: string, label: string, what: { kind?: stri
 /** The answer to the call with `key` is in. */
 export function endControlPost(key: string, outcome: Outcome): void {
   calls = endCall(calls, key, outcome);
+  tell();
+}
+
+/** The owner dismissed the answered line of `key`. */
+export function dismissControlCall(key: string): void {
+  calls = dismissCall(calls, key);
   tell();
 }

@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useSyncExternalStore, type CSSProperties } from "react";
-import { anySending, askBeforeLeaving, beginCall, CONTROL_CALL_HEADERS, controlKey, controlLabel, endCall, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, type ControlCall, type Outcome } from "@/lib/control-form";
+import { anySending, askBeforeLeaving, beginCall, CONTROL_CALL_HEADERS, controlKey, controlLabel, dismissCall, endCall, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, type ControlCall, type Outcome } from "@/lib/control-form";
 import { KNOWN_ENGINES } from "@/lib/engines";
 
 // The last boundary: an error in the root layout itself, where the site's own shell and styles may be the thing that
@@ -146,6 +146,19 @@ function KillControls() {
           c.outcome ? (
             <p key={c.key} style={{ margin: "12px 0 0", padding: "8px 10px", borderRadius: 6, border: "1px solid", ...TONE[c.outcome.tone] }}>
               <strong>{c.outcome.headline}.</strong> {c.label}: {c.outcome.detail}
+              {isKept(c) ? (
+                <button
+                  type="button"
+                  style={{ ...button, display: "block", marginTop: 8 }}
+                  aria-label={`Dismiss: ${c.label}`}
+                  onClick={() => {
+                    calls = dismissCall(calls, c.key);
+                    tell();
+                  }}
+                >
+                  Dismiss
+                </button>
+              ) : null}
             </p>
           ) : (
             <p key={c.key} style={{ margin: "12px 0 0", color: "#374151" }}>

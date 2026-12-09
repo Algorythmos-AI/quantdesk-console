@@ -198,7 +198,7 @@ test.describe("one panel's failure stays in that panel", () => {
     await expect(page.getByTestId("today-options")).toBeVisible();
     await expect(page.getByTestId("today-readiness")).toBeVisible();
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Done and audited");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
@@ -222,7 +222,7 @@ test.describe("one panel's failure stays in that panel", () => {
     await page.goto("/live");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
     await expect(page.getByTestId("tile-arm-unknown")).toContainText("Unknown");
-    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible();
     await page.goto("/risk");
     await expect(page.getByTestId("risk-arming").getByTestId("read-failed")).toContainText("did not fit its contract");
   });
@@ -274,7 +274,7 @@ test.describe("an api that answers slowly", () => {
       // The safety card's frame is there, in words and not as an all-clear, before any read has answered.
       await expect(page.getByTestId("safety-reading")).toContainText("This is not an all-clear");
       await expect(page.getByTestId("pane-pending").first()).toContainText("being read");
-      if (path !== "/options") await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible();
+      if (path !== "/options") await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible();
       await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear", { timeout: 15_000 });
       await expect(page.locator("[data-pending]")).toHaveCount(0, { timeout: 15_000 });
       await expect(page.getByTestId("pane-error")).toHaveCount(0);
@@ -300,7 +300,7 @@ test.describe("an api that answers slowly", () => {
 test.describe("an api that does not answer", () => {
   // Looked for inside the page's own frame: a part still on its way from the server is held outside it until it is placed.
   const killOne = async (page: Page) => {
-    const kill = page.getByRole("button", { name: /Kill 1/ });
+    const kill = page.getByRole("button", { name: /^Kill 1/ });
     await expect(kill).toBeVisible({ timeout: 2000 });
     // The button is in the page before the browser has taken it over; a click in that moment does nothing, so it is tried until the dialog opens.
     await expect(async () => {
@@ -371,7 +371,7 @@ test.describe("an api that does not answer", () => {
       await expect(page.locator("[data-pending]")).toHaveCount(0, { timeout: 30_000 });
       await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
       await expect(page.locator("#main").getByTestId("read-failed").first()).toBeVisible();
-      await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible();
       // One draw at a time while the api hangs: over 12 s no more reads start than one draw's worth.
       const before = await reads();
       await page.waitForTimeout(12_000);
@@ -397,7 +397,7 @@ test.describe("an api that does not answer", () => {
     expect(await page.locator("[data-pending]").count()).toBeGreaterThan(0);
     expect(await killPosted()).toBe(true);
     await expect(page.locator("[data-pending]")).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible();
     await scenario("default");
     await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "on", { timeout: 45_000 });
     await expect(page.locator("#main").getByTestId("engine-options_clone")).toBeVisible();

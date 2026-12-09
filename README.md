@@ -38,6 +38,9 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   own pages (`src/lib/same-origin.ts`; anything else gets 403, and that includes a browser that sends neither
   `Sec-Fetch-Site` nor an `Origin` or `Referer` of the console's own: refusing it is intended), and an api that takes the connection and does not begin its answer within five seconds is
   treated as one that is down. `/api/control/*` forwards the Access token the browser already has.
+  When the api's stream cannot be opened, or the api opens it and ends it with its own `unavailable` event, the browser
+  gets one frame written by the console (`OUTAGE_FRAME`: `retry` of 10 s and an `unavailable` event), nothing of the
+  api's text, and no dropped event is counted; the browser connects again after those 10 s.
 - `/api/livez` is the container health check; it touches neither the api nor the key.
 - Ages count in the browser. The server draws each age from the api's own figure; the browser adds the seconds since it first
   saw that draw, on one shared one-second clock (`src/components/client/use-now.ts`), so a freshness badge turns late, the
@@ -74,7 +77,9 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   proxy's page, an empty body) is "Outcome unknown", and the browser follows no redirect on a control call. When the
   console's route waited its 15 s for the api, the answer is 504 `API_NO_ANSWER` and reads "No answer from the api";
   "could not be reached" is said only when the api was not reached. A kill's answer that did not say "done" stays on
-  screen through later calls until that same kill is sent again. A kill is sent with `keepalive`, so a reload or a
+  screen through later calls until that same kill is sent again, a later clear that covers it (the same scope, or every
+  engine) is done, or the owner dismisses the line with the button beside it. A kill sent while a clear was out keeps its
+  line and its warning when that clear is done: which of the two came second is not known. A kill is sent with `keepalive`, so a reload or a
   closed tab does not cancel it, and the browser asks before leaving the page while any call is out.
 - Known gap: a clear and a kill on the same scope can be out at the same time, and the api applies them in the order it
   gets them, with no check that the kill file is the one the clear was meant for. If the clear is taken second, the kill

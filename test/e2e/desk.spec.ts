@@ -25,7 +25,7 @@ test.describe("today: #707 safety tiles", () => {
     expect(res?.status()).toBe(200);
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
     await expect(page.getByTestId("read-failed").first()).toBeVisible();
-    await expect(page.getByRole("button", { name: /Kill 1/ })).toBeVisible(); // a kill never waits on a read
+    await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible(); // a kill never waits on a read
   });
 });
 
@@ -129,7 +129,7 @@ test.describe("reports and operations", () => {
 test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
   test("kill 1 is audited and shown, and carries no machine key to the api", async ({ page }) => {
     await page.goto("/live");
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Done and audited");
     const posts = (await mockLog()).filter((l) => l.method === "POST");
@@ -177,7 +177,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
       });
     expect(await asksBeforeLeaving()).toBe(true);
     // The disarm has no answer yet. Every kill is still offered, and this one goes out now.
-    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: /^Kill 3/ }).click();
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(result).toContainText("Done and audited");
     await expect(result).toContainText("Kill 3, every engine");
@@ -211,7 +211,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByRole("button", { name: "Clear the kill" }).click();
     await expect(result).toContainText("Sending: Clear kill");
     await expect(page.getByTestId("clear-race")).toHaveCount(0);
-    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: /^Kill 3/ }).click();
     await page.getByRole("button", { name: "Set kill 3" }).click();
     // Both lines say it: the order the api takes them in is not known here.
     await expect(page.getByTestId("clear-race")).toHaveCount(2);
@@ -225,28 +225,33 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "armed", { timeout: 15_000 });
     await expect(page.getByTestId("clear-race")).toHaveCount(2);
     // A later call does not take the warned kill's line away.
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(result).toContainText("Kill 1, every engine");
     await expect(result).toContainText("Kill 3, every engine");
+    // The owner has read it and dismisses it: only that line goes.
+    await result.getByRole("button", { name: "Dismiss: Kill 3, every engine" }).click();
+    await expect(result).not.toContainText("Kill 3, every engine");
+    await expect(result).toContainText("Kill 1, every engine");
+    await expect(page.getByTestId("clear-race")).toHaveCount(0);
   });
   test("an answer that is not the api's is outcome unknown, even with a success status; a kill's unknown line stays until that kill is answered", async ({ page }) => {
     await page.goto("/live");
     await page.route("**/api/control/kill", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<html>Just a moment…</html>" }));
-    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: /^Kill 2/ }).click();
     await page.getByRole("button", { name: "Set kill 2" }).click();
     const result = page.getByTestId("control-result");
     await expect(result).toContainText("Outcome unknown");
     await expect(result).not.toContainText("Took effect");
     await page.unroute("**/api/control/kill");
     // Another call is sent and answered: the unknown kill is still on screen.
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(result).toContainText("Kill 1, every engine: Recorded");
     await expect(result).toContainText("Outcome unknown");
     await expect(result).toContainText("Kill 2, every engine");
     // The same kill sent again and answered replaces its line.
-    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: /^Kill 2/ }).click();
     await page.getByRole("button", { name: "Set kill 2" }).click();
     await expect(result).toContainText("Kill 2, every engine: Recorded");
     await expect(result).not.toContainText("Outcome unknown");
@@ -255,7 +260,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await page.clock.install();
     await page.goto("/live");
     await page.route("**/api/control/kill", () => undefined); // never answered
-    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: /^Kill 2/ }).click();
     await page.getByRole("button", { name: "Set kill 2" }).click();
     const result = page.getByTestId("control-result");
     await expect(result).toContainText("Sending: Kill 2, every engine");
@@ -263,7 +268,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(result).toContainText("Outcome unknown");
     await expect(result).toContainText("check the audit log");
     await page.unroute("**/api/control/kill");
-    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: /^Kill 2/ }).click();
     await page.getByRole("button", { name: "Set kill 2" }).click();
     await expect(result).toContainText("Done and audited");
   });
@@ -300,7 +305,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("control-result")).toContainText("Clear kill");
     await expect(page.getByTestId("control-result")).not.toContainText("Sending");
     // The next kill does not open on that engine: it opens on every engine, and that is what is sent.
-    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: /^Kill 3/ }).click();
     await expect(dlg.getByLabel("Applies to")).toHaveValue("root");
     await dlg.getByLabel("Applies to").selectOption("gap_hunter");
     // The engine leaves the list while the dialog is open. The dialog does not show "every engine" for it, says
@@ -322,7 +327,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
   test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
     await scenario("kill_unaudited");
     await page.goto("/");
-    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: /^Kill 3/ }).click();
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Took effect, not audited");
   });

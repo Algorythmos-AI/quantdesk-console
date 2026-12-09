@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   anySending,
   armExpiry,
+  askBeforeLeaving,
+  dismissCall,
+  isKept,
   beginCall,
   CONTROL_CALL_HEADERS,
   CONTROL_CALL_TIMEOUT_MS,
@@ -263,6 +266,42 @@ describe("control calls on their way, and their answers", () => {
     expect(calls.map((c) => c.key)).toEqual(["kill:3:root", "kill:1:root"]);
     expect(calls[0]!.clearRace).toBe(true);
   });
+  it("a clear that ends good takes away the kept lines of the kills it covers that were sent before it, and no others", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    const kill = (calls: readonly ControlCall[], level: number, scope: string) => beginCall(calls, `kill:${level}:${scope}`, `Kill ${level} ${scope}`, { kind: "kill", scope })!;
+    const clear = (calls: readonly ControlCall[], scope: string) => beginCall(calls, "other", "Clear kill", { kind: "kill_clear", scope })!;
+    // Two kills whose outcome is not known: on every engine and on one engine.
+    let held: readonly ControlCall[] = endCall(kill([], 3, "root"), "kill:3:root", unknown);
+    held = endCall(kill(held, 2, "gap_hunter"), "kill:2:gap_hunter", unknown);
+    expect(held.map((c) => c.key)).toEqual(["kill:3:root", "kill:2:gap_hunter"]);
+    // A clear on the engine, done: that engine's line goes, the root kill's stays.
+    expect(endCall(clear(held, "gap_hunter"), "other", done).map((c) => c.key)).toEqual(["kill:3:root", "other"]);
+    // A clear on every engine, done: both go.
+    expect(endCall(clear(held, "root"), "other", done).map((c) => c.key)).toEqual(["other"]);
+    // A clear that was refused, or whose outcome is not known, takes nothing away.
+    for (const o of [{ tone: "bad" as const, headline: "Refused", detail: "x" }, unknown]) expect(endCall(clear(held, "root"), "other", o).map((c) => c.key)).toEqual(["kill:3:root", "kill:2:gap_hunter", "other"]);
+    // A kill sent while the clear was out is not taken away by it: which came second is not known, and its mark stays.
+    const crossed = endCall(endCall(kill(clear(held, "root"), 1, "root"), "kill:1:root", done), "other", done);
+    expect(crossed.map((c) => [c.key, c.clearRace === true])).toEqual([["other", true], ["kill:1:root", true]]);
+    // A kill still on its way is never taken off the list.
+    const out = kill([], 3, "root");
+    expect(endCall(clear(out, "root"), "other", done).map((c) => [c.key, c.sending])).toEqual([["kill:3:root", true], ["other", false]]);
+    // A clear recorded with no scope is not read as a clear on every engine: it takes nothing away.
+    expect(endCall(beginCall(held, "other", "Clear kill", { kind: "kill_clear" })!, "other", done).map((c) => c.key)).toEqual(["kill:3:root", "kill:2:gap_hunter", "other"]);
+    // Another call that ends good (a disarm) takes no kill line away.
+    expect(endCall(beginCall(held, "other", "Disarm", { kind: "disarm" })!, "other", done).map((c) => c.key)).toEqual(["kill:3:root", "kill:2:gap_hunter", "other"]);
+  });
+  it("a kept line can be dismissed by the owner; a call still on its way cannot", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    const held = endCall(begun(begun([], "other")!, "kill:3:root")!, "kill:3:root", unknown);
+    expect(isKept(held[1]!)).toBe(true);
+    expect(isKept(held[0]!)).toBe(false); // on its way
+    expect(isKept({ key: "kill:1:root", label: "k", sending: false, outcome: done })).toBe(false); // said done
+    expect(isKept({ key: "kill:1:root", label: "k", sending: false, outcome: done, clearRace: true })).toBe(true);
+    expect(isKept({ key: "other", label: "Disarm", sending: false, outcome: unknown })).toBe(false); // not a kill: replaced by the next call
+    expect(dismissCall(held, "kill:3:root").map((c) => c.key)).toEqual(["other"]);
+    expect(dismissCall(held, "other")).toEqual(held);
+  });
   it("each call is named in the owner's words", () => {
     expect(controlLabel("kill", 3, "root")).toBe("Kill 3, every engine");
     expect(controlLabel("kill", 1, "options_clone")).toBe("Kill 1, options clone only");
@@ -350,5 +389,26 @@ describe("sending a control call from the browser", () => {
   });
   it("waits longer than the console's own route waits for the api", () => {
     expect(CONTROL_CALL_TIMEOUT_MS).toBeGreaterThan(15_000);
+  });
+});
+
+describe("leaving the page while a call is out", () => {
+  const out: ControlCall[] = [{ key: "kill:3:root", label: "Kill 3", sending: true, outcome: null }];
+  const answered: ControlCall[] = [{ key: "kill:3:root", label: "Kill 3", sending: false, outcome: { tone: "good", headline: "Done and audited", detail: "x" } }];
+  const event = () => ({ preventDefault: vi.fn(), returnValue: undefined as string | undefined });
+
+  it("is asked about, in the way every browser understands: the default is prevented and the return value is set", () => {
+    const e = event();
+    askBeforeLeaving(e, out);
+    expect(e.preventDefault).toHaveBeenCalledTimes(1);
+    expect(e.returnValue).toBe("");
+  });
+  it("is not asked about once every answer is in, or when nothing was sent", () => {
+    for (const calls of [answered, []]) {
+      const e = event();
+      askBeforeLeaving(e, calls);
+      expect(e.preventDefault).not.toHaveBeenCalled();
+      expect(e.returnValue).toBeUndefined();
+    }
   });
 });

@@ -198,8 +198,11 @@ export async function postControl(action: string, headers: Record<string, string
 }
 
 /** Whether leaving the page should be asked about first: a call that is out can be cancelled by a reload or a closed tab. */
-export function askBeforeLeaving(e: { preventDefault: () => void }, calls: readonly ControlCall[]): void {
-  if (anySending(calls)) e.preventDefault();
+export function askBeforeLeaving(e: { preventDefault: () => void; returnValue?: unknown }, calls: readonly ControlCall[]): void {
+  if (!anySending(calls)) return;
+  e.preventDefault();
+  // Some browsers ask only when the return value is set as well.
+  e.returnValue = "";
 }
 
 // Control calls on their way and their answers, as a list the control bar and the last-resort error screen each keep
@@ -251,7 +254,8 @@ const covers = (cleared: string | undefined, killed: string | undefined): boolea
  * sent). A call still on its way keeps its place, and its answer will be shown when it comes. Answers already in
  * give way to the new call, with one exception: a kill's answer that did not say "done" (outcome unknown, not
  * confirmed, refused, not audited), or that is marked as crossed by a clear, stays until that same kill is sent
- * again. Whether a kill is on is never left off the screen by a later call.
+ * again, a later clear that covers it is done (`endCall`), or the owner dismisses it (`dismissCall`). Whether a kill
+ * is on is never left off the screen by a later call that does not settle it.
  *
  * A kill begun while a clear that covers it is on its way, or was given up on with its outcome not known, marks
  * both lines (`clearRace`), and that clear's line stays beside the kill's.
@@ -270,9 +274,34 @@ export function beginCall(calls: readonly ControlCall[], key: string, label: str
 /** What a line marked `clearRace` says, on the kill's line and on the clear's. */
 export const CLEAR_RACE_WORDS = "A clear was in flight when this kill was sent. If the api took the clear second, the kill is off again: check the kill line at the top of the page, and send the kill again if it is not on.";
 
-/** The list after the call with `key` got its answer. No other call's line is touched. */
+/**
+ * The list after the call with `key` got its answer. No other call's line is touched, with one exception: a clear
+ * that is done takes away the answered lines of the kills it covers that were sent before it. Those lines say to
+ * check, or to send the kill again, and the owner has since taken that kill off on purpose. A kill sent after the
+ * clear was (its line is below the clear's) keeps its line and its mark: which of the two the api took second is not
+ * known. A kill still on its way keeps its line. A clear recorded with no scope takes nothing away.
+ */
 export function endCall(calls: readonly ControlCall[], key: string, outcome: Outcome): ControlCall[] {
-  return calls.map((c) => (c.key === key && c.sending ? { ...c, sending: false, outcome } : c));
+  const at = calls.findIndex((c) => c.key === key && c.sending);
+  if (at < 0) return [...calls];
+  const mine = calls[at]!;
+  const cleared = mine.kind === "kill_clear" && outcome.tone === "good";
+  return calls.flatMap((c, i) => {
+    if (i === at) return [{ ...c, sending: false, outcome }];
+    if (cleared && i < at && isKill(c) && !c.sending && mine.scope !== undefined && covers(mine.scope, c.scope)) return [];
+    return [c];
+  });
+}
+
+/**
+ * A line that later calls do not replace (see `beginCall`): a kill's answer that did not say "done", or a line
+ * marked as crossed. Such a line has a dismiss control beside it. A call still on its way is never one.
+ */
+export const isKept = (c: ControlCall): boolean => !c.sending && c.outcome !== null && (c.clearRace === true || (isKill(c) && c.outcome.tone !== "good"));
+
+/** The list without the answered line of `key`: the owner has read it. A call still on its way is not taken off. */
+export function dismissCall(calls: readonly ControlCall[], key: string): ControlCall[] {
+  return calls.filter((c) => c.key !== key || c.sending);
 }
 
 export const anySending = (calls: readonly ControlCall[]): boolean => calls.some((c) => c.sending);

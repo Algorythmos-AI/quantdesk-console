@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import ErrorPage from "@/app/error";
 import GlobalError from "@/app/global-error";
 import { ControlBar } from "@/components/client/control-bar";
-import { beginControlPost, controlCallsNow, controlPosting, endControlPost } from "@/components/client/control-outcome";
+import { beginControlPost, controlCallsNow, controlPosting, dismissControlCall, endControlPost } from "@/components/client/control-outcome";
 import { PaneBoundary } from "@/components/client/pane-boundary";
 import { Late } from "@/components/pane";
 
@@ -159,6 +159,41 @@ describe("the api's answer to a control call", () => {
     for (const kill of [/Kill 1/, /Kill 2/, /Kill 3/]) expect(buttons.find((b) => kill.test(b))).not.toMatch(/ disabled=""/);
     endControlPost("other", { ...done, headline: "Disarmed and audited" });
     expect(controlPosting()).toBe(false);
+  });
+
+  it("the browser is asked to hold the page only while a call is out: the listener is added with the first and taken off with the last answer", () => {
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    vi.stubGlobal("window", { addEventListener: (name: string, fn: unknown) => added.push([name, fn]), removeEventListener: (name: string, fn: unknown) => removed.push([name, fn]) });
+    try {
+      expect(controlPosting()).toBe(false);
+      expect(beginControlPost("other", "Disarm")).toBe(true);
+      expect(added.map((a) => (a as [string])[0])).toEqual(["beforeunload"]);
+      expect(beginControlPost("kill:2:root", "Kill 2, every engine")).toBe(true);
+      expect(added).toHaveLength(1); // once, not once per call
+      // The handler asks while a call is out.
+      const handler = (added[0] as [string, (e: { preventDefault: () => void; returnValue?: string }) => void])[1];
+      const during = { preventDefault: vi.fn(), returnValue: undefined as string | undefined };
+      handler(during);
+      expect(during.preventDefault).toHaveBeenCalled();
+      endControlPost("kill:2:root", done);
+      expect(removed).toHaveLength(0); // the disarm is still out
+      endControlPost("other", done);
+      expect(removed).toEqual(added); // the same listener, taken off
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a kept kill line is taken off when the owner dismisses it", () => {
+    expect(beginControlPost("kill:3:gap_hunter", "Kill 3, gap hunter only")).toBe(true);
+    endControlPost("kill:3:gap_hunter", { tone: "warn", headline: "Outcome unknown", detail: "No answer." });
+    const html = renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }));
+    expect(html).toContain("Outcome unknown");
+    expect(html).toMatch(/<button[^>]*aria-label="Dismiss: Kill 3, gap hunter only"/);
+    dismissControlCall("kill:3:gap_hunter");
+    expect(controlCallsNow().some((c) => c.key === "kill:3:gap_hunter")).toBe(false);
+    expect(renderToStaticMarkup(createElement(ControlBar, { accounts: [], engines: [] }))).not.toContain("Outcome unknown");
   });
 
   it("no export of the control bar's host exists only for tests", () => {

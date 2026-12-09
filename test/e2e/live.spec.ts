@@ -180,7 +180,7 @@ test.describe("the live layer", () => {
     await expect(page.getByTestId("engine-options_clone").getByTestId("position-row")).toHaveCount(0);
     await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
     await holdRedraws(page);
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     const typed = page.getByRole("dialog").locator("input:not([type=hidden])").first();
     await typed.fill("OWNER_CHECK");
     await held.evaluate((el) => ((el as unknown as { kept: boolean }).kept = true));
@@ -238,7 +238,7 @@ test.describe("the live layer", () => {
     await scenario("hang");
     await emit("snapshot"); // a read is now needed, and the api will not answer it
     await expect.poll(() => asked).toBe(1);
-    const kill = page.getByRole("button", { name: /Kill 1/ });
+    const kill = page.getByRole("button", { name: /^Kill 1/ });
     await expect(kill).toBeVisible();
     await expect(kill).toBeEnabled();
     const t0 = Date.now();

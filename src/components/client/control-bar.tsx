@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
-import { beginControlPost, controlCallsNow, endControlPost, subscribeControlOutcome } from "./control-outcome";
+import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -254,6 +254,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
               <span className="text-warn basis-full font-semibold" data-testid="clear-race">
                 {CLEAR_RACE_WORDS}
               </span>
+            ) : null}
+            {isKept(c) ? (
+              <Button variant="outline" onClick={() => dismissControlCall(c.key)} aria-label={`Dismiss: ${c.label}`}>
+                Dismiss
+              </Button>
             ) : null}
           </p>
         ))}
