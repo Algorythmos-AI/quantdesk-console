@@ -59,6 +59,55 @@ describe("asking the console whether it answers", () => {
   });
 });
 
+describe("signed out of the sign-in in front of the console", () => {
+  const html = () => new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html" } });
+  it("asks without following a redirect, so a redirect is seen as one", async () => {
+    const fetched = vi.fn(async () => ok());
+    vi.stubGlobal("fetch", fetched);
+    await reach.askConsole();
+    expect((fetched.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe("manual");
+  });
+  it("a redirect, a 401 or 403, or an HTML page is signed out, not no answer", async () => {
+    const origin = "https://desk.example";
+    const opaque = { type: "opaqueredirect", status: 0, ok: false, url: `${origin}/api/livez`, json: async () => null };
+    expect(await reach.readHealth(opaque, origin)).toBe("signed_out");
+    expect(await reach.readHealth(new Response(null, { status: 302, headers: { location: "https://team.cloudflareaccess.com/login" } }), origin)).toBe("signed_out");
+    expect(await reach.readHealth(new Response("{}", { status: 401 }), origin)).toBe("signed_out");
+    expect(await reach.readHealth(new Response("{}", { status: 403 }), origin)).toBe("signed_out");
+    expect(await reach.readHealth(html(), origin)).toBe("signed_out");
+    // A followed redirect, or an answer from another origin.
+    expect(await reach.readHealth({ status: 200, ok: true, redirected: true, url: "https://team.cloudflareaccess.com/login", json: async () => ({ status: "ok" }) }, origin)).toBe("signed_out");
+    expect(await reach.readHealth({ status: 200, ok: true, url: "https://team.cloudflareaccess.com/x", json: async () => ({ status: "ok" }) }, origin)).toBe("signed_out");
+    // The console's own answers.
+    expect(await reach.readHealth(ok(), origin)).toBe("ok");
+    expect(await reach.readHealth(new Response("bad gateway", { status: 502 }), origin)).toBe("unreachable");
+    expect(await reach.readHealth(new Response(JSON.stringify({ status: "starting" }), { status: 200 }), origin)).toBe("unreachable");
+  });
+  it("is recorded as signed out: nothing is drawn, and it clears when the console answers", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 403 })));
+    expect(await reach.askConsole()).toBe(false);
+    expect(reach.consoleSignedOut()).toBe(true);
+    expect(reach.consoleUnreachable()).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("x"))));
+    await reach.askConsole();
+    expect(reach.consoleSignedOut()).toBe(false);
+    expect(reach.consoleUnreachable()).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(async () => ok()));
+    await reach.askConsole();
+    expect(reach.consoleSignedOut()).toBe(false);
+    expect(reach.consoleUnreachable()).toBe(false);
+  });
+  it("the sign-in reload is let through the navigation guard once, and only once", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("window", { location: { reload } });
+    expect(reach.takeAllowedLoad()).toBe(false);
+    reach.reloadToSignIn();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reach.takeAllowedLoad()).toBe(true);
+    expect(reach.takeAllowedLoad()).toBe(false);
+  });
+});
+
 describe("staying on the page", () => {
   it("a navigation turned down marks the console as not answering and shows the line, until it answers again", async () => {
     expect(reach.stayedSince()).toBe(0);

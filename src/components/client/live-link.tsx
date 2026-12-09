@@ -9,7 +9,8 @@ import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
 import { liveDispatch, liveHolds, liveStreamQuiet, onLiveRestChanged } from "./live-store";
 import { drawArriving, drawLanded, navPending } from "./pending";
-import { askConsole, consoleUnreachable, stayedSince, stayHere, subscribeReach } from "./reach";
+import { Button } from "@/components/ui/button";
+import { askConsole, consoleSignedOut, consoleUnreachable, reloadToSignIn, stayedSince, stayHere, subscribeReach, takeAllowedLoad } from "./reach";
 
 type Conn = "connecting" | "live" | "reconnecting";
 
@@ -31,6 +32,9 @@ const STALL_MS = 20_000;
 export const SILENT_AFTER_S = 45;
 
 const noStay = () => 0;
+const no = () => false;
+/** Said when a navigation was held because the sign-in in front of the console answered for it. */
+export const SIGNED_OUT_STAY_WORDS = "Signed out; staying on this page. Reload to sign in; the kill buttons stay.";
 /** Said when a navigation was held because the console did not answer. */
 export const STAY_WORDS = "Cannot reach the console; staying on this page. Nothing here is current until it answers again; the kill buttons stay.";
 
@@ -91,6 +95,7 @@ export function LiveLink() {
   // The console did not answer its health route (client/reach.ts).
   const [cut, setCut] = useState(false);
   const stayed = useSyncExternalStore(subscribeReach, stayedSince, noStay);
+  const signedOut = useSyncExternalStore(subscribeReach, consoleSignedOut, no);
   // The relay said it did not send an event on, within the last DROPPING_FOR_MS.
   const [dropping, setDropping] = useState(false);
   const [refreshing, startTransition] = useTransition();
@@ -295,6 +300,7 @@ export function LiveLink() {
         letGo = null;
         return;
       }
+      if (takeAllowedLoad()) return;
       n.preventDefault();
       const to = n.destination.url;
       const how = n.navigationType;
@@ -340,17 +346,23 @@ export function LiveLink() {
     };
   }, [router]);
 
-  const state = linkState({ offline, unreachable: cut, stalled, silent, conn, dropping });
+  const state = linkState({ offline, signedOut, unreachable: cut, stalled, silent, conn, dropping });
   return (
     <div className="text-xs">
       <p data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
-        <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" || state === "unreachable" ? "bad" : "warn"} unknown={state === "connecting"}>
+        <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" || state === "unreachable" || state === "signed_out" ? "bad" : "warn"} unknown={state === "connecting"}>
           {LINK_WORDS[state]}
         </Badge>
       </p>
+      {state === "signed_out" ? (
+        // The sign-in in front of the console answered for it: only a full load of the page signs in again.
+        <Button variant="outline" className="mt-1" data-testid="sign-in-reload" onClick={reloadToSignIn}>
+          Reload to sign in
+        </Button>
+      ) : null}
       {stayed > 0 ? (
         <p role="alert" data-testid="stay-notice" className="text-bad mt-1 font-semibold">
-          {STAY_WORDS}
+          {signedOut ? SIGNED_OUT_STAY_WORDS : STAY_WORDS}
         </p>
       ) : null}
     </div>

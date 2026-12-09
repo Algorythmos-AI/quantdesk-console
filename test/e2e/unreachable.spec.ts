@@ -106,3 +106,30 @@ test.describe("console unreachable, browser online", () => {
     await healed(page);
   });
 });
+
+test.describe("signed out of Access", () => {
+  test("an expired sign-in is said as signed out, never as cannot reach, and the reload button loads the page anew", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/live");
+    const link = page.getByTestId("live-link");
+    await expect(link).toContainText("Live updates on");
+    await expect(link).not.toHaveAttribute("data-refreshing", "");
+    // Access answers the console's health route with its sign-in page elsewhere, as it does once the session has expired.
+    await page.route("**/api/livez", (r) => r.fulfill({ status: 302, headers: { location: "https://desk-team.cloudflareaccess.com/cdn-cgi/access/login/console" } }));
+    await page.clock.runFor(11_000);
+    await expect(link).toHaveAttribute("data-stream", "signed_out");
+    await expect(link).toContainText("Signed out: reload to sign in");
+    await expect(link).not.toContainText("Cannot reach");
+    // Still the console, with its kills, and the rows say nothing reaches them.
+    await page.clock.runFor(30_000);
+    await expect(page.getByTestId("desk-banner")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Kill 1/ })).toBeVisible();
+    await expect(page.getByTestId("engine-gap_hunter").getByTestId("live-note")).toHaveAttribute("data-late", "");
+    // The button does a full reload: a mark set on this page is gone afterwards.
+    await page.evaluate(() => ((window as unknown as { __before?: number }).__before = 1));
+    await page.unroute("**/api/livez");
+    await page.getByRole("button", { name: "Reload to sign in" }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __before?: number }).__before ?? null)).toBeNull();
+    await expect(page.getByTestId("desk-banner")).toBeVisible();
+  });
+});

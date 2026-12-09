@@ -28,6 +28,12 @@ describe("what the live link says", () => {
     expect(LINK_WORDS.unreachable).toMatch(/^Cannot reach the console/);
     expect(LINK_WORDS.unreachable).toMatch(/nothing on this page is being updated/);
   });
+  it("says signed out, not cannot reach, when the sign-in answered for the console", () => {
+    expect(linkState({ ...base, signedOut: true, unreachable: true })).toBe("signed_out");
+    expect(linkState({ ...base, signedOut: true, offline: true })).toBe("offline");
+    expect(LINK_WORDS.signed_out).toBe("Signed out: reload to sign in");
+    expect(LINK_WORDS.signed_out).not.toMatch(/Cannot reach/);
+  });
   it("keeps the order it had online: stalled, then silent, then the stream's own state", () => {
     expect(linkState(base)).toBe("live");
     expect(linkState({ ...base, dropping: true })).toBe("degraded");
