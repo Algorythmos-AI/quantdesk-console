@@ -78,8 +78,9 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   console's route waited its 15 s for the api, the answer is 504 `API_NO_ANSWER` and reads "No answer from the api";
   "could not be reached" is said only when the api was not reached. A kill's answer that did not say "done" stays on
   screen through later calls until that same kill is sent again, a later clear that covers it (the same scope, or every
-  engine) is done, or the owner dismisses the line with the button beside it. A kill sent while a clear was out keeps its
-  line and its warning when that clear is done: which of the two came second is not known. A kill is sent with `keepalive`, so a reload or a
+  engine) is done, or the owner dismisses the line with the button beside it. A clear takes away only the lines of kills
+  whose answers were in when the clear was sent. A kill still on its way then, or sent while the clear was out, keeps its
+  line when that clear is done: which of the two the api took second is not known. A kill is sent with `keepalive`, so a reload or a
   closed tab does not cancel it, and the browser asks before leaving the page while any call is out.
 - Known gap: a clear and a kill on the same scope can be out at the same time, and the api applies them in the order it
   gets them, with no check that the kill file is the one the clear was meant for. If the clear is taken second, the kill

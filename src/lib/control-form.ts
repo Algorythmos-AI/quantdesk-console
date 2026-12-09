@@ -241,6 +241,11 @@ export interface ControlCall {
    * known here: if the clear came second, the kill is off again although both lines say done.
    */
   clearRace?: boolean;
+  /**
+   * On a clear's line: the keys of the kills it covers whose answers were in when the clear was sent. Only those
+   * lines are taken away when the clear is done (`endCall`).
+   */
+  settles?: readonly string[];
 }
 
 /** The call got no answer that settles it: it may still take effect after this. */
@@ -267,7 +272,20 @@ export function beginCall(calls: readonly ControlCall[], key: string, label: str
   const crossed = (c: ControlCall) => what.kind === "kill" && c.kind === "kill_clear" && covers(c.scope, what.scope) && (c.sending || (c.outcome !== null && mayStillLand(c.outcome)));
   const kept = calls.filter((c) => c.sending || crossed(c) || (c.key !== key && isKill(c) && c.outcome !== null && (c.outcome.tone !== "good" || c.clearRace === true)));
   const raced = kept.some(crossed);
-  const mine: ControlCall = { key, label, sending: true, outcome: null, ...(what.kind === undefined ? {} : { kind: what.kind }), ...(what.scope === undefined ? {} : { scope: what.scope }), ...(raced ? { clearRace: true } : {}) };
+  // A clear notes which covered kills are answered now. A kill still on its way is not among them: its answer, and
+  // the api's taking of it, may come after the clear.
+  const scope = what.scope;
+  const settles = what.kind === "kill_clear" && scope !== undefined ? kept.filter((c) => isKill(c) && !c.sending && covers(scope, c.scope)).map((c) => c.key) : [];
+  const mine: ControlCall = {
+    key,
+    label,
+    sending: true,
+    outcome: null,
+    ...(what.kind === undefined ? {} : { kind: what.kind }),
+    ...(scope === undefined ? {} : { scope }),
+    ...(raced ? { clearRace: true } : {}),
+    ...(settles.length > 0 ? { settles } : {}),
+  };
   return [...kept.map((c) => (crossed(c) ? { ...c, clearRace: true } : c)), mine];
 }
 
@@ -276,10 +294,12 @@ export const CLEAR_RACE_WORDS = "A clear was in flight when this kill was sent. 
 
 /**
  * The list after the call with `key` got its answer. No other call's line is touched, with one exception: a clear
- * that is done takes away the answered lines of the kills it covers that were sent before it. Those lines say to
- * check, or to send the kill again, and the owner has since taken that kill off on purpose. A kill sent after the
- * clear was (its line is below the clear's) keeps its line and its mark: which of the two the api took second is not
- * known. A kill still on its way keeps its line. A clear recorded with no scope takes nothing away.
+ * that is done takes away the lines of the kills it covers whose answers were in when the clear was sent (the
+ * clear's `settles`, noted by `beginCall`). Those lines say to check, or to send the kill again, and the owner has
+ * since taken that kill off on purpose. A kill that was still on its way when the clear was sent keeps its line,
+ * whatever it ends as and whichever answer comes first: the api may take that kill after the clear, and a line that
+ * says its outcome is not known must not go. A kill sent after the clear was (its line is below the clear's) keeps
+ * its line and its mark for the same reason. A clear recorded with no scope takes nothing away.
  */
 export function endCall(calls: readonly ControlCall[], key: string, outcome: Outcome): ControlCall[] {
   const at = calls.findIndex((c) => c.key === key && c.sending);
@@ -288,7 +308,7 @@ export function endCall(calls: readonly ControlCall[], key: string, outcome: Out
   const cleared = mine.kind === "kill_clear" && outcome.tone === "good";
   return calls.flatMap((c, i) => {
     if (i === at) return [{ ...c, sending: false, outcome }];
-    if (cleared && i < at && isKill(c) && !c.sending && mine.scope !== undefined && covers(mine.scope, c.scope)) return [];
+    if (cleared && i < at && isKill(c) && !c.sending && mine.settles?.includes(c.key) === true) return [];
     return [c];
   });
 }

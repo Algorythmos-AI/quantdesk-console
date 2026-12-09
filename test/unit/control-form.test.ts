@@ -291,6 +291,41 @@ describe("control calls on their way, and their answers", () => {
     // Another call that ends good (a disarm) takes no kill line away.
     expect(endCall(beginCall(held, "other", "Disarm", { kind: "disarm" })!, "other", done).map((c) => c.key)).toEqual(["kill:3:root", "kill:2:gap_hunter", "other"]);
   });
+  it("a clear takes away only kill lines that were already answered when it was sent: a kill still out then keeps its line, whatever it ends as", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    const kill = (calls: readonly ControlCall[], level: number, scope: string) => beginCall(calls, `kill:${level}:${scope}`, `Kill ${level} ${scope}`, { kind: "kill", scope })!;
+    const clear = (calls: readonly ControlCall[], scope: string) => beginCall(calls, "other", "Clear kill", { kind: "kill_clear", scope })!;
+    // Kill 3 on every engine is out; a clear on every engine is sent meanwhile.
+    const both = clear(kill([], 3, "root"), "root");
+    // The kill gets no answer in time; then the clear is done. The api may still take the kill after the clear:
+    // the line that says its outcome is not known stays.
+    const late = endCall(endCall(both, "kill:3:root", unknown), "other", done);
+    expect(late.map((c) => [c.key, c.outcome?.headline])).toEqual([["kill:3:root", "Outcome unknown"], ["other", done.headline]]);
+    expect(isKept(late[0]!)).toBe(true);
+    // The same when the kill was refused, or said done, before the clear's answer came.
+    for (const o of [{ tone: "bad" as const, headline: "Refused", detail: "x" }, done]) expect(endCall(endCall(both, "kill:3:root", o), "other", done).map((c) => c.key)).toEqual(["kill:3:root", "other"]);
+    // And when the clear's answer comes first.
+    expect(endCall(endCall(both, "other", done), "kill:3:root", unknown).map((c) => c.key)).toEqual(["kill:3:root", "other"]);
+    // Of two kills, one answered and one still out when the clear was sent, only the answered one's line goes.
+    const mixed = clear(kill(endCall(kill([], 2, "root"), "kill:2:root", unknown), 3, "root"), "root");
+    expect(endCall(endCall(mixed, "kill:3:root", unknown), "other", done).map((c) => c.key)).toEqual(["kill:3:root", "other"]);
+    // An engine's clear settles only that engine's answered kill.
+    const scoped = clear(kill(endCall(kill([], 2, "gap_hunter"), "kill:2:gap_hunter", unknown), 3, "gap_hunter"), "gap_hunter");
+    expect(endCall(endCall(scoped, "kill:3:gap_hunter", unknown), "other", done).map((c) => c.key)).toEqual(["kill:3:gap_hunter", "other"]);
+  });
+  it("a kill answered before a clear and sent again while that clear is out keeps its new line when the clear is done", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    const kill = (calls: readonly ControlCall[]) => beginCall(calls, "kill:3:root", "Kill 3 root", { kind: "kill", scope: "root" })!;
+    // Kill 3 on every engine is answered; then a clear on every engine is sent, and notes that kill as answered.
+    const cleared = beginCall(endCall(kill([]), "kill:3:root", unknown), "other", "Clear kill", { kind: "kill_clear", scope: "root" })!;
+    expect(cleared.find((c) => c.key === "other")?.settles).toEqual(["kill:3:root"]);
+    // The same kill is sent again while the clear is out: its new line is below the clear's, with the same key.
+    const again = endCall(kill(cleared), "kill:3:root", unknown);
+    expect(again.map((c) => c.key)).toEqual(["other", "kill:3:root"]);
+    // The clear is done. The line is the later kill's, not the one the clear noted: it stays, with its mark.
+    const after = endCall(again, "other", done);
+    expect(after.map((c) => [c.key, c.outcome?.headline, c.clearRace === true])).toEqual([["other", done.headline, true], ["kill:3:root", "Outcome unknown", true]]);
+  });
   it("a kept line can be dismissed by the owner; a call still on its way cannot", () => {
     const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
     const held = endCall(begun(begun([], "other")!, "kill:3:root")!, "kill:3:root", unknown);
