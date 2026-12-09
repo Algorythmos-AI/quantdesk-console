@@ -4,6 +4,9 @@ import type { OrderEvent } from "@/gen/order_event";
 
 export type { Calendar, Delivery, EngineState, OrderEvent };
 
+/** An order event as the pages draw from it: no broker id or status, no raw text, no account label. */
+export type OrderFacts = Pick<OrderEvent, "event" | "seq" | "intent_id" | "engine" | "client_order_id" | "qty_filled" | "avg_price" | "reason_code" | "ts">;
+
 /** `GET /control/state` */
 export interface KillFile {
   /** 1, 2 or 3 when a kill is in force; null when none. */

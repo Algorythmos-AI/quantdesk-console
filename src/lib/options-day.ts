@@ -2,7 +2,9 @@ import { MAX_ASK_USD, STARTING_CAPITAL_USD, EQUITY_FRACTION } from "./capital";
 import { beforeClose, EXEC_LIMITS as L } from "./exec-limits";
 import { usd, words } from "./format";
 import { intentDay, nyTime } from "./ny";
-import type { EngineState, OrderEvent } from "./types";
+import type { EngineState, OrderEvent, OrderFacts } from "./types";
+
+export { duration } from "./freshness";
 
 // The Options Clone's day, read from what the api actually holds: order events (execution's journal) and the engine's
 // snapshot. Candidates and signals are the clone's own decisions and are not sent to the api today; the page says so.
@@ -89,11 +91,11 @@ export interface Funnel {
   refusals: Refusal[];
 }
 
-const todays = (events: readonly OrderEvent[], day: string) => events.filter((e) => intentDay(e.intent_id) === day);
+const todays = <T extends OrderFacts>(events: readonly T[], day: string) => events.filter((e) => intentDay(e.intent_id) === day);
 
-export function funnel(events: readonly OrderEvent[], day: string): Funnel {
+export function funnel(events: readonly OrderFacts[], day: string): Funnel {
   const ev = todays(events, day);
-  const ids = (pred: (e: OrderEvent) => boolean) => new Set(ev.filter(pred).map((e) => e.intent_id)).size;
+  const ids = (pred: (e: OrderFacts) => boolean) => new Set(ev.filter(pred).map((e) => e.intent_id)).size;
   return {
     intents: ids((e) => e.event === "intent_received"),
     entriesSent: ids((e) => e.event === "sent" && legOf(e.client_order_id) === "entry"),
@@ -115,7 +117,7 @@ export interface FillRow {
 }
 
 /** Today's fills, oldest first. A fill event carries the order's running quantity and average price. */
-export function fillsToday(events: readonly OrderEvent[], day: string): FillRow[] {
+export function fillsToday(events: readonly OrderFacts[], day: string): FillRow[] {
   return todays(events, day)
     .filter((e) => e.event === "fill" || e.event === "partial_fill")
     .sort((a, b) => a.seq - b.seq)
@@ -184,13 +186,4 @@ export function positionFacts(state: EngineState, index: number, events: readonl
     openPnlUsd,
     rNow: openPnlUsd !== null && riskUsd !== null ? Math.round((openPnlUsd / riskUsd) * 100) / 100 : null,
   };
-}
-
-/** "1 h 05 min", "12 min", "40 s". */
-export function duration(s: number | null): string {
-  if (s === null) return "—";
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }

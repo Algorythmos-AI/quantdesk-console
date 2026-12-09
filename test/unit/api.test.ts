@@ -2,7 +2,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { apiGet, queryString } from "@/lib/api";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { apiGet, apiOpen, queryString } from "@/lib/api";
 import { sign, signedGetHeaders, MACHINE_HEADERS } from "@/lib/sign";
 
 // Vectors made with quantdesk-core's own publish.sign (SecretStr("vector-key-not-a-secret"), ts 1764421800), so the
@@ -79,5 +81,63 @@ describe("apiGet", () => {
   it("refuses a malformed api url", async () => {
     const r = await apiGet("/h", undefined, { cfg: { ...cfgWithKey(KEY), apiUrl: "" } });
     expect(r).toMatchObject({ ok: false, reason: "no_url" });
+  });
+});
+
+describe("a read whose asker has gone away", () => {
+  it("is given up on at once, not when the api's own time is up", async () => {
+    const taken: import("node:net").Socket[] = [];
+    const server = createServer(() => undefined); // accepts, reads the request, answers nothing
+    server.on("connection", (s) => taken.push(s));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const cfg = { ...cfgWithKey(KEY), apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      const gone = new AbortController();
+      setTimeout(() => gone.abort(), 100);
+      const t0 = Date.now();
+      const r = await apiGet("/orders", undefined, { cfg, signal: gone.signal });
+      expect(r).toMatchObject({ ok: false, reason: "unavailable" });
+      expect(Date.now() - t0).toBeLessThan(2000);
+    } finally {
+      for (const s of taken) s.destroy();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe("opening the api's stream", () => {
+  it("gives up on an api that takes the connection and never answers, and says the stream cannot be made", async () => {
+    const taken: import("node:net").Socket[] = [];
+    const server = createServer(() => undefined); // accepts, reads the request, answers nothing
+    server.on("connection", (s) => taken.push(s));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const cfg = { ...cfgWithKey(KEY), apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      const t0 = Date.now();
+      const res = await apiOpen("/sse", {}, new AbortController().signal, { cfg, firstByteMs: 300 });
+      expect(res).toBeNull();
+      expect(Date.now() - t0).toBeLessThan(3000);
+      expect(taken.length).toBe(1);
+    } finally {
+      for (const s of taken) s.destroy();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("leaves a stream that did answer open past that time", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": hello\n\n");
+      setTimeout(() => res.end("event: late\ndata: {}\n\n"), 600);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const cfg = { ...cfgWithKey(KEY), apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      const res = await apiOpen("/sse", {}, new AbortController().signal, { cfg, firstByteMs: 300 });
+      expect(res?.status).toBe(200);
+      expect(await res!.text()).toContain("event: late");
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 });

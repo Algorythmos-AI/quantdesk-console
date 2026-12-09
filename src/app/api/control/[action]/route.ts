@@ -1,5 +1,5 @@
 import { loadConfig } from "@/lib/config";
-import { checkOrigin, forwardHeaders, isAction, isRefusal, MAX_CONTROL_BODY } from "@/lib/control";
+import { checkOrigin, forwardHeaders, isAction, isRefusal, MAX_CONTROL_BODY, upstreamFailure } from "@/lib/control";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +34,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       signal: AbortSignal.timeout(15_000),
     });
     return new Response(await res.text(), { status: res.status, headers: NO_STORE });
-  } catch {
-    // The call may or may not have reached the api: the page says so and points at the audit log.
-    return refuse(502, "API_UNREACHABLE");
+  } catch (e) {
+    // The api was not reached, or was reached and did not answer in time. Either way the call may have taken effect:
+    // the page says which, and points at the audit log.
+    const failed = upstreamFailure(e);
+    return refuse(failed.status, failed.code);
   }
 }

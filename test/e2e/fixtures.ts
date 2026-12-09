@@ -38,9 +38,37 @@ export async function scan(page: Page): Promise<string[]> {
   return violations.map((v) => `${v.id} x${v.nodes.length}: ${v.nodes[0]?.target.join(" ") ?? ""}`);
 }
 
-export async function emit(): Promise<void> {
+/** Has the mock api write one event to its stream: a real-shaped snapshot, or the `kind` named (test/mock-api/server.ts). */
+export async function emit(kind = "snapshot"): Promise<void> {
   const ctx = await pwRequest.newContext();
-  await ctx.get(`${API}/__emit`);
+  await ctx.get(`${API}/__emit?kind=${kind}`);
+  await ctx.dispose();
+}
+
+/** Has the mock api journal order events and write them to its stream; or write an earlier frame again (`replay`). */
+export async function emitOrders(o: { engine?: string; event?: string; n?: number; unsent?: boolean; replay?: number }): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  const q = new URLSearchParams();
+  if (o.engine) q.set("engine", o.engine);
+  if (o.event) q.set("event", o.event);
+  if (o.n) q.set("n", String(o.n));
+  if (o.unsent) q.set("unsent", "1");
+  if (o.replay) q.set("replay", String(o.replay));
+  await ctx.get(`${API}/__orders?${q}`);
+  await ctx.dispose();
+}
+
+/** Makes the mock api's stream say nothing at all (open, and dead), or lets it speak again. */
+export async function streamQuiet(on: boolean): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.get(`${API}/__stream?quiet=${on ? 1 : 0}`);
+  await ctx.dispose();
+}
+
+/** Puts the mock api's stream cursor back to `to`: the next event it writes is numbered from there. */
+export async function streamRewind(to: number): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.get(`${API}/__stream?rewind=${to}`);
   await ctx.dispose();
 }
 
@@ -53,3 +81,12 @@ export async function mockLog(): Promise<{ method: string; path: string; headers
 }
 
 export const PAGES = ["/", "/options", "/live", "/risk", "/calendar", "/readiness", "/gap-hunter", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;
+
+/** How many streams the mock api holds open now. */
+export async function streamClients(): Promise<number> {
+  const ctx = await pwRequest.newContext();
+  const r = await ctx.get(`${API}/__clients`);
+  const j = (await r.json()) as { clients: number };
+  await ctx.dispose();
+  return j.clients;
+}

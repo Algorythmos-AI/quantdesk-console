@@ -120,17 +120,27 @@ test("Live shows the four dollar limits of the arming record", async ({ page }) 
 test.describe("owner controls: clear a kill, close a delivery", () => {
   test("a kill set from the phone can be cleared from the phone, with a reason, and is audited", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
     await page.getByRole("button", { name: "Clear kill…" }).click();
     const dlg = page.getByRole("dialog");
     await dlg.getByLabel(/Reason code/).fill("DRILL_OVER");
+    // A wrong code is refused by the api and the kill stays on.
+    await dlg.getByLabel(/step-up code/).fill("000000");
+    await dlg.getByRole("button", { name: "Clear the kill" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("STEP_UP_INVALID");
+    await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await expect(dlg.getByLabel(/step-up code/)).toHaveValue(""); // a code is never kept for a second try
+    await dlg.getByLabel(/step-up code/).fill("246810");
     await dlg.getByRole("button", { name: "Clear the kill" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Done and audited");
     await expect(page.getByTestId("tile-kill-root")).toContainText("Off");
     const posts = (await mockLog()).filter((l) => l.path === "/control/kill_clear");
-    expect(JSON.parse(posts[0]!.body)).toEqual({ scope: "root", reason_code: "DRILL_OVER" });
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(posts[1]!.body)).toEqual({ scope: "root", reason_code: "DRILL_OVER" });
+    expect(posts[1]!.headers["x-qd-step-up"]).toBe("246810");
   });
   test("clearing needs a reason code before it is sent", async ({ page }) => {
     await page.goto("/live");

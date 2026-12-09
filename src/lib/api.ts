@@ -46,7 +46,7 @@ function log(event: string, fields: Record<string, string | number | null>): voi
 export async function apiGet(
   path: string,
   query?: Query,
-  opts: { cfg?: ConsoleConfig; now?: () => number; fetchImpl?: typeof fetch } = {},
+  opts: { cfg?: ConsoleConfig; now?: () => number; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<ApiResult<unknown>> {
   const cfg = opts.cfg ?? loadConfig();
   if (!/^https?:\/\/[^/]+$/.test(cfg.apiUrl)) return fail("no_url", null);
@@ -63,7 +63,8 @@ export async function apiGet(
       headers: { ...signedGetHeaders(target, cfg.keyId, key, ts), accept: "application/json" },
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      // Given up on when its time is up, and at once when whoever asked for it has gone away (`opts.signal`).
+      signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(READ_TIMEOUT_MS), opts.signal]) : AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     const text = await res.text();
     let body: unknown = null;
@@ -80,25 +81,37 @@ export async function apiGet(
     log("api_read_failed", { path, reason, status: res.status, code });
     return fail(reason, res.status, code);
   } catch (e) {
-    log("api_read_failed", { path, reason: "unavailable", error: e instanceof Error ? e.name : "unknown" });
+    // A read its asker walked away from is not a failure of the api's: it is not logged as one.
+    if (!opts.signal?.aborted) log("api_read_failed", { path, reason: "unavailable", error: e instanceof Error ? e.name : "unknown" });
     return fail("unavailable", null);
   }
 }
 
-/** An open signed GET for a stream (`/sse`): the raw response, or null when it cannot be made. The caller owns the body. */
-export async function apiOpen(path: string, extra: Record<string, string>, signal: AbortSignal, opts: { cfg?: ConsoleConfig } = {}): Promise<Response | null> {
+/**
+ * An open signed GET for a stream (`/sse`): the raw response, or null when it cannot be made. The caller owns the body.
+ *
+ * The api must begin its answer within `firstByteMs` (a read's own limit, by default): one that takes the connection
+ * and says nothing is given up on, and the caller hears "cannot be made" as for one that refuses. Once the answer has
+ * begun the stream stays open for as long as the caller's own `signal` lets it.
+ */
+export async function apiOpen(path: string, extra: Record<string, string>, signal: AbortSignal, opts: { cfg?: ConsoleConfig; firstByteMs?: number } = {}): Promise<Response | null> {
   const cfg = opts.cfg ?? loadConfig();
   const key = readKey(cfg);
   if (key === null || !/^https?:\/\/[^/]+$/.test(cfg.apiUrl)) return null;
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), opts.firstByteMs ?? READ_TIMEOUT_MS);
   try {
     return await fetch(`${cfg.apiUrl}${path}`, {
       method: "GET",
       headers: { ...signedGetHeaders(path, cfg.keyId, key, Math.floor(Date.now() / 1000)), accept: "text/event-stream", ...extra },
       redirect: "manual",
       cache: "no-store",
-      signal,
+      signal: AbortSignal.any([signal, giveUp.signal]),
     });
-  } catch {
+  } catch (e) {
+    if (giveUp.signal.aborted) log("api_read_failed", { path, reason: "unavailable", error: e instanceof Error ? e.name : "unknown" });
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

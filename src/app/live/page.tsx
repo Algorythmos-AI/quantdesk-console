@@ -1,17 +1,21 @@
-import { ControlBar } from "@/components/client/control-bar";
-import { ArmLimits, ProtectedBadge } from "@/components/desk-parts";
-import { FreshBadge, NotReported, PageTitle, ReadFailed, SafetyPanel, StatusBadge } from "@/components/panels";
+import { Sourced } from "@/components/client/ages";
+import { LivePositionRows } from "@/components/client/live-panels";
+import type { Seed } from "@/components/client/live-store";
+import { ArmLimits } from "@/components/desk-parts";
+import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
+import { FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { deliveryList, loadDesk } from "@/lib/desk-data";
+import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, isStale } from "@/lib/freshness";
+import { snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
-import { label } from "@/lib/safety";
-import { accountsOf, deskSafety } from "@/lib/safety-input";
+import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 import type { SnapshotRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -32,42 +36,22 @@ function Budget({ s }: { s: SnapshotRow }) {
   );
 }
 
+/** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */
 export default async function LivePage() {
-  const d = await loadDesk();
-  const view = deskSafety(d);
-  const arm = d.control.ok ? d.control.data.arms : [];
-  const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
-  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
+  const desk = loadDesk();
+  const lists = controlLists(desk);
+  await headStart(desk, lists);
   return (
     <>
       <PageTitle title="Live" />
-      <SafetyPanel view={view} />
-      <ControlBar accounts={accountsOf(d)} engines={d.engines} deliveries={await deliveryList()} />
+      <Safety desk={desk} />
+      {/* Always drawn, and at once: a kill must not depend on a read that is slow or has just failed. */}
+      <Controls lists={lists} />
 
-      <Card aria-labelledby="limits-h">
-        <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
-        {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
-        {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
-        {arm.map((a) => {
-          const live = a.armed && a.record !== null && Date.parse(a.record.expires_at) > d.now.getTime();
-          return (
-            <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
-              <p className="flex flex-wrap items-center gap-2 font-medium">
-                {a.account_ref}
-                {live && a.record ? <><Badge tone="info">Armed</Badge><span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : <Badge tone="neutral">Not armed</Badge>}
-              </p>
-              {a.record ? (
-                <>
-                  {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
-                  <ArmLimits rec={a.record} />
-                </>
-              ) : (
-                <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
-              )}
-            </div>
-          );
-        })}
-      </Card>
+      {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the safety card and the controls above stay. */}
+      <Pane name="Arming and dollar limits">
+        <When p={desk}>{(d) => <Limits d={d} />}</When>
+      </Pane>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
         <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
@@ -79,40 +63,108 @@ export default async function LivePage() {
         <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
       </Card>
 
-      {d.engines.map((e) => {
-        const r = d.snapshots[e];
-        const snap = r && r.ok ? r.data.rows[0] : undefined;
-        return (
-          <Card key={e} aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
-            <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
-            {!r || !r.ok ? (
-              <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
-            ) : !snap ? (
-              <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
-            ) : (
-              <EnginePanel snap={snap} />
-            )}
-          </Card>
-        );
-      })}
+      {/* Which engines there are is itself read; then each engine is a pane of its own. */}
+      <Pane name="Engines">
+        <When p={desk}>
+          {(d) =>
+            d.engines.map((e) => (
+              <Pane key={e} name={label(e)}>
+                <When p={desk}>{(x) => <EngineCard d={x} e={e} />}</When>
+              </Pane>
+            ))
+          }
+        </When>
+      </Pane>
 
-      <Card aria-labelledby="rec-h">
-        <CardTitle id="rec-h">Reconcile</CardTitle>
-        {!d.health.ok ? (
-          <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
-        ) : !exec ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
-        ) : !reconcile ? (
-          <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
-        ) : (
-          <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
-        )}
-      </Card>
+      <Pane name="Reconcile">
+        <When p={desk}>{(d) => <Reconcile d={d} />}</When>
+      </Pane>
     </>
   );
 }
 
-function EnginePanel({ snap }: { snap: SnapshotRow }) {
+function Limits({ d }: { d: Desk }) {
+  const arm = d.control.ok ? d.control.data.arms : [];
+  // The arming is the control document's answer, and that document has an age of its own: past its limit "Armed" (or
+  // "Not armed") is an old answer, said as the safety card says it, and it turns late in the browser too when no new
+  // draw arrives.
+  const cf = d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null;
+  const undated = cf === null || cf.state === "unknown";
+  const armWord = (word: string, tone: "info" | "neutral") =>
+    undated ? (
+      <Badge tone="warn" unknown>{word}, age unknown</Badge>
+    ) : isStale(cf) ? (
+      <Badge tone="warn">{word}, but late</Badge>
+    ) : (
+      <Sourced f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}><Badge tone={tone}>{word}</Badge></Sourced>
+    );
+  const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
+  return (
+    <Card aria-labelledby="limits-h">
+      <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
+      {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
+      {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
+      {arm.map((a) => {
+        const live = a.armed && a.record !== null && Date.parse(a.record.expires_at) > d.now.getTime();
+        return (
+          <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
+            <p className="flex flex-wrap items-center gap-2 font-medium">
+              {a.account_ref}
+              {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : armWord("Not armed", "neutral")}
+            </p>
+            {armNote ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{armNote}</p> : null}
+            {a.record ? (
+              <>
+                {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
+                <ArmLimits rec={a.record} />
+              </>
+            ) : (
+              <p className="text-muted-foreground mt-1">No arming record yet: the owner sets every dollar limit when arming (the Arm form has no default figure).</p>
+            )}
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+function EngineCard({ d, e }: { d: Desk; e: string }) {
+  const r = d.snapshots[e];
+  const snap = r && r.ok ? r.data.rows[0] : undefined;
+  return (
+    <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
+      <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
+      {!r || !r.ok ? (
+        <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
+      ) : !snap ? (
+        <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
+      ) : (
+        <EnginePanel snap={snap} seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} />
+      )}
+    </Card>
+  );
+}
+
+function Reconcile({ d }: { d: Desk }) {
+  const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
+  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
+  return (
+    <Card aria-labelledby="rec-h">
+      <CardTitle id="rec-h">Reconcile</CardTitle>
+      {!d.health.ok ? (
+        <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
+      ) : !exec ? (
+        <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
+      ) : !reconcile ? (
+        <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
+      ) : (
+        <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
+      )}
+    </Card>
+  );
+}
+
+function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
   const s = snap.state;
   const f = freshnessOf({ ageS: snap.age_s, stale: snap.stale });
   const stale = isStale(f);
@@ -125,40 +177,16 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
       </p>
       <Budget s={snap} />
       <p className="text-sm">
-        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge>}
+        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced>}
       </p>
 
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Positions</h3>
-        {s.positions.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{stale ? "None known (the snapshot is late)." : "None."}</p>
-        ) : (
-          <ScrollBox label={`${label(s.engine)} positions`}>
-            <table className="w-full min-w-[34rem] text-left text-sm">
-              <thead className="bg-muted text-xs">
-                <tr><th scope="col" className="p-2">Position</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
-              </thead>
-              <tbody>
-                {s.positions.map((p, i) => (
-                  <tr key={`${p.symbol}-${p.occ ?? i}`} className="border-border border-t" data-testid="position-row">
-                    <td className="p-2">{p.symbol}{p.occ ? ` ${p.occ}` : ""}</td>
-                    <td className="p-2 tabular-nums">{num(p.qty)}</td>
-                    <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
-                    <td className="p-2">
-                      <ProtectedBadge p={p} stale={stale} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollBox>
-        )}
-      </div>
+      {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
+      <LivePositionRows seed={seed} name={label(s.engine)} />
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>
         {s.working_orders.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{stale ? "None known (the snapshot is late)." : "None."}</p>
+          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
         ) : (
           <ScrollBox label={`${label(s.engine)} working orders`}>
             <table className="w-full min-w-[40rem] text-left text-sm">
@@ -186,7 +214,8 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
         ) : null}
         <ul className="grid gap-1 text-sm sm:grid-cols-2">
           {SLO_ROWS.map((row) => {
-            const v = s.slo[row.key];
+            // The heartbeat's age is as of the snapshot: the snapshot's own age is added, so it is the age now.
+            const v = row.key === "heartbeat_age_s" && s.slo[row.key] !== null ? s.slo[row.key]! + Math.round(snap.age_s) : s.slo[row.key];
             const verdict = sloVerdict(row, v, s.engine);
             return (
               <li key={row.key} className="flex flex-wrap items-center gap-2">

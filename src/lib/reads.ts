@@ -1,9 +1,11 @@
 import "server-only";
+import { cache } from "react";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
+import { intentDay } from "./ny";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
-import type { AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -17,14 +19,17 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/** An age in seconds: never below zero. A negative one would make whatever it is added to look younger than it is. */
+const isAge = (v: unknown): v is number => isNum(v) && v >= 0;
 const STATUSES = ["ok", "degraded", "down"];
 
 function invalid(status: number): ApiResult<never> {
   return { ok: false, reason: "invalid", status, code: null };
 }
 
-async function read<T>(path: string, query: Record<string, string | number | undefined> | undefined, parse: (b: unknown) => T | null): Promise<ApiResult<T>> {
-  const r = await apiGet(path, query);
+/** `signal`: whoever asked has gone away, and the read is given up on. */
+async function read<T>(path: string, query: Record<string, string | number | undefined> | undefined, parse: (b: unknown) => T | null, signal?: AbortSignal): Promise<ApiResult<T>> {
+  const r = await apiGet(path, query, signal ? { signal } : {});
   if (!r.ok) return r;
   if (findDenied(r.data).length > 0) return invalid(r.status);
   const v = parse(r.data);
@@ -35,6 +40,16 @@ function killFile(v: unknown): (KillFile & { source: string | null }) | null {
   if (!isObj(v) || typeof v.unreadable !== "boolean") return null;
   if (!(v.state === null || (isNum(v.state) && v.state >= 1 && v.state <= 3))) return null;
   return { state: v.state as number | null, unreadable: v.unreadable, source: isStr(v.source) ? v.source : null };
+}
+
+const isUsd = (v: unknown): v is number => isNum(v) && Number.isFinite(v) && v >= 0;
+
+/** An arming record every panel may draw: each budget names its engine and a dollar figure, and every limit is a figure. */
+function isArmRecord(v: unknown): v is ArmRecord {
+  if (!isObj(v) || !isStr(v.expires_at) || !Array.isArray(v.budgets)) return false;
+  if (!v.budgets.every((x) => isObj(x) && isStr(x.engine) && isUsd(x.usd))) return false;
+  if (!isUsd(v.per_trade_max_loss_usd) || !isUsd(v.per_day_max_loss_usd) || !isUsd(v.per_week_max_loss_usd) || !isUsd(v.max_gross_usd)) return false;
+  return isNum(v.max_positions) && Number.isInteger(v.max_positions) && v.max_positions >= 0;
 }
 
 export function parseControlState(b: unknown): ControlState | null {
@@ -50,7 +65,9 @@ export function parseControlState(b: unknown): ControlState | null {
   const arms: ControlState["arms"] = [];
   for (const a of b.arms) {
     if (!isObj(a) || !isAccountRef(a.account_ref) || typeof a.armed !== "boolean") return null;
-    const rec = isObj(a.record) && isStr(a.record.expires_at) && Array.isArray(a.record.budgets) ? (a.record as unknown as ControlState["arms"][number]["record"]) : null;
+    // A record that is there must fit in full: one that does not makes the whole answer invalid (drawn as unknown).
+    if (a.record !== null && a.record !== undefined && !isArmRecord(a.record)) return null;
+    const rec = isArmRecord(a.record) ? a.record : null;
     if (a.armed && rec === null) return null; // armed with no record to show is not a state we can draw
     if (rec !== null && !isAccountRef(rec.account_ref)) return null; // the record's own copy of the label is checked too
     arms.push({ account_ref: a.account_ref, armed: a.armed, record: rec, seq: isNum(a.seq) ? a.seq : null });
@@ -60,14 +77,18 @@ export function parseControlState(b: unknown): ControlState | null {
   return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, audit_head: { seq: h.seq, hash: h.hash } };
 }
 
-export const readControlState = () => read("/control/state", undefined, parseControlState);
+/**
+ * Asked once per draw, however many parts of the draw want it (React's per-request `cache`): the frame's armed and
+ * kill line and the page's own panels share one read and so one answer.
+ */
+export const readControlState = cache(() => read("/control/state", undefined, parseControlState));
 
 export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   if (!isObj(b) || !Array.isArray(b.snapshots)) return null;
   const rows: SnapshotRow[] = [];
   let skipped = 0;
   for (const s of b.snapshots) {
-    if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isNum(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
+    if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isAge(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
       const acct = isObj(s.account) ? s.account : {};
       const account = { grossUsd: isNum(acct.gross_usd) && acct.gross_usd >= 0 ? acct.gross_usd : null, brokerPositionCount: isNum(acct.broker_position_count) && Number.isInteger(acct.broker_position_count) && acct.broker_position_count >= 0 ? acct.broker_position_count : null };
       rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account });
@@ -75,7 +96,7 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
   }
   return { rows, skipped };
 }
-export const readSnapshot = (engine: string) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots);
+export const readSnapshot = (engine: string, signal?: AbortSignal) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots, signal);
 
 /** `GET /deliveries`. One delivery that does not fit fails the whole read: a list to close from is not drawn in part. */
 export function parseDeliveries(b: unknown): DeliveriesView | null {
@@ -128,7 +149,49 @@ export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> &
   }
   return { rows, skipped, next_before_id: isNum(b.next_before_id) ? b.next_before_id : null };
 }
-export const readOrders = (engine: string, limit = 200) => read("/orders", { engine, limit }, parseOrders);
+export const readOrders = (engine: string, limit = 200, beforeId?: number, signal?: AbortSignal) => read("/orders", { before_id: beforeId, engine, limit }, parseOrders, signal);
+
+/** How many order events one request asks for (the api's own most), and how many requests one read of the list makes at most. */
+export const ORDER_PAGE = 500;
+export const ORDER_MAX_PAGES = 3;
+
+type OrdersPage = NonNullable<ReturnType<typeof parseOrders>>;
+export type OrdersList = Counted<OrderEvent & { id: number }> & { older: boolean };
+
+/**
+ * An engine's order events, newest first, read page by page (`next_before_id`) until the api has no more, until a
+ * page reaches back before `since` (a New York day: nothing older is wanted), or until `maxPages` pages are read.
+ * `older` is true when it stopped at that cap with events left unread: the list is then not whole, and whoever draws
+ * from it says so. One page that fails fails the read: a list is not drawn from the pages that happened to answer.
+ */
+export async function pageOrders(
+  page: (beforeId: number | undefined) => Promise<ApiResult<OrdersPage>>,
+  opts: { pageSize: number; maxPages: number; since?: string; dayOf?: (e: OrderEvent) => string | null },
+): Promise<ApiResult<OrdersList>> {
+  const rows: OrdersList["rows"] = [];
+  let skipped = 0;
+  let before: number | undefined;
+  for (let n = 0; n < opts.maxPages; n++) {
+    const r = await page(before);
+    if (!r.ok) return r;
+    rows.push(...r.data.rows);
+    skipped += r.data.skipped;
+    const done = (older: boolean): ApiResult<OrdersList> => ({ ok: true, status: r.status, data: { rows, skipped, older } });
+    const next = r.data.next_before_id;
+    // A page that is not full is the last one; so is one that gives no place to go on from.
+    if (r.data.rows.length + r.data.skipped < opts.pageSize || next === null) return done(false);
+    // A cursor that does not move back would be read for ever: the answer is not the api's contract.
+    if (before !== undefined && next >= before) return invalid(r.status);
+    const oldest = r.data.rows.at(-1);
+    const day = oldest && opts.dayOf ? opts.dayOf(oldest) : null;
+    if (opts.since !== undefined && day !== null && day < opts.since) return done(false);
+    before = next;
+  }
+  return { ok: true, status: 200, data: { rows, skipped, older: true } };
+}
+
+export const readOrdersAll = (engine: string, opts: { since?: string; signal?: AbortSignal } = {}) =>
+  pageOrders((beforeId) => (opts.signal?.aborted ? Promise.resolve({ ok: false as const, reason: "unavailable" as const, status: null, code: null }) : readOrders(engine, ORDER_PAGE, beforeId, opts.signal)), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
 
 export function parseHealth(b: unknown): HealthView | null {
   if (!isObj(b) || !isStr(b.as_of) || !STATUSES.includes(b.status as string) || !isObj(b.api) || !Array.isArray(b.services)) return null;
@@ -138,6 +201,8 @@ export function parseHealth(b: unknown): HealthView | null {
   const services: HealthView["services"] = [];
   for (const s of b.services) {
     if (!isObj(s) || !isStr(s.service) || !STATUSES.includes(s.status as string)) return null;
+    // An age below zero is not an age, and the whole read is refused: "no age sent" is a different statement.
+    if (isNum(s.age_s) && s.age_s < 0) return null;
     // A check that does not fit is left out, never read: a service with a bad entry still draws, without it.
     const checks = Array.isArray(s.checks)
       ? s.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string)).map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))

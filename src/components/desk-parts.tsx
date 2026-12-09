@@ -1,9 +1,9 @@
-import { NotReported, ReadFailed } from "@/components/panels";
+import { NotReported, ReadFailed } from "@/components/notices";
+import { ProtectedWord, TimelineList } from "@/components/order-parts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import type { ApiResult } from "@/lib/api";
 import { num, usd } from "@/lib/format";
-import type { TimelineRow } from "@/lib/now-state";
 import { notCleanWords, progressView } from "@/lib/progress-strip";
 import { label, type SafetyTile } from "@/lib/safety";
 import { SOURCES } from "@/lib/sources";
@@ -24,31 +24,13 @@ type Position = { protected_at_broker: boolean; stop_order_ids: string[] };
 
 /** "Protected at broker", per position (#707 rule: a late snapshot or a flag with no stop id is unknown, never protected). */
 export function ProtectedBadge({ p, stale }: { p: Position; stale: boolean }) {
-  if (stale) return <Badge tone="warn" unknown>Unknown, snapshot late</Badge>;
-  if (p.protected_at_broker && p.stop_order_ids.length === 0) return <Badge tone="warn" unknown>Unknown, no stop id</Badge>;
-  if (p.protected_at_broker) return <Badge tone="good">Protected · {p.stop_order_ids.length} stop{p.stop_order_ids.length === 1 ? "" : "s"}</Badge>;
-  return <Badge tone="bad">Not protected</Badge>;
-}
-
-/** Every order event of the day, oldest first. */
-export function TimelineList({ rows }: { rows: TimelineRow[] }) {
-  return (
-    <ol className="mt-2 space-y-1" data-testid="timeline">
-      {rows.map((t) => (
-        <li key={t.id} className="flex flex-wrap items-center gap-2 text-sm">
-          <time className="text-muted-foreground font-mono text-xs tabular-nums">{t.time}</time>
-          <Badge tone={t.tone}>{t.words}</Badge>
-          {t.code ? <span className="text-muted-foreground text-xs">{t.code}</span> : null}
-          {t.qty ? <span className="text-xs tabular-nums">qty {num(t.qty)}</span> : null}
-        </li>
-      ))}
-    </ol>
-  );
+  return <ProtectedWord on={p.protected_at_broker} stops={p.stop_order_ids.length} stale={stale} />;
 }
 
 /** #631: clean sessions in a row toward the go-live gate, from order events. */
-export function ProtectionRecord({ orders, limit }: { orders: ApiResult<Counted<OrderEvent>>; limit: number }) {
-  const progress = orders.ok ? progressView(orders.data.rows, undefined, orders.data.rows.length + orders.data.skipped >= limit) : null;
+export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEvent> & { older: boolean }> }) {
+  // `older`: the read stopped at its cap with events left unread, so the oldest session it holds is only partly there.
+  const progress = orders.ok ? progressView(orders.data.rows, undefined, orders.data.older) : null;
   return (
     <Card aria-labelledby="prog-h" data-testid="progress-strip">
       <CardTitle id="prog-h">Protection record toward go-live</CardTitle>
@@ -62,6 +44,11 @@ export function ProtectionRecord({ orders, limit }: { orders: ApiResult<Counted<
           <p className="text-muted-foreground text-xs">
             Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip.
           </p>
+          {orders.ok && orders.data.older ? (
+            <p data-testid="older-not-shown" className="text-warn mt-1 text-xs">
+              Only the newest {num(orders.data.rows.length + orders.data.skipped)} order events were read: sessions older than those are not shown or counted here.
+            </p>
+          ) : null}
           {progress.marks.length === 0 ? (
             <div className="mt-2"><NotReported what="Sessions" why="No live session has been recorded, so the count starts at the first one." source={SOURCES.orders} /></div>
           ) : (
@@ -106,3 +93,5 @@ export function ArmLimits({ rec }: { rec: ArmRecord }) {
   );
 }
 
+
+export { TimelineList };

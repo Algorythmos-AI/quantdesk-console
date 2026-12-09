@@ -1,8 +1,8 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/lib/gap-hunter-now.ts (hero, eventWords, dayRail, Rung ladder); changes: the inputs are an engine's snapshot and order events from quantdesk-api, the words come from the order_event contract's event enum and reason codes, no rule names or setup text.
 import type { Tone } from "./safety";
 import { intentDay, nyTime } from "./ny";
-import { describeAge, freshnessOf, isStale } from "./freshness";
-import type { EngineState, OrderEvent, SnapshotRow } from "./types";
+import { freshnessOf, isStale } from "./freshness";
+import type { EngineState, OrderEvent, OrderFacts, SnapshotRow } from "./types";
 
 export interface Hero {
   word: string;
@@ -24,7 +24,8 @@ export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
   const s: EngineState = snapshot.state;
   const f = freshnessOf({ ageS: snapshot.age_s, stale: snapshot.stale });
   const late = isStale(f);
-  const lateNote = late ? ` The snapshot is ${describeAge(snapshot.age_s)}, so this may no longer hold.` : "";
+  // The age itself is on the freshness badge beside this sentence, where the browser keeps it counting.
+  const lateNote = late ? " The snapshot is late, so this may no longer hold." : "";
   // Protected needs the flag AND at least one stop id: a flag with no stop to point at is not confirmed.
   const unprotected = s.positions.filter((p) => !p.protected_at_broker || p.stop_order_ids.length === 0);
   if (late) return { word: "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
@@ -74,7 +75,7 @@ export interface TimelineRow {
   qty: number | null;
 }
 
-export function timeline(events: readonly OrderEvent[], day: string): TimelineRow[] {
+export function timeline(events: readonly OrderFacts[], day: string): TimelineRow[] {
   return events
     .filter((e) => intentDay(e.intent_id) === day)
     .slice()

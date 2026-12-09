@@ -1,8 +1,8 @@
 import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
+import { ReadinessSource } from "@/components/readiness-source";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { failureWords } from "@/lib/desk-data";
 import { usd } from "@/lib/format";
 import { summarise, type PhaseStatus } from "@/lib/readiness";
 import { readReadinessDoc } from "@/lib/reads";
@@ -36,16 +36,7 @@ export default async function ReadinessPage() {
         )
       ) : (
         <>
-          <p className="text-sm" data-testid="readiness-source">
-            {source === "api" ? (
-              <>From the api, as of {doc.asOf}.</>
-            ) : (
-              <>
-                From the console&apos;s committed copy (<code>src/data/readiness.json</code>), as of {doc.asOf}; the owner updates it by pull request.{" "}
-                {apiReason ? `The api's copy could not be read: ${failureWords({ ok: false, reason: apiReason })}` : "The api does not serve a checklist yet."}
-              </>
-            )}
-          </p>
+          <ReadinessSource doc={doc} source={source} apiReason={apiReason} />
           {(() => {
             const s = summarise(doc);
             return (

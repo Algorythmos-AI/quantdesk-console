@@ -4,10 +4,12 @@ export const CONTROL_ACTIONS = ["arm", "disarm", "kill", "kill_clear", "close_de
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 export const CONTROL_MARK_HEADER = "x-qd-console";
 export const MAX_CONTROL_BODY = 16_384;
+/** The calls that open risk: the api wants the owner's one-time code with each. */
+export const STEP_UP_ACTIONS: readonly ControlAction[] = ["arm", "kill_clear"];
 
 /**
  * The owner's control calls go through the console's own origin: the browser carries the Cloudflare Access cookie, the
- * edge turns it into `Cf-Access-Jwt-Assertion`, and the route forwards that header (and the arm step-up code) to the
+ * edge turns it into `Cf-Access-Jwt-Assertion`, and the route forwards that header (and the one-time step-up code on the calls that take one) to the
  * api. This module decides what may be forwarded. It never forwards a machine-key header: the api refuses any request
  * that carries one on a control route.
  */
@@ -39,9 +41,19 @@ export function forwardHeaders(h: Headers, action: ControlAction): Headers | Ref
   if (!jwt) return { status: 401, code: "NO_ACCESS_TOKEN" };
   const out = new Headers({ "content-type": "application/json", "cf-access-jwt-assertion": jwt });
   const step = h.get("x-qd-step-up");
-  if (action === "arm" && step) out.set("x-qd-step-up", step);
+  if (STEP_UP_ACTIONS.includes(action) && step) out.set("x-qd-step-up", step);
   for (const m of MACHINE_HEADERS) out.delete(m);
   return out;
 }
 
 export const isRefusal = (v: Headers | Refusal): v is Refusal => !(v instanceof Headers);
+
+/**
+ * What the route answers when its call to the api threw. A timer that ran out means the api had been reached and did
+ * not answer in time (504, API_NO_ANSWER); anything else means it was not reached (502, API_UNREACHABLE). Either way
+ * the call may have taken effect.
+ */
+export function upstreamFailure(e: unknown): Refusal {
+  const name = e instanceof Error ? e.name : "";
+  return name === "TimeoutError" || name === "AbortError" ? { status: 504, code: "API_NO_ANSWER" } : { status: 502, code: "API_UNREACHABLE" };
+}

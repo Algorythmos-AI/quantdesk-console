@@ -1,16 +1,26 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
+import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 
 /**
- * The owner's controls: kill 1/2/3, clear a kill, disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
+ * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
  * the Access token the browser already has to the api. Nothing here decides anything: the api's answer, with the
  * audit entry it wrote (or the fact that it could not), is shown as it came. Arming has no default dollar figure: the
  * owner types every one, sees them again in the confirm step, and must give the one-time step-up code.
+ *
+ * The api's answers are held outside this component (control-outcome.ts), so they stay on screen when the bar is drawn
+ * anew. A kill is never held back by another call: it is sent while an arm, a disarm, a clear or a close is still on
+ * its way, and each call's answer is shown on its own line. Only the very same kill (same level, same scope) is not
+ * sent twice at once, and of the other calls one is out at a time. The dialog closes the moment a call is sent, so
+ * the kill buttons are never behind it; a call with no answer in time is said as "outcome unknown", never left blank.
+ *
+ * No account is picked for the owner. An arm or a disarm is sent only for an account picked in its dialog.
  */
 /** A delivery as the api lists it (`GET /deliveries`): an id, never a symbol. */
 export interface DeliveryItem {
@@ -26,6 +36,10 @@ export interface ControlBarProps {
   engines: string[];
   /** null: the list could not be read, or the snapshot does not carry it; the dialog then takes a typed id. */
   deliveries?: DeliveryItem[] | null;
+  /** The lists above were last confirmed too long ago to act on a row of them (client/control-bar-host.tsx). */
+  listsLate?: boolean;
+  /** How long ago that was, in words that keep counting. */
+  listsAge?: React.ReactNode;
 }
 
 type Pending =
@@ -33,84 +47,62 @@ type Pending =
   | { kind: "disarm" }
   | { kind: "arm" }
   | { kind: "kill_clear" }
-  | { kind: "close_delivery" };
-
-interface Outcome {
-  tone: "good" | "warn" | "bad";
-  headline: string;
-  detail: string;
-}
-
-const KILL_WORDS = { 1: "No entries", 2: "Cancel all working orders", 3: "Flatten everything" } as const;
-
-function describe(action: string, status: number, body: unknown): Outcome {
-  const b = (body && typeof body === "object" ? body : {}) as { error?: string; codes?: string[]; audit?: { seq?: number } | null };
-  if (status >= 200 && status < 300) {
-    const seq = b.audit?.seq;
-    if (action === "close_delivery") {
-      return seq !== undefined
-        ? { tone: "good", headline: "Close asked and audited", detail: `Recorded in the audit log as entry ${seq}. Execution closes the delivered position on its next poll; watch the positions.` }
-        : { tone: "warn", headline: "Close asked, not audited", detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
-    }
-    if (action === "kill" || action === "kill_clear") {
-      return seq !== undefined
-        ? { tone: "good", headline: "Done and audited", detail: `Recorded in the audit log as entry ${seq}.` }
-        : { tone: "warn", headline: "Took effect, not audited", detail: "The kill file was written, but the audit row could not be. The api spooled it locally and paged." };
-    }
-    const did = action === "arm" ? "Armed" : "Disarmed";
-    return seq !== undefined
-      ? { tone: "good", headline: `${did} and audited`, detail: `Recorded in the audit log as entry ${seq}.` }
-      : { tone: "warn", headline: `${did}, not audited`, detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
-  }
-  const codes = (b.codes?.length ? b.codes : [b.error ?? `HTTP_${status}`]).join(", ");
-  if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
-  return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
-}
+  | { kind: "close_delivery"; pickedId?: string };
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 
-export function ControlBar({ accounts, engines, deliveries = null }: ControlBarProps) {
+export function ControlBar({ accounts, engines, deliveries = null, listsLate = false, listsAge = null }: ControlBarProps) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [review, setReview] = useState(false);
   const [reviewedAt, setReviewedAt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: accounts[0] ?? "", hours: "", code: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
+  const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
+  // Each step-up code has its own field: one typed for clearing a kill is never found filled in when arming.
+  const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: "", hours: "", armCode: "", clearCode: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
+  // Read against the current list on every draw: an account that is no longer listed is no longer picked.
+  const account = pickAccount(form.account, accounts);
 
   const open = (p: Pending) => {
+    // Every kill and every clear opens on "every engine": where an earlier dialog was left is never carried over.
+    setForm((f) => ({ ...f, scope: "root" }));
     setPending(p);
     setReview(false);
     dialog.current?.showModal();
   };
-  const close = () => {
-    dialog.current?.close();
+  // However the dialog goes (sent, Cancel, Escape): a one-time code is not kept past it, sent or not. Nor is the
+  // account: the next arm or disarm starts with none picked, so an account is named only by a pick made for that call.
+  const closed = () => {
     setPending(null);
     setReview(false);
+    setForm((f) => ({ ...f, armCode: "", clearCode: "", account: "" }));
+  };
+  const close = () => {
+    dialog.current?.close();
+    closed();
   };
   const closeDelivery = (d: DeliveryItem) => {
     setForm((f) => ({ ...f, deliveryRef: d.id, deliveryQty: String(Math.abs(d.qty)) }));
-    open({ kind: "close_delivery" });
+    open({ kind: "close_delivery", pickedId: d.id });
   };
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
 
   const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
   const armBody = (startMs: number) => ({
-    account_ref: form.account,
+    account_ref: account,
     budgets: engines.filter((e) => (budgets[e] ?? "") !== "").map((e) => ({ engine: e, usd: num(budgets[e] ?? "") })),
     per_trade_max_loss_usd: num(form.trade),
     per_day_max_loss_usd: num(form.day),
     per_week_max_loss_usd: num(form.week),
     max_positions: num(form.positions),
     max_gross_usd: num(form.gross),
-    expires_at: Number.isFinite(num(form.hours)) ? new Date(startMs + num(form.hours) * 3_600_000).toISOString() : "",
+    expires_at: armExpiry(startMs, num(form.hours)),
   });
   const armProblems = (): string[] => {
     const b = armBody(0);
     const out: string[] = [];
-    if (!form.account) out.push("Pick an account.");
+    if (!account) out.push("Pick an account.");
     if (b.budgets.length === 0 || b.budgets.some((x) => !Number.isFinite(x.usd) || x.usd < 0)) out.push("Give every engine you arm a budget in dollars.");
     for (const [k, v] of [["per trade", b.per_trade_max_loss_usd], ["per day", b.per_day_max_loss_usd], ["per week", b.per_week_max_loss_usd], ["gross", b.max_gross_usd]] as const) {
       if (!Number.isFinite(v) || v < 0) out.push(`Give the ${k} limit in dollars.`);
@@ -120,42 +112,68 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
     return out;
   };
 
+  const keyOf = (p: Pending) => controlKey(p.kind, p.kind === "kill" ? p.state : undefined, form.scope);
+  const refusalOf = (p: Pending) => sendRefusal({ kind: p.kind, account, listed: accounts.length, scope: form.scope, engines, pickedId: p.kind === "close_delivery" ? p.pickedId : undefined, deliveries, listsLate });
+
   const send = async () => {
     if (!pending) return;
-    setBusy(true);
-    setOutcome(null);
+    // Never a call naming no account, and never a close picked from a list that is late or no longer holds it: asked
+    // again here, against the lists as they are now.
+    if (refusalOf(pending) !== null) return;
+    const key = keyOf(pending);
+    // At once, not at the next draw: this same call is on its way already. A kill is held back by nothing else.
+    const scoped = pending.kind === "kill" || pending.kind === "kill_clear";
+    if (!beginControlPost(key, controlLabel(pending.kind, pending.kind === "kill" ? pending.state : undefined, form.scope), { kind: pending.kind, ...(scoped ? { scope: form.scope } : {}) })) return;
     const action: string = pending.kind;
     let body: Record<string, unknown>;
-    const headers: Record<string, string> = { "content-type": "application/json", "x-qd-console": "1" };
+    const headers: Record<string, string> = { ...CONTROL_CALL_HEADERS };
     if (pending.kind === "kill") {
-      body = form.scope === "root" ? { scope: "root", state: pending.state, reason_code: form.reason } : { scope: "engine", engine: form.scope, state: pending.state, reason_code: form.reason };
+      body = killBody(form.scope, pending.state, form.reason);
     } else if (pending.kind === "disarm") {
-      body = { account_ref: form.account };
+      body = { account_ref: account };
     } else if (pending.kind === "kill_clear") {
       const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
+      headers["x-qd-step-up"] = form.clearCode.trim();
     } else if (pending.kind === "close_delivery") {
       // Execution acts only on requests addressed to itself (gateway `close_deliveries`: engine "execution").
       body = { engine: "execution", symbol_ref: form.deliveryRef.trim(), qty: Number(form.deliveryQty) };
     } else {
-      body = armBody(reviewedAt);
-      headers["x-qd-step-up"] = form.code.trim();
+      body = armBody(sentNow()); // the arming runs from the moment it is sent, not from the review
+      headers["x-qd-step-up"] = form.armCode.trim();
     }
-    try {
-      const res = await fetch(`/api/control/${action}`, { method: "POST", headers, body: JSON.stringify(body), credentials: "same-origin" });
-      const parsed: unknown = await res.json().catch(() => null);
-      setOutcome(describe(action, res.status, parsed));
-    } catch {
-      setOutcome(describe(action, 502, null));
-    } finally {
-      setBusy(false);
-      router.refresh();
-      setForm((f) => ({ ...f, code: "" }));
-      close();
-    }
+    // The dialog goes now, not when the answer comes: the kills are in reach while this call is out, and a dialog
+    // opened meanwhile is never closed by this call's answer. The result line says the call is on its way.
+    close();
+    endControlPost(key, await postControl(action, headers, body));
+    router.refresh();
   };
 
   const problems = pending?.kind === "arm" ? armProblems() : [];
+  const refusal = pending ? refusalOf(pending) : null;
+  const noAccount = refusal === "no_account";
+  const pickOne = refusal === "pick_account";
+  // The engine picked for a kill or a clear is no longer in the list: it is shown as that, never as "every engine".
+  const goneScope = refusal === "gone_scope";
+  const scopeOptions = (
+    <>
+      <option value="root">Every engine (root kill)</option>
+      {engines.map((e) => (
+        <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
+      ))}
+      {goneScope ? <option value={form.scope} disabled>{form.scope.replaceAll("_", " ")} (no longer listed)</option> : null}
+    </>
+  );
+  const goneScopeLine = goneScope ? (
+    <p className="text-bad text-sm" data-testid="gone-scope">
+      {form.scope.replaceAll("_", " ")} is no longer in the list of engines, so nothing is sent for it from here. Pick where this applies again; &quot;Every engine&quot; can always be picked.
+    </p>
+  ) : null;
+  // This same call is on its way (for a kill: this level on this scope; for the others: one of them).
+  const out = pending !== null && isSending(calls, keyOf(pending));
+  // A close started from a row of the list is not sent once that list is late, or no longer holds the row.
+  const lateRow = refusal === "late_row";
+  const goneRow = refusal === "gone_row";
   const title =
     pending?.kind === "kill"
       ? `Kill state ${pending.state}: ${KILL_WORDS[pending.state]}`
@@ -181,6 +199,11 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
         <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
         <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
       </div>
+      {listsLate ? (
+        <p role="status" data-testid="lists-late" className="border-warn bg-warn-bg text-warn rounded-md border p-2 text-sm">
+          <strong>These lists are late.</strong> The accounts, engines and deliveries offered here were last read {listsAge ?? "a while ago"} and have not been confirmed since, so they may have changed. Every kill still works now: it needs none of them.
+        </p>
+      ) : null}
       {deliveries === null ? null : (
         <div data-testid="deliveries">
           <h3 className="text-sm font-medium">Delivered shares (exercise or assignment)</h3>
@@ -198,7 +221,10 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                   ) : x.qty < 0 ? (
                     <Badge tone="bad">Short: the owner closes it at the broker</Badge>
                   ) : (
-                    <Button variant="outline" onClick={() => closeDelivery(x)} aria-label={`Close delivery ${x.id}`}>Close…</Button>
+                    <>
+                      <Button variant="outline" onClick={() => closeDelivery(x)} aria-label={`Close delivery ${x.id}`} disabled={listsLate}>Close…</Button>
+                      {listsLate ? <span className="text-warn text-xs font-semibold">off: this list is late</span> : null}
+                    </>
                   )}
                 </li>
               ))}
@@ -206,16 +232,39 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
           )}
         </div>
       )}
-      <div role="status" aria-live="polite" data-testid="control-result">
-        {outcome ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm">
-            <Badge tone={outcome.tone}>{outcome.headline}</Badge>
-            <span>{outcome.detail}</span>
+      <div role="status" aria-live="polite" data-testid="control-result" className="space-y-1">
+        {calls.map((c) => (
+          <p key={c.key} className="flex flex-wrap items-center gap-2 text-sm" data-call={c.key} data-sending={c.sending ? "" : undefined}>
+            {c.outcome ? (
+              <>
+                <Badge tone={c.outcome.tone}>{c.outcome.headline}</Badge>
+                <span>
+                  {c.label}: {c.outcome.detail}
+                </span>
+              </>
+            ) : (
+              <>
+                <Badge tone="warn" unknown>
+                  Sending: {c.label}
+                </Badge>
+                <span>Sent, no answer yet. Its answer will show here. Every kill can still be sent.</span>
+              </>
+            )}
+            {c.clearRace ? (
+              <span className="text-warn basis-full font-semibold" data-testid="clear-race">
+                {CLEAR_RACE_WORDS}
+              </span>
+            ) : null}
+            {isKept(c) ? (
+              <Button variant="outline" onClick={() => dismissControlCall(c.key)} aria-label={`Dismiss: ${c.label}`}>
+                Dismiss
+              </Button>
+            ) : null}
           </p>
-        ) : null}
+        ))}
       </div>
 
-      <dialog ref={dialog} aria-labelledby="control-dialog-h" onClose={() => setPending(null)} className="bg-card text-foreground border-border m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border p-4 backdrop:bg-black/50">
+      <dialog ref={dialog} aria-labelledby="control-dialog-h" onClose={closed} className="bg-card text-foreground border-border m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border p-4 backdrop:bg-black/50">
         {pending ? (
           <form
             method="dialog"
@@ -224,7 +273,7 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
               e.preventDefault();
               if (pending.kind === "arm" && !review) {
                 if (armProblems().length === 0) {
-                  setReviewedAt(Date.now());
+                  setReviewedAt(sentNow());
                   setReview(true);
                 }
                 return;
@@ -240,12 +289,10 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                 <label className="block text-sm">
                   Clear the kill on
                   <select className={field} value={form.scope} onChange={set("scope")}>
-                    <option value="root">Every engine (root kill)</option>
-                    {engines.map((e) => (
-                      <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
-                    ))}
+                    {scopeOptions}
                   </select>
                 </label>
+                {goneScopeLine}
                 <label className="block text-sm">
                   Reason code (required: why it is safe to clear)
                   <input className={field} value={form.clearReason} onChange={set("clearReason")} pattern="[A-Z0-9_]{2,32}" required />
@@ -258,6 +305,10 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                     <option value="2">Lower it to kill 2 (cancel orders)</option>
                   </select>
                 </label>
+                <label className="block text-sm">
+                  One-time step-up code (from the owner&apos;s authenticator)
+                  <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.clearCode} onChange={set("clearCode")} required />
+                </label>
                 <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
               </>
             ) : null}
@@ -265,12 +316,22 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
               <>
                 <label className="block text-sm">
                   Delivery id (dlv-YYYYMMDD-NNNN, never a symbol)
-                  <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required />
+                  <input className={field} value={form.deliveryRef} onChange={set("deliveryRef")} pattern="[A-Za-z0-9._:\-]{1,64}" required readOnly={pending.pickedId !== undefined} />
                 </label>
                 <label className="block text-sm">
                   Quantity to close
                   <input className={field} inputMode="decimal" value={form.deliveryQty} onChange={set("deliveryQty")} pattern="[0-9]+(\.[0-9]+)?" required />
                 </label>
+                {lateRow ? (
+                  <p className="text-bad text-sm" data-testid="late-row">
+                    The list this delivery was picked from is late, so it is not sent from here: the delivery may be closed already. Cancel, and when the list is current again pick it there; or use &quot;Close delivery…&quot; and type the id yourself.
+                  </p>
+                ) : null}
+                {goneRow ? (
+                  <p className="text-bad text-sm" data-testid="gone-row">
+                    This delivery is no longer in the list as an open, long delivery: the list was read again and it may be closed already. So it is not sent from here. Cancel and look at the list; or use &quot;Close delivery…&quot; and type the id yourself.
+                  </p>
+                ) : null}
                 <p className="text-muted-foreground text-sm">An exercise or assignment left shares in the account. This asks execution to close them; it is audited and is the whole effect of this call. The ids come from execution&apos;s snapshot (the list above); execution closes only a long delivery that is still open, with a collared limit while the stock trades.</p>
               </>
             ) : null}
@@ -279,29 +340,38 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
                 <label className="block text-sm">
                   Applies to
                   <select className={field} value={form.scope} onChange={set("scope")}>
-                    <option value="root">Every engine (root kill)</option>
-                    {engines.map((e) => (
-                      <option key={e} value={e}>{e.replaceAll("_", " ")} only</option>
-                    ))}
+                    {scopeOptions}
                   </select>
                 </label>
+                {goneScopeLine}
                 <label className="block text-sm">
                   Reason code
                   <input className={field} value={form.reason} onChange={set("reason")} pattern="[A-Z0-9_]{2,32}" required />
                 </label>
                 <p className="text-muted-foreground text-sm">
-                  {pending.state === 3 ? "This cancels working orders and closes positions at collared limits." : pending.state === 2 ? "This cancels every working order. Positions stay and keep their stops." : "No new entries. Exits are still managed."}
+                  {KILL_EFFECT[pending.state]}
                 </p>
               </>
             ) : null}
             {pending.kind === "disarm" || pending.kind === "arm" ? (
               <label className="block text-sm">
                 Account
-                <select className={field} value={form.account} onChange={set("account")} required>
+                <select className={field} value={account} onChange={set("account")} required>
+                  <option value="">Pick the account</option>
                   {accounts.map((a) => (
                     <option key={a} value={a}>{a}</option>
                   ))}
                 </select>
+                {noAccount ? (
+                  <span className="text-bad mt-1 block" data-testid="no-account">
+                    The account list is not in: it is still being read, or it could not be read. So there is no account to name. A kill needs no account and works now; this opens again when the list is in.
+                  </span>
+                ) : null}
+                {pickOne ? (
+                  <span className="text-bad mt-1 block" data-testid="pick-account">
+                    No account is picked, and none is picked for you. Pick the account this call names; nothing is sent until then.
+                  </span>
+                ) : null}
               </label>
             ) : null}
             {pending.kind === "arm" && !review ? (
@@ -328,13 +398,20 @@ export function ControlBar({ accounts, engines, deliveries = null }: ControlBarP
             {pending.kind === "arm" && review ? (
               <label className="block text-sm">
                 One-time step-up code (from the owner&apos;s authenticator)
-                <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.code} onChange={set("code")} required />
+                <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.armCode} onChange={set("armCode")} required />
               </label>
+            ) : null}
+            {out ? (
+              <p className="text-warn text-sm" data-testid="call-out">
+                {pending.kind === "kill"
+                  ? "This same kill is on its way and has no answer yet, so it is not sent a second time. Its answer will show on the page. A kill of another level, or on another scope, can be sent now."
+                  : "Another call is on its way and has no answer yet, so this one is not sent now. It can be sent when that answer is in. Every kill can be sent now."}
+              </p>
             ) : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={busy}>
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null}>
                 {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>
@@ -371,7 +448,7 @@ function ArmReview({ body }: { body: ArmBody }) {
         <li>Most lost in a week: {usd(body.per_week_max_loss_usd)}</li>
         <li>Most gross exposure: {usd(body.max_gross_usd)}</li>
         <li>Most positions: {body.max_positions}</li>
-        <li>Ends at {body.expires_at}</li>
+        <li>Ends about {body.expires_at} (counted from the moment you confirm)</li>
       </ul>
     </div>
   );

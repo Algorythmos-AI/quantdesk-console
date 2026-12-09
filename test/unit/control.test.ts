@@ -14,14 +14,15 @@ describe("control forwarding", () => {
     expect(checkOrigin(H({ ...good, "content-type": "text/plain" }))).toMatchObject({ status: 415 });
     expect(checkOrigin(H({ ...good, origin: "https://desk.example", host: "other", "x-forwarded-host": "desk.example" }))).toBeNull();
   });
-  it("forwards the Access token, and the step-up only on arm, and never a machine header", () => {
+  it("forwards the Access token, and the step-up only on arm and kill_clear, and never a machine header", () => {
     const h = forwardHeaders(H({ ...good, "x-qd-step-up": "123456", "x-qd-key-id": "console", "x-qd-timestamp": "1", "x-qd-signature": "sha256=x" }), "arm");
     expect(isRefusal(h)).toBe(false);
     const f = h as Headers;
     expect(f.get("cf-access-jwt-assertion")).toBe("jwt.value");
     expect(f.get("x-qd-step-up")).toBe("123456");
     for (const m of ["x-qd-key-id", "x-qd-timestamp", "x-qd-signature"]) expect(f.has(m)).toBe(false);
-    expect((forwardHeaders(H({ ...good, "x-qd-step-up": "123456" }), "kill") as Headers).has("x-qd-step-up")).toBe(false);
+    expect((forwardHeaders(H({ ...good, "x-qd-step-up": "123456" }), "kill_clear") as Headers).get("x-qd-step-up")).toBe("123456");
+    for (const a of ["kill", "disarm", "close_delivery"] as const) expect((forwardHeaders(H({ ...good, "x-qd-step-up": "123456" }), a) as Headers).has("x-qd-step-up")).toBe(false);
   });
   it("refuses with no Access token", () => {
     const { "cf-access-jwt-assertion": _drop, ...rest } = good;
@@ -72,5 +73,13 @@ describe("control route", () => {
     const res = await call("kill", good);
     expect(res.status).toBe(502);
     expect((await res.json()).error).toBe("API_UNREACHABLE");
+  });
+  it("says the api gave no answer, and not that it was not reached, when its own wait ran out", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    const res = await call("kill", good);
+    expect(res.status).toBe(504);
+    expect(await res.json()).toEqual({ error: "API_NO_ANSWER", codes: ["API_NO_ANSWER"] });
   });
 });

@@ -1,12 +1,16 @@
 import "server-only";
 import { readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
 import type { ApiResult } from "./api";
+import { KNOWN_ENGINES } from "./engines";
 import type { ControlState, Counted, HealthView, SnapshotRow } from "./types";
 
-/** The engines the desk runs (plan section 2). Used only when the control state cannot say which are configured. */
-export const KNOWN_ENGINES = ["gap_hunter", "options_clone"] as const;
+export { KNOWN_ENGINES };
 
 export interface Desk {
+  /** The console's clock when these reads were started. */
+  startedAt: number;
+  /** The console's clock when the snapshots were asked for: after the control state, which names the engines, was in. */
+  snapshotsStartedAt: number;
   now: Date;
   control: ApiResult<ControlState>;
   engines: string[];
@@ -15,32 +19,17 @@ export interface Desk {
 }
 
 export async function loadDesk(): Promise<Desk> {
+  const startedAt = Date.now();
   const [control, health] = await Promise.all([readControlState(), readHealth()]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
+  const snapshotsStartedAt = Date.now();
   const snaps = await Promise.all(engines.map((e) => readSnapshot(e)));
   const snapshots: Desk["snapshots"] = {};
   engines.forEach((e, i) => (snapshots[e] = snaps[i]!));
-  return { now: new Date(), control, engines, snapshots, health };
+  return { startedAt, snapshotsStartedAt, now: new Date(), control, engines, snapshots, health };
 }
 
-/** Why a read failed, in words for a person, never a status code alone. */
-export function failureWords(r: { ok: false; reason: string }): string {
-  switch (r.reason) {
-    case "not_found":
-      return "The api has nothing for this yet.";
-    case "scope":
-      return "This key may not read it.";
-    case "auth":
-      return "The api refused the console's key.";
-    case "no_key":
-    case "no_url":
-      return "The console is not configured to reach the api.";
-    case "invalid":
-      return "The api's answer did not fit its contract, so it is not shown.";
-    default:
-      return "The api could not be reached.";
-  }
-}
+export { failureWords } from "./failure-words";
 
 /**
  * The deliveries the owner may close, for the control bar: null when the list cannot be read or no snapshot carries

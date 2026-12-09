@@ -1,24 +1,24 @@
 import { ArmLimits, TileBadge } from "@/components/desk-parts";
+import { Sourced } from "@/components/client/ages";
+import { headStart, Pane, When } from "@/components/pane";
 import { FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
-import { loadDesk } from "@/lib/desk-data";
+import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
 import { label } from "@/lib/safety";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Risk" };
 
-
-/** Dollar limits, latches, kills and caps in one place: what may stop an entry, and how much room is left. */
-export default async function RiskPage() {
-  const d = await loadDesk();
+function riskOf(d: Desk) {
   const view = deskSafety(d);
   const nowMs = d.now.getTime();
   const arm = d.control.ok ? d.control.data.arms : [];
@@ -33,6 +33,16 @@ export default async function RiskPage() {
   const allKnown = known.length === snaps.length && snaps.length > 0;
   // Gross and the broker's position count are account-wide: the newest snapshot that carries them speaks for the account.
   const acct = known.map((x) => x.snap!).sort((a, b) => a.age_s - b.age_s).map((s) => s.account).find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);
+  return { d, view, live, snaps, openPositions, usedGross, allKnown, acct };
+}
+
+/**
+ * Dollar limits, latches, kills and caps in one place: what may stop an entry, and how much room is left. Waits for
+ * no read: the read is started and, after a short head start, the frame is returned (components/pane.tsx).
+ */
+export default async function RiskPage() {
+  const risk = loadDesk().then(riskOf);
+  await headStart(risk);
   return (
     <>
       <PageTitle title="Risk" />
@@ -40,6 +50,9 @@ export default async function RiskPage() {
         What can stop an entry, and how much room is left: the owner&apos;s dollar limits from the arming record, each engine&apos;s latches and kill, and execution&apos;s fixed caps. No limit here stops an exit.
       </p>
 
+      <Pane name="Dollar limits">
+        <When p={risk}>
+          {({ d, live, openPositions, usedGross, allKnown, acct }) => (
       <Card aria-labelledby="arm-h" data-testid="risk-arming">
         <CardTitle id="arm-h">Dollar limits (arming record)</CardTitle>
         {!d.control.ok ? (
@@ -68,7 +81,15 @@ export default async function RiskPage() {
           </div>
         )}
       </Card>
+          )}
+        </When>
+      </Pane>
 
+      <Pane name="Per engine">
+        <When p={risk}>
+          {({ view, snaps }) => {
+            const control = view.sources.find((x) => x.key === "control");
+            return (
       <Card aria-labelledby="eng-h" data-testid="risk-engines">
         <CardTitle id="eng-h">Per engine: budget, latches, kill</CardTitle>
         <ScrollBox label="Per engine risk">
@@ -82,8 +103,8 @@ export default async function RiskPage() {
                     <th scope="row" className="p-2 font-medium">{label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
                     <td className="p-2 tabular-nums">{snap ? `${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}` : <span className="text-muted-foreground">not in snapshot</span>}</td>
-                    <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Badge tone={isStale(f) ? "warn" : "good"}>{isStale(f) ? "None, but late" : "None"}</Badge>}</td>
-                    <td className="p-2"><span className="flex flex-wrap items-center gap-1"><TileBadge tile={view.tiles.find((t) => t.key === `kill-${e}`)} missing="Unknown" /></span></td>
+                    <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{isStale(f) ? "None, but late" : "None"}</Badge></Sourced>}</td>
+                    <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={view.tiles.find((t) => t.key === `kill-${e}`)} missing="Unknown" /></Sourced></span></td>
                   </tr>
                 );
               })}
@@ -96,6 +117,10 @@ export default async function RiskPage() {
           </div>
         ))}
       </Card>
+            );
+          }}
+        </When>
+      </Pane>
 
       <Card aria-labelledby="caps-h" data-testid="risk-caps">
         <CardTitle id="caps-h">Execution&apos;s fixed caps on every entry</CardTitle>

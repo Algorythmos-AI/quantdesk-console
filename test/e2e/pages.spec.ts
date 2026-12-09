@@ -20,6 +20,10 @@ for (const path of PAGES) {
     const res = await page.goto(path);
     expect(res?.status()).toBe(200);
     await expect(page.locator("h1")).toHaveCount(1);
+    // Every page says at its top whether trading is armed and whether a kill is on, and how old that answer is.
+    const banner = page.getByTestId("desk-banner");
+    await expect(banner).toHaveAttribute("data-state", "armed");
+    await expect(banner).toContainText(/read (just now|\d+ s ago)/);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });
