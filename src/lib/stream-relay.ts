@@ -92,6 +92,9 @@ export class SseParser {
     const line = this.line;
     this.line = "";
     if (blank) {
+      // An event with no `data` line is not dispatched, as the SSE specification has it. So an `event: unavailable`
+      // of the api's that carries no `data:` is never seen by the relay: the relay sends nothing for it, and the
+      // browser connects again after its own default wait, not after the outage frame's `retry`.
       if (this.data.length > 0) out.push({ kind: "event", id: this.id, event: this.event, data: this.data.join("\n") });
       this.reset();
       return;
