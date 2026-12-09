@@ -4,7 +4,16 @@ import { expect, request as pwRequest, test as base, type Page } from "@playwrig
 const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-/** Every test fails on any response of 500 or above, from any request the page makes. */
+/** Paths a test answers itself with an error status on purpose (`allowServerErrors`). */
+const allowed = new WeakMap<Page, Set<string>>();
+/** The test itself answers `path` with a 5xx (an edge error page, say): those answers do not fail it. */
+export function allowServerErrors(page: Page, path: string): void {
+  const set = allowed.get(page) ?? new Set<string>();
+  set.add(path);
+  allowed.set(page, set);
+}
+
+/** Every test fails on any response of 500 or above, from any request the page makes, but those it answers itself. */
 export const test = base.extend<{ scenario: (name: string) => Promise<void> }>({
   page: async ({ page }, run) => {
     const bad: string[] = [];
@@ -15,7 +24,8 @@ export const test = base.extend<{ scenario: (name: string) => Promise<void> }>({
     await reset.dispose();
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("response", (r) => {
-      if (r.status() >= 500) bad.push(`${r.status()} ${new URL(r.url()).pathname}`);
+      const path = new URL(r.url()).pathname;
+      if (r.status() >= 500 && !allowed.get(page)?.has(path)) bad.push(`${r.status()} ${path}`);
     });
     await run(page);
     expect(errors, "an uncaught error in the page").toEqual([]);

@@ -156,11 +156,50 @@ export function unknownOutcome(timeoutMs: number): Outcome {
 }
 
 /**
+ * True only when the browser says it has no network at all (`navigator.onLine === false`). That word is reliable when
+ * it is false: nothing can leave the browser then. When it is true it proves nothing, so "online" is never taken as
+ * "the console can be reached": a call is still sent and its answer judged as it comes.
+ */
+export function browserOffline(nav: { onLine?: boolean } | undefined = typeof navigator === "undefined" ? undefined : navigator): boolean {
+  return nav?.onLine === false;
+}
+
+/**
+ * The browser said it had no network when the call was to be sent, so it was not sent: nothing left the browser and
+ * nothing changed. It is not kept to be sent later either: a kill sent by itself minutes after it was pressed is not
+ * the owner's call. Only this path says "not sent"; a call that was handed to the network and broke is "not confirmed".
+ */
+export function notSentOffline(): Outcome {
+  return {
+    tone: "bad",
+    headline: "Not sent",
+    detail: "This browser is offline, so the call was not sent and nothing changed. It is not kept to be sent later: send it again once the page says live updates are on, or use another device.",
+  };
+}
+
+export const UNREACHED_HEADLINE = "Not sent or not confirmed";
+
+/**
+ * The call was handed to the network and no answer of any kind came back: the console could not be reached, or the
+ * connection broke. The browser does not say which, nor whether the request left it before that. So it may not have
+ * been sent, or it may have reached the api and taken effect: both are said, and neither is guessed.
+ */
+export function unreachedOutcome(): Outcome {
+  return {
+    tone: "bad",
+    headline: UNREACHED_HEADLINE,
+    detail: "The console could not be reached: no answer came back, and this browser cannot tell whether the call left it. It may not have been sent, or it may have reached the api and taken effect. Check the armed and kill line at the top of the page and the audit log on the Operations page before sending it again.",
+  };
+}
+
+/**
  * Sends one control call to the console's own route and says what came back, always: the api's answer in the shared
- * words, "not confirmed" when the route could not be reached, and "outcome unknown" when nothing came in time. It
- * never throws and never waits without end.
+ * words, "not sent or not confirmed" when no answer of any kind came back, and "outcome unknown" when nothing came
+ * in time. It never throws and never waits without end. When the browser says it has no network the call is not sent at all
+ * (`notSentOffline`).
  */
 export async function postControl(action: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
+  if (browserOffline()) return notSentOffline();
   const gaveUp = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The wait ends at `timeoutMs` whatever the call is doing then: still connecting, or with its headers in and its
@@ -187,7 +226,7 @@ export async function postControl(action: string, headers: Record<string, string
       const parsed: unknown = await res.json().catch(() => null);
       return describeOutcome(action, res.status, parsed);
     } catch {
-      return { tone: "bad", headline: "Not confirmed", detail: "The console could not be reached, or the connection broke. The call may or may not have taken effect: check the audit log on the Operations page." };
+      return unreachedOutcome();
     }
   })();
   try {
@@ -249,7 +288,7 @@ export interface ControlCall {
 }
 
 /** The call got no answer that settles it: it may still take effect after this. */
-const mayStillLand = (o: Outcome): boolean => o.headline === "Outcome unknown" || o.headline === "Not confirmed";
+const mayStillLand = (o: Outcome): boolean => o.headline === "Outcome unknown" || o.headline === "Not confirmed" || o.headline === UNREACHED_HEADLINE;
 const isKill = (c: ControlCall): boolean => c.key.startsWith("kill:");
 /** A clear on `cleared` takes off a kill on `killed`: the same scope, or the clear is on every engine. */
 const covers = (cleared: string | undefined, killed: string | undefined): boolean => (cleared ?? "root") === "root" || cleared === (killed ?? "root");
