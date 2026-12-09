@@ -212,7 +212,8 @@ test.describe("signed out of Access", () => {
     // The button does a full reload once something answers: a mark set on this page is gone afterwards.
     await page.unroute("**/api/livez");
     await page.getByRole("button", { name: "Reload to sign in" }).click();
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __before?: number }).__before ?? null)).toBeNull();
+    // The reload comes after the button's ask, so the page may be mid-load when looked at: that is not an answer yet.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __before?: number }).__before ?? null).catch(() => "loading")).toBeNull();
     await expect(page.getByTestId("desk-banner")).toBeVisible();
   });
 });
