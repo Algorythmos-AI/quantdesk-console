@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failingCodes } from "@/lib/health";
+import { apiFailingCodes, failingCodes } from "@/lib/health";
 import type { HealthService } from "@/lib/types";
 
 const svc = (over: Partial<HealthService> = {}): HealthService => ({
@@ -44,5 +44,15 @@ describe("failing checks", () => {
 
   it("says nothing for a service that is ok", () => {
     expect(failingCodes(svc({ status: "ok", code: null, checks: [{ name: "tape", status: "ok", code: null }] }))).toEqual([]);
+  });
+
+  it("names every api check that is not ok, and none when the api is ok", () => {
+    const checks = [
+      { name: "db", status: "ok" as const, code: null },
+      { name: "jwks", status: "degraded" as const, code: "JWKS_STALE" },
+      { name: "migrations", status: "down" as const, code: "DB_AHEAD_OF_IMAGE" },
+    ];
+    expect(apiFailingCodes({ status: "down", checks })).toEqual(["DB_AHEAD_OF_IMAGE", "JWKS_STALE"]);
+    expect(apiFailingCodes({ status: "ok", checks: [checks[0]!] })).toEqual([]);
   });
 });

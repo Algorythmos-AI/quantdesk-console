@@ -18,6 +18,7 @@ test.describe("first live day: nothing sent yet", () => {
     await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("health-reasons")).toContainText("execution: has never reported");
     await expect(page.getByTestId("health-reasons")).toContainText("P5 go-live");
+    await expect(page.getByTestId("health-reasons")).toContainText("market-data: degraded (CALENDAR_UNREACHABLE, TAPE_ROWS_DROPPED)");
     await expect(page.getByTestId("today-options")).toContainText("No snapshot yet");
     await expect(page.getByTestId("tile-latch-options_clone")).toContainText("No snapshot yet");
     await expect(page.getByTestId("safety-panel")).toContainText("none sent yet");
