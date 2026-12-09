@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { browserOffline, LINK_WORDS, linkState } from "@/lib/link-state";
+import { browserOffline, holdsNavigation, LINK_WORDS, linkState } from "@/lib/link-state";
 
 describe("the browser's own word that it has no network", () => {
   it("is offline only when it says so outright", () => {
@@ -47,5 +47,34 @@ describe("what the live link says", () => {
       if (state === "live" || state === "degraded") expect(words).toMatch(/^Live updates on/);
       else expect(words).not.toMatch(/^Live updates on/);
     }
+  });
+});
+
+describe("which navigations the page holds while it asks the console", () => {
+  const ORIGIN = "https://desk.example";
+  const nav = (o: Partial<{ cancelable: boolean; navigationType: string; hashChange: boolean; downloadRequest: string | null; formData: unknown; url: string; sameDocument: boolean }> = {}) => ({
+    cancelable: o.cancelable ?? true,
+    navigationType: o.navigationType ?? "push",
+    hashChange: o.hashChange ?? false,
+    downloadRequest: o.downloadRequest ?? null,
+    formData: o.formData ?? null,
+    destination: { url: o.url ?? `${ORIGIN}/risk`, sameDocument: o.sameDocument ?? false },
+  });
+  it("holds a load of a new document of the console: a link, a reload, a replace", () => {
+    expect(holdsNavigation(nav(), ORIGIN)).toBe(true);
+    expect(holdsNavigation(nav({ navigationType: "reload" }), ORIGIN)).toBe(true);
+    expect(holdsNavigation(nav({ navigationType: "replace" }), ORIGIN)).toBe(true);
+  });
+  it("never holds a form that posts: held and sent again it would go as a GET, without its body", () => {
+    expect(holdsNavigation(nav({ formData: new FormData() }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ formData: {} }), ORIGIN)).toBe(false);
+  });
+  it("leaves alone what it cannot or need not hold", () => {
+    expect(holdsNavigation(nav({ cancelable: false }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ navigationType: "traverse" }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ hashChange: true }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ downloadRequest: "" }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ sameDocument: true }), ORIGIN)).toBe(false);
+    expect(holdsNavigation(nav({ url: "https://team.cloudflareaccess.com/login" }), ORIGIN)).toBe(false);
   });
 });

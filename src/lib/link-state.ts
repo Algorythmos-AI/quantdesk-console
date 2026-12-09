@@ -31,3 +31,26 @@ export const LINK_WORDS: Record<LinkState, string> = {
   connecting: "Connecting",
   reconnecting: "Updates paused, retrying",
 };
+
+/** The fields of the Navigation API's navigate event that the page reads (not in every TypeScript lib yet). */
+export type NavigateLike = {
+  cancelable: boolean;
+  navigationType: string;
+  hashChange: boolean;
+  downloadRequest: string | null;
+  formData?: unknown;
+  destination: { url: string; sameDocument: boolean };
+};
+
+/**
+ * Whether the page holds a navigation while it asks the console (components/client/live-link.tsx): only a load of a new
+ * document of the console that can be held and started again as it was. Not a traversal, a hash change, a download, a
+ * navigation inside this document or to another origin. Never a form that posts (`formData` set): the event carries no
+ * method, and the body is the only sign of one, and such a navigation started again by its URL would go as a GET
+ * without its body. Every other navigation the event reports is a GET.
+ */
+export function holdsNavigation(n: NavigateLike, origin: string): boolean {
+  if (!n.cancelable || n.navigationType === "traverse" || n.hashChange || n.downloadRequest !== null || n.destination.sameDocument) return false;
+  if (n.formData !== null && n.formData !== undefined) return false;
+  return new URL(n.destination.url).origin === origin;
+}

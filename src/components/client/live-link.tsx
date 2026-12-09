@@ -4,13 +4,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { elapsedS, type Seen } from "@/lib/freshness";
-import { browserOffline, LINK_WORDS, linkState } from "@/lib/link-state";
+import { browserOffline, holdsNavigation, LINK_WORDS, linkState, type NavigateLike } from "@/lib/link-state";
 import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
 import { liveDispatch, liveHolds, liveStreamQuiet, onLiveRestChanged } from "./live-store";
 import { drawArriving, drawLanded, navPending } from "./pending";
 import { Button } from "@/components/ui/button";
-import { askConsole, consoleSignedOut, consoleUnreachable, reloadToSignIn, stayedSince, stayHere, subscribeReach, takeAllowedLoad } from "./reach";
+import { askConsole, consoleSignedOut, consoleUnreachable, reloadToSignIn, stayedSince, stayHere, streamBeat, streamClosed, subscribeReach, takeAllowedLoad } from "./reach";
 
 type Conn = "connecting" | "live" | "reconnecting";
 
@@ -38,8 +38,6 @@ export const SIGNED_OUT_STAY_WORDS = "Signed out; staying on this page. Reload t
 /** Said when a navigation was held because the console did not answer. */
 export const STAY_WORDS = "Cannot reach the console; staying on this page. Nothing here is current until it answers again; the kill buttons stay.";
 
-/** The fields of the Navigation API's navigate event that are read here (not in every TypeScript lib yet). */
-type NavigateLike = Event & { cancelable: boolean; navigationType: string; hashChange: boolean; downloadRequest: string | null; destination: { url: string; sameDocument: boolean } };
 
 const nowSeen = (): Seen => ({ wallMs: Date.now(), monoMs: performance.now() });
 /**
@@ -100,6 +98,9 @@ export function LiveLink() {
   const [dropping, setDropping] = useState(false);
   const [refreshing, startTransition] = useTransition();
   const [stalled, setStalled] = useState(false);
+  // A navigation was held while the console did not answer: what is on screen is the draw from before it, until the
+  // fresh draw that replaces it has landed. Never "live" meanwhile.
+  const [held, setHeld] = useState(false);
   const busy = useRef(false);
   const last = useRef(0);
   // When the wait now under way began: the start of the refresh still arriving, or the first look that had to wait.
@@ -123,27 +124,45 @@ export function LiveLink() {
     // A hard navigation of the router was held back while the console could not be reached: its state then points at
     // a page that was never drawn, and the next draw is a fresh one of the page on screen, not a refresh.
     let heldNav = false;
+    // The fresh draw in place of a held navigation is on its way: the page stays "not live" until it lands.
+    let redrawing = false;
+    // Draws started: an ask whose answer comes after a draw was started by something else starts none of its own.
+    let drawn = 0;
+    // The fresh draw of the page on screen, in place of a navigation that was held: started at once when the console
+    // answers, whatever the draw before it is doing (that one was the navigation's, and never lands).
+    const redraw = () => {
+      heldNav = false;
+      redrawing = true;
+      drawn += 1;
+      since.current = nowSeen();
+      busy.current = true;
+      const here = `${window.location.pathname}${window.location.search}`;
+      startTransition(() => router.replace(here, { scroll: false }));
+    };
     const start = () => {
       if (probing) return;
       probing = true;
       last.current = Date.now();
       since.current = nowSeen();
+      const mine = drawn;
       void askConsole().then((ok) => {
         probing = false;
-        if (!ok || gone) return;
+        if (!ok || gone || mine !== drawn) return;
+        if (heldNav) return redraw();
+        drawn += 1;
         since.current = nowSeen();
         busy.current = true;
-        if (heldNav) {
-          heldNav = false;
-          const here = `${window.location.pathname}${window.location.search}`;
-          startTransition(() => router.replace(here, { scroll: false }));
-        } else startTransition(() => router.refresh());
+        startTransition(() => router.refresh());
       });
     };
     // A refresh landed: the wait is over, and so is the stall if there was one.
     landed.current = () => {
       since.current = null;
       setStalled(false);
+      if (!redrawing || heldNav) return;
+      redrawing = false;
+      setHeld(false);
+      if (up) liveStreamQuiet(false);
     };
     // The browser has no network: no refresh is started. One that cannot reach the console is not drawn as an error
     // of the page: the router gives up on it by loading the page anew, which offline is the browser's own error page,
@@ -151,6 +170,8 @@ export function LiveLink() {
     let noNet = browserOffline();
     const go = () => {
       if (noNet || probing || waiting !== null) return;
+      // A held navigation's draw never lands: the next ask is not made to wait for it.
+      if (heldNav) return start();
       if (busy.current || navPending() || drawArriving()) {
         since.current ??= nowSeen();
         if (awakeMs(since.current) >= STALL_MS) {
@@ -182,8 +203,10 @@ export function LiveLink() {
     /** `seen`: the console's clock in the word (every beat and event of the relay carries it). */
     const word = (seen: number) => {
       heard = nowSeen();
+      streamBeat();
       setSilent(false);
-      liveStreamQuiet(false);
+      // The rows stay marked while the page shows a draw from before a held navigation.
+      if (!heldNav && !redrawing) liveStreamQuiet(false);
       if (up) return;
       up = true;
       setConn("live");
@@ -202,6 +225,7 @@ export function LiveLink() {
     };
     const down = () => {
       up = false;
+      streamClosed();
       setConn("reconnecting");
     };
     const onEvent = (e: MessageEvent<string>) => {
@@ -253,6 +277,7 @@ export function LiveLink() {
       setConn("reconnecting");
       es?.close();
       es = null;
+      streamClosed();
     };
     // The network is back: the stream is opened again and the page read again now, not at the next tick. The rows stay
     // marked until the stream has said a word and the reads it brings have answered.
@@ -281,11 +306,13 @@ export function LiveLink() {
         setConn("reconnecting");
         es?.close();
         es = null;
+        streamClosed();
         return;
       }
       heard = nowSeen();
       if (es === null) open();
-      go();
+      if (heldNav) redraw();
+      else go();
     };
     const unsubscribe = subscribeReach(onReach);
     // A navigation that loads a new document of the console (the router's own fallback when a draw fails, a link that
@@ -293,9 +320,8 @@ export function LiveLink() {
     // browser has no Navigation API this cannot be done, and the asks above are all there is.
     let letGo: string | null = null;
     const onNavigate = (e: Event) => {
-      const n = e as NavigateLike;
-      if (!n.cancelable || n.navigationType === "traverse" || n.hashChange || n.downloadRequest !== null || n.destination.sameDocument) return;
-      if (new URL(n.destination.url).origin !== window.location.origin) return;
+      const n = e as Event & NavigateLike;
+      if (!holdsNavigation(n, window.location.origin)) return;
       if (letGo === n.destination.url) {
         letGo = null;
         return;
@@ -307,6 +333,8 @@ export function LiveLink() {
       void askConsole().then((ok) => {
         if (!ok) {
           heldNav = true;
+          setHeld(true);
+          liveStreamQuiet(true);
           stayHere();
           return;
         }
@@ -324,6 +352,7 @@ export function LiveLink() {
       liveStreamQuiet(true);
       up = false;
       es?.close();
+      streamClosed();
       heard = nowSeen();
       open();
     }, 1000);
@@ -343,10 +372,11 @@ export function LiveLink() {
       unsubscribe();
       gone = true;
       es?.close();
+      streamClosed();
     };
   }, [router]);
 
-  const state = linkState({ offline, signedOut, unreachable: cut, stalled, silent, conn, dropping });
+  const state = linkState({ offline, signedOut, unreachable: cut, stalled: stalled || held, silent, conn, dropping });
   return (
     <div className="text-xs">
       <p data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
@@ -356,7 +386,7 @@ export function LiveLink() {
       </p>
       {state === "signed_out" ? (
         // The sign-in in front of the console answered for it: only a full load of the page signs in again.
-        <Button variant="outline" className="mt-1" data-testid="sign-in-reload" onClick={reloadToSignIn}>
+        <Button variant="outline" className="mt-1" data-testid="sign-in-reload" onClick={() => void reloadToSignIn()}>
           Reload to sign in
         </Button>
       ) : null}
