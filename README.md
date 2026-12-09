@@ -70,9 +70,21 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   changed and the audit row was not written. Any other server error, and an error page from the edge (520 to 524), is
   "Outcome unknown": the effect may be there, and the line points at the armed and kill line and the audit log. This holds
   for kill, clear, arm, disarm and the close of a delivery, on the control bar and on the last-resort screen.
+- A success status counts as the api's success only when the answer carries the api's `record`; a 2xx without one (a
+  proxy's page, an empty body) is "Outcome unknown", and the browser follows no redirect on a control call. When the
+  console's route waited its 15 s for the api, the answer is 504 `API_NO_ANSWER` and reads "No answer from the api";
+  "could not be reached" is said only when the api was not reached. A kill's answer that did not say "done" stays on
+  screen through later calls until that same kill is sent again. A kill is sent with `keepalive`, so a reload or a
+  closed tab does not cancel it, and the browser asks before leaving the page while any call is out.
+- Known gap: a clear and a kill on the same scope can be out at the same time, and the api applies them in the order it
+  gets them, with no check that the kill file is the one the clear was meant for. If the clear is taken second, the kill
+  is off again and both answers say done. The console marks both lines ("A clear was in flight when this kill was sent
+  … check the kill line") and draws the page again with each answer, so the top line shows what is so. Refusing the
+  clear when the kill file changed is a change to the api's contract and is not in this console.
 - A kill or a clear is sent to the scope its dialog shows. Both open on "Every engine" each time, whatever an earlier dialog
   was left on. If the engine picked leaves the engines list while the dialog is open, it is shown as "no longer listed",
-  never as "Every engine", and nothing is sent for it; "Every engine" can always be picked. A close started from a row of
+  never as "Every engine", and nothing is sent for it; "Every engine" can always be picked. The last-resort screen's kills
+  open on "Every engine" each time too. A close started from a row of
   the delivery list sends that row's id: the id field cannot be edited then.
 - No account is picked for the owner. The arm and disarm dialogs open with none picked, also when only one is listed, and
   say so; nothing is sent until one is picked in that dialog, and the pick is not kept for the next one. Arming and clearing

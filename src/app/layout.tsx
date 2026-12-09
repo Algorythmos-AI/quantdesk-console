@@ -21,10 +21,12 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
  * on every draw of every page, the ones with no switch of their own included, and with every timed refresh. It never
  * rejects: a read that fails, or throws, is null, which the line says as "not known".
  */
-async function deskRead(stamp: number): Promise<DeskStateRead | null> {
+async function deskRead(): Promise<DeskStateRead | null> {
   try {
     const control = await readControlState();
-    return deskStateOf(control.ok ? { ok: true, data: control.data } : { ok: false }, new Date(stamp));
+    // The document's age is taken when the read returns, not at the start of the draw: a slow read is not made to
+    // look younger than it is.
+    return deskStateOf(control.ok ? { ok: true, data: control.data } : { ok: false }, new Date());
   } catch {
     return null;
   }
@@ -36,7 +38,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   await connection();
   // Started here and not waited for: the frame goes out at once, and the line takes the answer when it comes.
   const stamp = stampNow();
-  const desk = deskRead(stamp);
+  const desk = deskRead();
   return (
     <html lang="en">
       <body className="min-h-screen">

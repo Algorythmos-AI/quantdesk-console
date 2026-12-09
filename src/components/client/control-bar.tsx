@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { armExpiry, CONTROL_CALL_HEADERS, controlKey, controlLabel, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
 import { beginControlPost, controlCallsNow, endControlPost, subscribeControlOutcome } from "./control-outcome";
 
@@ -122,7 +122,8 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     if (refusalOf(pending) !== null) return;
     const key = keyOf(pending);
     // At once, not at the next draw: this same call is on its way already. A kill is held back by nothing else.
-    if (!beginControlPost(key, controlLabel(pending.kind, pending.kind === "kill" ? pending.state : undefined, form.scope))) return;
+    const scoped = pending.kind === "kill" || pending.kind === "kill_clear";
+    if (!beginControlPost(key, controlLabel(pending.kind, pending.kind === "kill" ? pending.state : undefined, form.scope), { kind: pending.kind, ...(scoped ? { scope: form.scope } : {}) })) return;
     const action: string = pending.kind;
     let body: Record<string, unknown>;
     const headers: Record<string, string> = { ...CONTROL_CALL_HEADERS };
@@ -249,6 +250,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 <span>Sent, no answer yet. Its answer will show here. Every kill can still be sent.</span>
               </>
             )}
+            {c.clearRace ? (
+              <span className="text-warn basis-full font-semibold" data-testid="clear-race">
+                {CLEAR_RACE_WORDS}
+              </span>
+            ) : null}
           </p>
         ))}
       </div>

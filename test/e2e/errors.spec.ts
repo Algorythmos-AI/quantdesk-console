@@ -48,10 +48,20 @@ test.describe("the last-resort screen", () => {
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(page.getByTestId("global-kill-result")).toContainText("Not confirmed");
     await page.unroute("**/api/control/kill");
+    // The next kill opens on every engine, not on the engine the one before was left on.
     await page.getByRole("button", { name: /Kill 3/ }).click();
+    await expect(page.getByLabel("Applies to")).toHaveValue("root");
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(page.getByTestId("global-kill-result")).toContainText("Done and audited");
-    const calls = (await mockLog()).filter((r) => r.method === "POST");
+    let calls = (await mockLog()).filter((r) => r.method === "POST");
+    expect(JSON.parse(calls.at(-1)!.body)).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+    // The engine kill that was not confirmed is still on screen beside it, and one engine can still be picked.
+    await expect(page.getByTestId("global-kill-result")).toContainText("Not confirmed");
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByLabel("Applies to").selectOption({ label: "options clone only" });
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(page.getByTestId("global-kill-result")).not.toContainText("Not confirmed");
+    calls = (await mockLog()).filter((r) => r.method === "POST");
     expect(JSON.parse(calls.at(-1)!.body)).toEqual({ scope: "engine", engine: "options_clone", state: 3, reason_code: "OWNER" });
   });
 });

@@ -74,4 +74,12 @@ describe("control route", () => {
     expect(res.status).toBe(502);
     expect((await res.json()).error).toBe("API_UNREACHABLE");
   });
+  it("says the api gave no answer, and not that it was not reached, when its own wait ran out", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    const res = await call("kill", good);
+    expect(res.status).toBe(504);
+    expect(await res.json()).toEqual({ error: "API_NO_ANSWER", codes: ["API_NO_ANSWER"] });
+  });
 });

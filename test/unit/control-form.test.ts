@@ -54,8 +54,8 @@ describe("what the control bar and the last-resort screen share", () => {
     expect(killBody("options_clone", 3, "DAY_END")).toEqual({ scope: "engine", engine: "options_clone", state: 3, reason_code: "DAY_END" });
   });
   it("a kill's answer is said as audited, as not audited, as refused, or as not confirmed", () => {
-    expect(describeOutcome("kill", 200, { audit: { seq: 7 } })).toMatchObject({ tone: "good", headline: "Done and audited" });
-    expect(describeOutcome("kill", 200, { audit: null })).toMatchObject({ tone: "warn", headline: "Took effect, not audited" });
+    expect(describeOutcome("kill", 200, { record: { type: "kill" }, audit: { seq: 7 } })).toMatchObject({ tone: "good", headline: "Done and audited" });
+    expect(describeOutcome("kill", 200, { record: { type: "kill" }, audit: null })).toMatchObject({ tone: "warn", headline: "Took effect, not audited" });
     expect(describeOutcome("kill", 403, { codes: ["BAD_ORIGIN"] })).toMatchObject({ tone: "bad", headline: "Refused", detail: "Nothing changed. Codes: BAD_ORIGIN." });
     expect(describeOutcome("kill", 502, null)).toMatchObject({ tone: "bad", headline: "Not confirmed" });
   });
@@ -90,6 +90,27 @@ describe("what the control bar and the last-resort screen share", () => {
     expect(describeOutcome("kill", 520, null).detail).toContain("HTTP_520");
     // An answer that is neither a success nor a refusal by the api is not known either.
     expect(describeOutcome("kill", 302, null).headline).toBe("Outcome unknown");
+  });
+  it("a success status is the api's success only with the api's record in it: anything else is outcome unknown", () => {
+    const notTheApis: unknown[] = [null, "<html>Just a moment…</html>", "", [], {}, { audit: { seq: 7 } }, { record: null, audit: { seq: 7 } }, { record: "kill" }, { ok: true }];
+    for (const action of ["kill", "kill_clear", "arm", "disarm", "close_delivery"]) {
+      for (const body of notTheApis) {
+        const o = describeOutcome(action, 200, body);
+        expect(o, `${action} ${JSON.stringify(body)}`).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
+        expect(`${o.headline} ${o.detail}`).not.toMatch(/Took effect|Armed|Disarmed|Done|kill file was written|Close asked/);
+      }
+      expect(describeOutcome(action, 204, null).headline).toBe("Outcome unknown");
+    }
+    expect(describeOutcome("arm", 200, { record: { type: "arm" }, audit: { seq: 3 } }).headline).toBe("Armed and audited");
+    expect(describeOutcome("arm", 200, { record: { type: "arm" } }).headline).toBe("Armed, not audited");
+  });
+  it("the api reached but silent is said as no answer from the api; not reached is said as that", () => {
+    const silent = describeOutcome("kill", 504, { error: "API_NO_ANSWER", codes: ["API_NO_ANSWER"] });
+    expect(silent).toMatchObject({ tone: "bad", headline: "Not confirmed" });
+    expect(silent.detail).toMatch(/^No answer from the api/);
+    expect(silent.detail).toMatch(/may have taken effect/);
+    expect(silent.detail).not.toMatch(/could not be reached/);
+    expect(describeOutcome("kill", 502, { error: "API_UNREACHABLE", codes: ["API_UNREACHABLE"] }).detail).toMatch(/could not be reached/);
   });
   it("only a 4xx is a refusal: nothing changed, with the api's codes", () => {
     for (const action of ["kill", "kill_clear", "arm", "disarm", "close_delivery"]) {
@@ -199,9 +220,48 @@ describe("control calls on their way, and their answers", () => {
     expect(all.map((c) => c.outcome?.headline)).toEqual(["Disarmed and audited", "Done and audited"]);
     expect(anySending(all)).toBe(false);
   });
-  it("a new call replaces the answers already in, and never a call still out", () => {
+  it("a new call replaces the answers already in that were good, and never a call still out", () => {
     const out = begun(endCall(begun(begun([], "other")!, "kill:3:root")!, "kill:3:root", done), "kill:1:root")!;
     expect(out.map((c) => c.key)).toEqual(["other", "kill:1:root"]);
+  });
+  it("a kill's answer that is not good stays through later calls, until that same kill is sent again", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    for (const bad of [unknown, { ...unknown, tone: "bad" as const, headline: "Not confirmed" }]) {
+      let calls = endCall(begun([], "kill:3:root")!, "kill:3:root", bad);
+      calls = begun(calls, "other")!;
+      calls = endCall(calls, "other", done);
+      calls = begun(calls, "kill:1:root")!;
+      expect(calls.map((c) => [c.key, c.outcome?.headline ?? null])).toEqual([["kill:3:root", bad.headline], ["kill:1:root", null]]);
+      // Sent again: its old line gives way to the new one.
+      calls = begun(calls, "kill:3:root")!;
+      expect(calls.filter((c) => c.key === "kill:3:root")).toEqual([{ key: "kill:3:root", label: "kill:3:root", sending: true, outcome: null }]);
+    }
+    // An answer of another call that is not good is replaced as before: only a kill's is kept.
+    expect(begun(endCall(begun([], "other")!, "other", unknown), "kill:1:root")!.map((c) => c.key)).toEqual(["kill:1:root"]);
+  });
+  it("a kill begun while a clear on its scope, or on every engine, is on its way: both lines are marked, and stay marked", () => {
+    const clear = (scope: string) => beginCall([], "other", "Clear kill", { kind: "kill_clear", scope })!;
+    const kill = (calls: readonly ControlCall[], scope: string) => beginCall(calls, `kill:3:${scope}`, "Kill 3", { kind: "kill", scope })!;
+    for (const [cleared, killed, raced] of [["root", "root", true], ["gap_hunter", "gap_hunter", true], ["root", "gap_hunter", true], ["gap_hunter", "root", false], ["gap_hunter", "options_clone", false]] as const) {
+      const both = kill(clear(cleared), killed);
+      expect(both.map((c) => c.clearRace === true), `clear ${cleared}, kill ${killed}`).toEqual([raced, raced]);
+    }
+    // A clear whose answer is already in, and a disarm on its way, mark nothing.
+    expect(kill(endCall(clear("root"), "other", done), "root").some((c) => c.clearRace)).toBe(false);
+    expect(kill(beginCall([], "other", "Disarm", { kind: "disarm" })!, "root").some((c) => c.clearRace)).toBe(false);
+    // A clear given up on with nothing known may still land (a slow api holds it): a kill sent after is marked, and
+    // the clear's line stays beside it. A clear that was refused, or done, is over and marks nothing.
+    for (const [headline, tone, raced] of [["Outcome unknown", "warn", true], ["Not confirmed", "bad", true], ["Refused", "bad", false], ["Took effect, not audited", "warn", false]] as const) {
+      const after = kill(endCall(clear("root"), "other", { tone, headline, detail: "x" }), "root");
+      expect(after.map((c) => [c.key, c.clearRace === true]), headline).toEqual(raced ? [["other", true], ["kill:3:root", true]] : [["kill:3:root", false]]);
+    }
+    // The marks stay when the answers come, and a marked kill's line is kept through a later call even when it said done.
+    let calls = kill(clear("root"), "root");
+    calls = endCall(endCall(calls, "kill:3:root", done), "other", done);
+    expect(calls.map((c) => c.clearRace)).toEqual([true, true]);
+    calls = beginCall(calls, "kill:1:root", "Kill 1", { kind: "kill", scope: "root" })!;
+    expect(calls.map((c) => c.key)).toEqual(["kill:3:root", "kill:1:root"]);
+    expect(calls[0]!.clearRace).toBe(true);
   });
   it("each call is named in the owner's words", () => {
     expect(controlLabel("kill", 3, "root")).toBe("Kill 3, every engine");
@@ -219,13 +279,44 @@ describe("sending a control call from the browser", () => {
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
   it("says the api's answer in the shared words, and posts to the console's own route", async () => {
-    const fetched = vi.fn(async () => answer(200, { audit: { seq: 9 } }));
+    const fetched = vi.fn(async () => answer(200, { record: { type: "kill" }, audit: { seq: 9 } }));
     vi.stubGlobal("fetch", fetched);
     expect(await postControl("kill", { ...CONTROL_CALL_HEADERS }, killBody("root", 3, "OWNER"))).toMatchObject({ tone: "good", headline: "Done and audited" });
     const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/control/kill");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+    // A redirect is never followed to some other page's answer, and a kill is not cancelled by the page going away.
+    expect(init.redirect).toBe("error");
+    expect(init.keepalive).toBe(true);
+  });
+  it("only a kill outlives its page: an arm, a disarm, a clear or a close does not", async () => {
+    const fetched = vi.fn(async () => answer(200, { record: {}, audit: { seq: 9 } }));
+    vi.stubGlobal("fetch", fetched);
+    for (const action of ["arm", "disarm", "kill_clear", "close_delivery"]) {
+      await postControl(action, {}, {});
+      expect((fetched.mock.calls.at(-1) as unknown as [string, RequestInit])[1].keepalive, action).toBe(false);
+    }
+  });
+  it("headers in time and a body that comes after the wait is over: outcome unknown at the end of the wait, not later and not as done", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        status: 200,
+        // The body arrives well after the wait, and does not stop when the call is given up.
+        json: () => new Promise((resolve) => setTimeout(() => resolve({ record: { type: "kill" }, audit: { seq: 9 } }), CONTROL_CALL_TIMEOUT_MS + 5_000)),
+      })),
+    );
+    let said: unknown = null;
+    void postControl("kill", {}, {}).then((o) => (said = o));
+    await vi.advanceTimersByTimeAsync(CONTROL_CALL_TIMEOUT_MS - 1);
+    expect(said).toBeNull();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(said).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(said).toMatchObject({ headline: "Outcome unknown" });
+    expect((said as { detail: string }).detail).toMatch(/No answer came within 20 s/);
   });
   it("a route that cannot be reached is not confirmed", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed to fetch"))));

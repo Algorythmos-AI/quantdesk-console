@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useSyncExternalStore, type CSSProperties } from "react";
-import { anySending, beginCall, CONTROL_CALL_HEADERS, controlKey, controlLabel, endCall, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, type ControlCall, type Outcome } from "@/lib/control-form";
+import { anySending, askBeforeLeaving, beginCall, CONTROL_CALL_HEADERS, controlKey, controlLabel, endCall, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, type ControlCall, type Outcome } from "@/lib/control-form";
 import { KNOWN_ENGINES } from "@/lib/engines";
 
 // The last boundary: an error in the root layout itself, where the site's own shell and styles may be the thing that
@@ -34,7 +34,17 @@ const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8 };
 // scope) is not sent twice at once. One with no answer in time ends as "outcome unknown", in words.
 let calls: readonly ControlCall[] = [];
 const listeners = new Set<() => void>();
+// A reload or a closed tab can cancel a kill that is out: the browser asks before leaving while one is.
+const beforeLeaving = (e: BeforeUnloadEvent) => askBeforeLeaving(e, calls);
+let asking = false;
 const tell = () => {
+  // Listened to only while a call is out, so a page with nothing out is left as freely as any other.
+  const out = anySending(calls);
+  if (typeof window !== "undefined" && out !== asking) {
+    if (out) window.addEventListener("beforeunload", beforeLeaving);
+    else window.removeEventListener("beforeunload", beforeLeaving);
+    asking = out;
+  }
   for (const fn of [...listeners]) fn();
 };
 const subscribe = (fn: () => void) => {
@@ -56,10 +66,16 @@ function KillControls() {
   // This same kill is on its way: it is not sent a second time. Any other kill is.
   const out = pending !== null && isSending(held, controlKey("kill", pending, scope));
 
+  // Every kill opens on "every engine": where the one before was left is never carried over.
+  const open = (n: 1 | 2 | 3) => {
+    setScope("root");
+    setPending(n);
+  };
+
   const send = async (state: 1 | 2 | 3) => {
     const key = controlKey("kill", state, scope);
     // Set at once, not at the next draw: two confirms in one moment are one kill.
-    const next = beginCall(calls, key, controlLabel("kill", state, scope));
+    const next = beginCall(calls, key, controlLabel("kill", state, scope), { kind: "kill", scope });
     if (next === null) return;
     calls = next;
     tell();
@@ -76,7 +92,7 @@ function KillControls() {
       </h2>
       <div style={row}>
         {([1, 2, 3] as const).map((n) => (
-          <button key={n} type="button" style={danger} onClick={() => setPending(n)}>
+          <button key={n} type="button" style={danger} onClick={() => open(n)}>
             Kill {n} · {n === 1 ? "no entries" : n === 2 ? "cancel orders" : "flatten"}
           </button>
         ))}

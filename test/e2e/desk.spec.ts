@@ -168,6 +168,14 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByRole("button", { name: "Disarm" }).click();
     const result = page.getByTestId("control-result");
     await expect(result).toContainText("Sending: Disarm");
+    // Leaving the page while a call is out could cancel it: the browser is told to ask first, and not once every answer is in.
+    const asksBeforeLeaving = () =>
+      page.evaluate(() => {
+        const e = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+    expect(await asksBeforeLeaving()).toBe(true);
     // The disarm has no answer yet. Every kill is still offered, and this one goes out now.
     await page.getByRole("button", { name: /Kill 3/ }).click();
     await page.getByRole("button", { name: "Set kill 3" }).click();
@@ -185,6 +193,63 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     release();
     await expect(result).toContainText("Disarmed and audited");
     await expect(result).toContainText("Done and audited"); // the kill's answer is not taken away by the disarm's
+    expect(await asksBeforeLeaving()).toBe(false);
+  });
+  test("a kill sent while a clear is on its way says the clear may have taken it off, on both lines, and the kill's line stays", async ({ page }) => {
+    await page.goto("/live");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/control/kill_clear", async (r) => {
+      await held;
+      await r.continue();
+    });
+    const dlg = page.getByRole("dialog");
+    const result = page.getByTestId("control-result");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await dlg.getByLabel(/Reason code/).fill("DRILL_OVER");
+    await dlg.getByLabel(/step-up code/).fill("246810");
+    await dlg.getByRole("button", { name: "Clear the kill" }).click();
+    await expect(result).toContainText("Sending: Clear kill");
+    await expect(page.getByTestId("clear-race")).toHaveCount(0);
+    await page.getByRole("button", { name: /Kill 3/ }).click();
+    await page.getByRole("button", { name: "Set kill 3" }).click();
+    // Both lines say it: the order the api takes them in is not known here.
+    await expect(page.getByTestId("clear-race")).toHaveCount(2);
+    await expect(page.getByTestId("clear-race").first()).toContainText("check the kill line");
+    await expect(result).toContainText("Done and audited");
+    // The page is drawn again with the kill's answer: the top line shows the kill while the clear is still out.
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "kill", { timeout: 15_000 });
+    release();
+    await expect(result).not.toContainText("Sending");
+    // The clear came second here: the kill is off again, the top line says what is so now, and the warning is still there.
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "armed", { timeout: 15_000 });
+    await expect(page.getByTestId("clear-race")).toHaveCount(2);
+    // A later call does not take the warned kill's line away.
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(result).toContainText("Kill 1, every engine");
+    await expect(result).toContainText("Kill 3, every engine");
+  });
+  test("an answer that is not the api's is outcome unknown, even with a success status; a kill's unknown line stays until that kill is answered", async ({ page }) => {
+    await page.goto("/live");
+    await page.route("**/api/control/kill", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<html>Just a moment…</html>" }));
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: "Set kill 2" }).click();
+    const result = page.getByTestId("control-result");
+    await expect(result).toContainText("Outcome unknown");
+    await expect(result).not.toContainText("Took effect");
+    await page.unroute("**/api/control/kill");
+    // Another call is sent and answered: the unknown kill is still on screen.
+    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(result).toContainText("Kill 1, every engine: Recorded");
+    await expect(result).toContainText("Outcome unknown");
+    await expect(result).toContainText("Kill 2, every engine");
+    // The same kill sent again and answered replaces its line.
+    await page.getByRole("button", { name: /Kill 2/ }).click();
+    await page.getByRole("button", { name: "Set kill 2" }).click();
+    await expect(result).toContainText("Kill 2, every engine: Recorded");
+    await expect(result).not.toContainText("Outcome unknown");
   });
   test("a control call with no answer in time ends as outcome unknown, in words, and the next one can be sent", async ({ page }) => {
     await page.clock.install();
@@ -298,6 +363,14 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await page.getByRole("button", { name: "Clear kill…" }).click();
     await dlg.getByLabel(/step-up code/).fill("135790");
     await dlg.getByRole("button", { name: "Cancel" }).click();
+    // Nor is it kept for the next clear: a one-time code goes with its dialog.
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await expect(dlg.getByLabel(/step-up code/)).toHaveValue("");
+    await dlg.getByLabel(/step-up code/).fill("135790");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    await expect(dlg.getByLabel(/step-up code/)).toHaveValue("");
+    await dlg.getByRole("button", { name: "Cancel" }).click();
 
     await page.getByRole("button", { name: "Arm…" }).click();
     for (const input of await dlg.locator("input[inputmode]").all()) await expect(input).toHaveValue("");
@@ -332,6 +405,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByLabel("Most gross exposure (US$)").fill("120");
     await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
+    await expect(dlg.getByLabel(/step-up code/)).toHaveValue(""); // the refused arm's code went with its dialog
     await dlg.getByLabel(/step-up code/).fill("246810");
     await dlg.getByRole("button", { name: "Arm with these limits" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Armed and audited");

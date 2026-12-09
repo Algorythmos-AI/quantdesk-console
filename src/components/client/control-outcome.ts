@@ -1,6 +1,6 @@
 "use client";
 
-import { anySending, beginCall, endCall, type ControlCall, type Outcome } from "@/lib/control-form";
+import { anySending, askBeforeLeaving, beginCall, endCall, type ControlCall, type Outcome } from "@/lib/control-form";
 
 // The control calls on their way and the api's answers to the last ones. They are kept outside any component, as the
 // control bar's lists are (control-bar-host.tsx): the bar is drawn anew when the error screen tries its page again
@@ -9,7 +9,17 @@ import { anySending, beginCall, endCall, type ControlCall, type Outcome } from "
 // sent meanwhile, and is replaced by a later call, and by nothing else.
 let calls: readonly ControlCall[] = [];
 const listeners = new Set<() => void>();
+// A reload or a closed tab can cancel a call that is out: the browser asks before leaving while one is.
+const beforeLeaving = (e: BeforeUnloadEvent) => askBeforeLeaving(e, calls);
+let asking = false;
 const tell = () => {
+  // Listened to only while a call is out, so a page with nothing out is left as freely as any other.
+  const out = anySending(calls);
+  if (typeof window !== "undefined" && out !== asking) {
+    if (out) window.addEventListener("beforeunload", beforeLeaving);
+    else window.removeEventListener("beforeunload", beforeLeaving);
+    asking = out;
+  }
   for (const fn of [...listeners]) fn();
 };
 
@@ -30,8 +40,8 @@ export const controlPosting = (): boolean => anySending(calls);
  * way, and the caller then sends nothing. Two clicks in one moment are one call. A call with another key is begun
  * whatever else is out: a kill never waits for an arm, a disarm or a clear.
  */
-export function beginControlPost(key: string, label: string): boolean {
-  const next = beginCall(calls, key, label);
+export function beginControlPost(key: string, label: string, what: { kind?: string; scope?: string } = {}): boolean {
+  const next = beginCall(calls, key, label, what);
   if (next === null) return false;
   calls = next;
   tell();
