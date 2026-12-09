@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf } from "@/lib/freshness";
+import { failingCodes } from "@/lib/health";
 import { hero } from "@/lib/now-state";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
@@ -96,7 +97,7 @@ function DeskHealth({ d }: { d: Desk }) {
                 return (
                   <li key={s.service}>
                     <strong>{s.service}</strong>:{" "}
-                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{s.status === "down" ? "down" : "degraded"}{s.code ? ` (${s.code})` : ""}, last heard <Age ageS={s.age_s} />.</>}
+                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{s.status === "down" ? "down" : "degraded"}{failingCodes(s).length ? ` (${failingCodes(s).join(", ")})` : ""}, last heard <Age ageS={s.age_s} />.</>}
                     {src && s.code === "NEVER_REPORTED" ? <span className="text-muted-foreground"> {sourceWords(src)}</span> : null}
                   </li>
                 );
