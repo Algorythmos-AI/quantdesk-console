@@ -1,7 +1,7 @@
 import { apiOpen } from "@/lib/api";
 import { CURSOR } from "@/lib/cursor";
 import { fromOwnPage } from "@/lib/same-origin";
-import { relayStream, type DropCounts } from "@/lib/stream-relay";
+import { OUTAGE_FRAME, relayStream, type DropCounts } from "@/lib/stream-relay";
 
 // The api's live stream, relayed with the console's key (a browser cannot sign). The browser does not get the api's
 // events as they are: each one is read, checked against its contract, the denylist and the account label, and sent on
@@ -40,8 +40,8 @@ export async function GET(req: Request): Promise<Response> {
   if (!upstream || upstream.status !== 200 || !upstream.body) {
     upstream?.body?.cancel().catch(() => undefined);
     // Not a 5xx: the page is fine, only its live updates are paused. The client reads the event, says so, and the
-    // browser reconnects after `retry` milliseconds.
-    return new Response("retry: 10000\nevent: unavailable\ndata: {}\n\n", {
+    // browser reconnects after `retry` milliseconds. The relay says the same when the api says it on an open stream.
+    return new Response(OUTAGE_FRAME, {
       status: 200,
       headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
     });

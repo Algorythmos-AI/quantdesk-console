@@ -196,6 +196,16 @@ export const beat = (now: number): string => `event: beat\ndata: {"seen":${now}}
 export const gap = (now: number, id: string | null): string => `${id === null ? "" : `id: ${id}\n`}event: gap\ndata: {"seen":${now}}\n\n`;
 export const GAP_EVERY_MS = 1000;
 
+/**
+ * What the browser gets when the live updates cannot be served: the page is fine, only its updates are paused. The
+ * page hears the event and says so (components/client/live-link.tsx), and the browser connects again after `retry`
+ * milliseconds, not at once. The stream route sends it when the api's stream cannot be opened, and the relay sends
+ * it when the api opens its stream and says the same itself: one frame, written here, never the api's text.
+ */
+export const OUTAGE_FRAME = "retry: 10000\nevent: unavailable\ndata: {}\n\n";
+/** The api's name for its own outage event. Whatever else that event carries is not read. */
+const OUTAGE_EVENT = "unavailable";
+
 /** A dropped event's cursor, as this file writes one; null when it had none that fits. */
 function cursorOf(id: string | null): string | null {
   const cur = CURSOR.exec(id ?? "");
@@ -207,6 +217,10 @@ function cursorOf(id: string | null): string | null {
  * slow browser slows the read, and nothing piles up here), holds one event at a time, and closes the api's stream
  * when the browser goes away. `onDrop` is told the counts so far each time an event is dropped, and once more, with
  * `ended` true, when the stream is over: counts only.
+ *
+ * When the api says its stream cannot be served (its `unavailable` event), the relay sends the console's own outage
+ * frame and ends there: nothing of the api's event is sent on, it is not a dropped event, and nothing after it is
+ * read. The browser then waits the frame's `retry` before it connects again.
  */
 export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (counts: DropCounts, ended: boolean) => void, now: () => number = Date.now): ReadableStream<Uint8Array> {
   const reader = upstream.getReader();
@@ -272,6 +286,15 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
               controller.enqueue(encoder.encode(`${g ?? ""}${beat(now())}`));
               sent = true;
               continue;
+            }
+            if (item.event === OUTAGE_EVENT) {
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${OUTAGE_FRAME}`));
+              if (parser.oversized > before) dropped("oversized", parser.oversized - before);
+              end();
+              controller.close();
+              await reader.cancel().catch(() => undefined);
+              return;
             }
             const r = trimEvent(item, now());
             if (r.ok) {

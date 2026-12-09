@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_EVENT_CHARS, relayStream, SseParser, trimEvent, type DropCounts } from "@/lib/stream-relay";
+import { MAX_EVENT_CHARS, OUTAGE_FRAME, relayStream, SseParser, trimEvent, type DropCounts } from "@/lib/stream-relay";
 import { ACCOUNT, engineState, iso, orderEvent } from "../fixtures/data";
 
 const NOW = Date.UTC(2026, 11, 1, 15, 0, 0);
@@ -219,6 +219,55 @@ describe("the relayed stream", () => {
   it("tells a dropped event that has no cursor of its own as a gap without one", async () => {
     const out = await readAll(relayStream(upstreamOf([`id: nonsense\nevent: order\ndata: ${JSON.stringify(order())}\n\n`]), undefined, () => SEEN));
     expect(out).toBe(`event: gap\ndata: {"seen":${SEEN}}\n\n`);
+  });
+  it("an api stream that ends with its outage frame gives the browser the console's own outage frame, byte for byte, and counts no drop", async () => {
+    expect(OUTAGE_FRAME).toBe("retry: 10000\nevent: unavailable\ndata: {}\n\n");
+    const calls: [DropCounts, boolean][] = [];
+    const out = await readAll(relayStream(upstreamOf(["retry: 10000\nevent: unavailable\ndata: {}\n\n"]), (d, ended) => calls.push([{ ...d }, ended]), () => SEEN));
+    expect(out).toBe(OUTAGE_FRAME);
+    // Told once, at the end, with nothing counted.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![1]).toBe(true);
+    expect(Object.values(calls[0]![0]).every((n) => n === 0)).toBe(true);
+  });
+  it("what came before the outage frame is sent first, a gap that was held back too; nothing after it is read or sent, and the api's stream is closed", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const up = upstreamOf(
+      [good, frame("o6;s1", "weird", {}), frame("o6;s2", "weird", {}), "retry: 10000\nevent: unavailable\ndata: {}\n\n", good, good],
+      { onCancel: () => (cancelled = true), onPull: () => (pulls += 1) },
+    );
+    const drops: DropCounts[] = [];
+    const out = await readAll(relayStream(up, (d) => drops.push({ ...d }), () => SEEN));
+    const gap = (id: string) => `id: ${id}\nevent: gap\ndata: {"seen":${SEEN}}\n\n`;
+    expect(out).toBe(`id: o5;s1\nevent: order\ndata: ${sent()}\n\n${gap("o6;s1")}${gap("o6;s2")}${OUTAGE_FRAME}`);
+    expect(drops.at(-1)).toMatchObject({ unknown_type: 2 }); // the two before it, not the outage
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(4);
+  });
+  it("an outage frame of the api's with other or odd data, an id or another retry still gives only the console's own frame", async () => {
+    const odd = [
+      'event: unavailable\ndata: {"reason":"never","account_ref":"live-9999"}\n\n',
+      "retry: 1\nid: o9;s9\nevent: unavailable\ndata: never\ndata: <script>\n\n",
+      "event: unavailable\r\nretry: 0\r\ndata: \r\n\r\n",
+      "event:unavailable\ndata:[1,2]\nnever: never\n\n",
+    ];
+    for (const f of odd) {
+      const drops: DropCounts[] = [];
+      const out = await readAll(relayStream(upstreamOf([f]), (d) => drops.push({ ...d }), () => SEEN));
+      expect(out).toBe(OUTAGE_FRAME);
+      expect(drops.every((d) => Object.values(d).every((n) => n === 0))).toBe(true);
+    }
+    // Cut anywhere, it is the same.
+    const whole = odd[1]!;
+    expect(await readAll(relayStream(upstreamOf([whole.slice(0, 9), whole.slice(9, 31), whole.slice(31)]), undefined, () => SEEN))).toBe(OUTAGE_FRAME);
+    // A name that only looks like it is an unknown type, as before: dropped and counted, no outage said.
+    for (const name of ["Unavailable", "unavailable ", "unavailable2"]) {
+      const drops: DropCounts[] = [];
+      const out = await readAll(relayStream(upstreamOf([`event: ${name}\ndata: {}\n\n`]), (d) => drops.push({ ...d }), () => SEEN));
+      expect(out).not.toContain("unavailable");
+      expect(drops.at(-1)).toMatchObject({ unknown_type: 1 });
+    }
   });
   it("reads the cursor by the one pattern the browser reads it with: fifteen digits, no more", () => {
     const raw = (id: string, event: string, doc: unknown) => ({ kind: "event" as const, id, event, data: JSON.stringify(doc) });
