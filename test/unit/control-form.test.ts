@@ -14,6 +14,7 @@ import {
   endCall,
   isSending,
   killBody,
+  notSentOffline,
   pickAccount,
   postControl,
   sendRefusal,
@@ -421,6 +422,51 @@ describe("sending a control call from the browser", () => {
     expect(said).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
     expect((said as { detail: string }).detail).toMatch(/may have taken effect: check the audit log/);
     expect((said as { detail: string }).detail).not.toMatch(/Nothing changed/);
+  });
+  it("offline, nothing is sent: the call is refused in words that say so, and is not kept to be sent later", async () => {
+    const fetched = vi.fn(async () => answer(200, { record: { type: "kill" }, audit: { seq: 9 } }));
+    vi.stubGlobal("fetch", fetched);
+    vi.stubGlobal("navigator", { onLine: false });
+    for (const action of ["kill", "kill_clear", "arm", "disarm", "close_delivery"]) {
+      const said = await postControl(action, { ...CONTROL_CALL_HEADERS }, killBody("root", 1, "OWNER"));
+      expect(said, action).toEqual(notSentOffline());
+      expect(said.tone).toBe("bad");
+      expect(said.headline).toBe("Not sent");
+      expect(said.detail).toMatch(/offline, so the call was not sent and nothing changed/);
+      expect(said.detail).toMatch(/not kept to be sent later/);
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    // The network is back: the next call goes out as any other. Nothing was held over from the refused ones.
+    vi.stubGlobal("navigator", { onLine: true });
+    expect(await postControl("kill", {}, {})).toMatchObject({ headline: "Done and audited" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+  it("online by the browser's word is no promise: a call that breaks on the way is still not confirmed, never not sent", async () => {
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed to fetch"))));
+    const said = await postControl("kill", {}, {});
+    expect(said).toMatchObject({ tone: "bad", headline: "Not confirmed" });
+    expect(said.detail).toMatch(/may or may not have taken effect/);
+  });
+  it("a browser that does not say whether it is online is not taken as offline", async () => {
+    const fetched = vi.fn(async () => answer(200, { record: { type: "kill" }, audit: { seq: 9 } }));
+    vi.stubGlobal("fetch", fetched);
+    vi.stubGlobal("navigator", {});
+    expect(await postControl("kill", {}, {})).toMatchObject({ headline: "Done and audited" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+  it("a kill refused offline can be sent again at once, stays on screen until then, and a clear refused offline crosses no kill", () => {
+    const k = controlKey("kill", 1, "root");
+    const refused = endCall(beginCall([], k, "Kill 1, every engine", { kind: "kill", scope: "root" })!, k, notSentOffline());
+    expect(isSending(refused, k)).toBe(false);
+    // Not "done": the line is kept, with a dismiss, until that kill is sent again.
+    expect(isKept(refused[0]!)).toBe(true);
+    expect(beginCall(refused, k, "Kill 1, every engine", { kind: "kill", scope: "root" })).not.toBeNull();
+    // A clear that was never sent cannot take a kill off later: a kill sent after it is not marked as crossed.
+    const c = controlKey("kill_clear");
+    const clearRefused = endCall(beginCall([], c, "Clear kill", { kind: "kill_clear", scope: "root" })!, c, notSentOffline());
+    const next = beginCall(clearRefused, k, "Kill 1, every engine", { kind: "kill", scope: "root" })!;
+    expect(next.some((x) => x.clearRace === true)).toBe(false);
   });
   it("waits longer than the console's own route waits for the api", () => {
     expect(CONTROL_CALL_TIMEOUT_MS).toBeGreaterThan(15_000);

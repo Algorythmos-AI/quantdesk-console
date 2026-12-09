@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { elapsedS, type Seen } from "@/lib/freshness";
+import { browserOffline, LINK_WORDS, linkState } from "@/lib/link-state";
 import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
 import { liveDispatch, liveHolds, liveStreamQuiet, onLiveRestChanged } from "./live-store";
@@ -57,6 +58,11 @@ const awakeMs = (then: Seen): number => {
  * replace a draw that had not finished, and a desk that answers slower than the timer would never finish one. The
  * refresh that had to wait runs as soon as the draw before it is done.
  *
+ * No network (the browser's own word, `browserOffline`): the badge says so at once and the live rows are marked as
+ * not updated, no refresh is started (the router would answer one that cannot reach the console by loading the page
+ * anew, which offline is the browser's error page, with the kill buttons gone), and the stream is closed. When the
+ * network is back the stream is opened and the page refreshed at once.
+ *
  * The wait has a limit (STALL_MS). A draw that has not finished by then got no answer: the badge says the updates are
  * stalled, and a new refresh is started in its place, then another every STALL_MS until one lands. So at most one
  * refresh is started per STALL_MS while nothing answers, and the page is current again by itself once something does.
@@ -65,6 +71,8 @@ export function LiveLink() {
   const router = useRouter();
   const [conn, setConn] = useState<Conn>("connecting");
   const [silent, setSilent] = useState(false);
+  // The browser says it has no network (lib/control-form.ts `browserOffline`).
+  const [offline, setOffline] = useState(false);
   // The relay said it did not send an event on, within the last DROPPING_FOR_MS.
   const [dropping, setDropping] = useState(false);
   const [refreshing, startTransition] = useTransition();
@@ -98,8 +106,12 @@ export function LiveLink() {
       since.current = null;
       setStalled(false);
     };
+    // The browser has no network: no refresh is started. One that cannot reach the console is not drawn as an error
+    // of the page: the router gives up on it by loading the page anew, which offline is the browser's own error page,
+    // and the kill buttons would be gone with the console. The page is refreshed again as soon as the network is back.
+    let noNet = browserOffline();
     const go = () => {
-      if (waiting !== null) return;
+      if (noNet || waiting !== null) return;
       if (busy.current || navPending() || drawArriving()) {
         since.current ??= nowSeen();
         if (awakeMs(since.current) >= STALL_MS) {
@@ -179,6 +191,7 @@ export function LiveLink() {
       if (!liveHolds()) refreshSoon();
     };
     const open = () => {
+      if (noNet) return;
       es = new EventSource("/api/stream");
       es.onerror = down;
       es.addEventListener("unavailable", down);
@@ -189,8 +202,33 @@ export function LiveLink() {
     };
     open();
     onLiveRestChanged(refreshSoon);
+    // No network: the page says so at once, not after the stream's silence limit (an open stream may not notice for a
+    // while that the network is gone), and the live rows say that nothing reaches them. The stream is closed rather than
+    // left to try again into nothing.
+    const lost = () => {
+      noNet = true;
+      setOffline(true);
+      liveStreamQuiet(true);
+      up = false;
+      setConn("reconnecting");
+      es?.close();
+      es = null;
+    };
+    // The network is back: the stream is opened again and the page read again now, not at the next tick. The rows stay
+    // marked until the stream has said a word and the reads it brings have answered.
+    const back = () => {
+      if (!noNet) return;
+      noNet = false;
+      setOffline(false);
+      heard = nowSeen();
+      open();
+      go();
+    };
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", back);
+    if (noNet) lost();
     const watch = setInterval(() => {
-      if (elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
+      if (noNet || elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
       setSilent(true);
       liveStreamQuiet(true);
       up = false;
@@ -208,15 +246,17 @@ export function LiveLink() {
       if (droppingOver !== null) clearTimeout(droppingOver);
       landed.current = () => {};
       onLiveRestChanged(null);
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("online", back);
       es?.close();
     };
   }, [router]);
 
-  const state = stalled ? "stalled" : silent ? "silent" : conn === "live" && dropping ? "degraded" : conn;
+  const state = linkState({ offline, stalled, silent, conn, dropping });
   return (
     <p className="text-xs" data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
-      <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : "warn"} unknown={state === "connecting"}>
-        {state === "stalled" ? "Updates stalled, retrying" : state === "silent" ? "Updates silent, retrying" : state === "live" ? "Live updates on" : state === "degraded" ? "Live updates on, some events not shown" : state === "connecting" ? "Connecting" : "Updates paused, retrying"}
+      <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" ? "bad" : "warn"} unknown={state === "connecting"}>
+        {LINK_WORDS[state]}
       </Badge>
     </p>
   );

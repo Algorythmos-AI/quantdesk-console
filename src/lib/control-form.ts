@@ -156,11 +156,35 @@ export function unknownOutcome(timeoutMs: number): Outcome {
 }
 
 /**
+ * True only when the browser says it has no network at all (`navigator.onLine === false`). That word is reliable when
+ * it is false: nothing can leave the browser then. When it is true it proves nothing, so "online" is never taken as
+ * "the console can be reached": a call is still sent and its answer judged as it comes.
+ */
+export function browserOffline(nav: { onLine?: boolean } | undefined = typeof navigator === "undefined" ? undefined : navigator): boolean {
+  return nav?.onLine === false;
+}
+
+/**
+ * The browser said it had no network when the call was to be sent, so it was not sent: nothing left the browser and
+ * nothing changed. It is not kept to be sent later either: a kill sent by itself minutes after it was pressed is not
+ * the owner's call. Only this path says "not sent"; a call that was handed to the network and broke is "not confirmed".
+ */
+export function notSentOffline(): Outcome {
+  return {
+    tone: "bad",
+    headline: "Not sent",
+    detail: "This browser is offline, so the call was not sent and nothing changed. It is not kept to be sent later: send it again once the page says live updates are on, or use another device.",
+  };
+}
+
+/**
  * Sends one control call to the console's own route and says what came back, always: the api's answer in the shared
  * words, "not confirmed" when the route could not be reached, and "outcome unknown" when nothing came in time. It
- * never throws and never waits without end.
+ * never throws and never waits without end. When the browser says it has no network the call is not sent at all
+ * (`notSentOffline`).
  */
 export async function postControl(action: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
+  if (browserOffline()) return notSentOffline();
   const gaveUp = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The wait ends at `timeoutMs` whatever the call is doing then: still connecting, or with its headers in and its
