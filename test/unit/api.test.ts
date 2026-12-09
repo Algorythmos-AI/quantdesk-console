@@ -84,6 +84,27 @@ describe("apiGet", () => {
   });
 });
 
+describe("a read whose asker has gone away", () => {
+  it("is given up on at once, not when the api's own time is up", async () => {
+    const taken: import("node:net").Socket[] = [];
+    const server = createServer(() => undefined); // accepts, reads the request, answers nothing
+    server.on("connection", (s) => taken.push(s));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const cfg = { ...cfgWithKey(KEY), apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      const gone = new AbortController();
+      setTimeout(() => gone.abort(), 100);
+      const t0 = Date.now();
+      const r = await apiGet("/orders", undefined, { cfg, signal: gone.signal });
+      expect(r).toMatchObject({ ok: false, reason: "unavailable" });
+      expect(Date.now() - t0).toBeLessThan(2000);
+    } finally {
+      for (const s of taken) s.destroy();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
 describe("opening the api's stream", () => {
   it("gives up on an api that takes the connection and never answers, and says the stream cannot be made", async () => {
     const taken: import("node:net").Socket[] = [];

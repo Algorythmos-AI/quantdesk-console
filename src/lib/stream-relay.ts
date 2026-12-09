@@ -1,11 +1,13 @@
+import { CURSOR } from "./cursor";
 import { findDenied } from "./denylist";
 import { isAccountRef, isOrderEvent, isSnapshotDoc } from "./schemas";
 
 // What the browser gets of the api's event stream. The api's `/sse` carries whole order events and whole snapshot
-// documents; the page uses an event only as "something changed", so that is all the relay sends on: the event's type,
-// its cursor and its time. Each event is read, checked like every other answer of the api (its contract, the data-class
-// denylist, the account label) and written again from the checked values. Nothing the api wrote is copied to the
-// browser: not a comment, not a field name, not a line this file does not know.
+// documents. Of an order event the relay sends on the fields the page's panels draw from, so the page can put it in
+// its place (lib/live-store.ts); of a snapshot it sends on only that there is one, and the page reads the engine again.
+// Each event is read, checked like every other answer of the api (its contract, the data-class denylist, the account
+// label) and written again from the checked values, field by field: no line of the api's is copied to the browser, and
+// no field this file does not name.
 
 /** The most one event may hold, in characters. A snapshot of a busy desk is a few hundred thousand. */
 export const MAX_EVENT_CHARS = 2_097_152;
@@ -125,27 +127,31 @@ function time(v: unknown): string | null {
  * What is sent on of each type of event, after its document has been checked: the fields the page reads, and no
  * other. A type that is not in this table is not sent on at all.
  */
-const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc) => Record<string, string> | null }> = {
+const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, now: number) => Record<string, unknown> | null }> = {
   order: {
     fits: isOrderEvent,
-    keep: (d) => {
+    // The fields the page's panels draw from (lib/types.ts, OrderFacts), each checked by the contract: no broker id,
+    // no broker status, no raw text, no account label. `seen` is this console's clock when it sent the event on.
+    keep: (d, now) => {
       const at = time(d.ts);
-      return at === null ? null : { at };
+      if (at === null) return null;
+      const order = { event: d.event, seq: d.seq, intent_id: d.intent_id, engine: d.engine, client_order_id: d.client_order_id, qty_filled: d.qty_filled, avg_price: d.avg_price, reason_code: d.reason_code, ts: at };
+      return { at, engine: d.engine, seen: now, order };
     },
   },
   snapshot: {
     fits: isSnapshotDoc,
-    keep: (d) => {
+    // Only that there is one, and when: the page reads the engine again. `seen` as for an order event.
+    keep: (d, now) => {
       const at = time(d.as_of);
-      return at === null ? null : { at };
+      return at === null ? null : { at, seen: now };
     },
   },
 };
 
-const CURSOR = /^o(\d{1,18});s(\d{1,18})$/;
 
 /** One event of the api's, as the browser gets it: a frame built here from checked values, or the reason it is dropped. */
-export function trimEvent(raw: { id: string | null; event: string | null; data: string }): { ok: true; frame: string } | { ok: false; why: DropReason } {
+export function trimEvent(raw: { id: string | null; event: string | null; data: string }, now: number = Date.now()): { ok: true; frame: string } | { ok: false; why: DropReason } {
   // The type sent on is this table's own key, found by comparing: the api's text for it is never written out.
   const type = Object.keys(FORWARD).find((k) => k === raw.event);
   const rule = type === undefined ? undefined : FORWARD[type];
@@ -163,32 +169,90 @@ export function trimEvent(raw: { id: string | null; event: string | null; data: 
   if (findDenied(d).length > 0) return { ok: false, why: "denied" };
   if (typeof d.account_ref === "string" && !isAccountRef(d.account_ref)) return { ok: false, why: "account_ref" };
   if (!rule.fits(d) || !isAccountRef(d.account_ref)) return { ok: false, why: "invalid" };
-  const kept = rule.keep(d);
+  const kept = rule.keep(d, now);
   if (kept === null) return { ok: false, why: "invalid" };
   // The cursor is written from its two numbers and the type from this file's own table.
   const id = `o${BigInt(cur[1]!).toString()};s${BigInt(cur[2]!).toString()}`;
   return { ok: true, frame: `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(kept)}\n\n` };
 }
 
-/** What the relay sends for each comment of the api's (its keep-alive): this console's own, never the api's text. */
-export const KEEP_ALIVE = ": keep-alive\n\n";
+/**
+ * What the relay sends for each comment of the api's (its first line and its keep-alives): this console's own event,
+ * never the api's text. It is an event and not a comment so that the page can hear it: a stream that is open and says
+ * nothing is not up (components/client/live-link.tsx). It carries the console's clock, as every event does, so the
+ * page knows which of its draws were read before the stream was up.
+ */
+export const beat = (now: number): string => `event: beat\ndata: {"seen":${now}}\n\n`;
+
+/**
+ * What the relay sends for an event it does not send on: this console's own notice that something is missing, with
+ * the dropped event's cursor when it had one (two numbers, written out from this file's own pattern) and the
+ * console's clock. The page then reads again what it shows, and says that not every event is shown. It is also a
+ * word from the stream: a run of events that are all dropped must not read as a stream that has gone silent.
+ *
+ * At most one is sent every GAP_EVERY_MS. One held back is sent with the last dropped cursor before the next thing
+ * the relay sends, and before the stream ends: the last drop is never left untold.
+ */
+export const gap = (now: number, id: string | null): string => `${id === null ? "" : `id: ${id}\n`}event: gap\ndata: {"seen":${now}}\n\n`;
+export const GAP_EVERY_MS = 1000;
+
+/**
+ * What the browser gets when the live updates cannot be served: the page is fine, only its updates are paused. The
+ * page hears the event and says so (components/client/live-link.tsx), and the browser connects again after `retry`
+ * milliseconds, not at once. The stream route sends it when the api's stream cannot be opened, and the relay sends
+ * it when the api opens its stream and says the same itself: one frame, written here, never the api's text.
+ */
+export const OUTAGE_FRAME = "retry: 10000\nevent: unavailable\ndata: {}\n\n";
+/** The api's name for its own outage event. Whatever else that event carries is not read. */
+const OUTAGE_EVENT = "unavailable";
+
+/** A dropped event's cursor, as this file writes one; null when it had none that fits. */
+function cursorOf(id: string | null): string | null {
+  const cur = CURSOR.exec(id ?? "");
+  return cur ? `o${BigInt(cur[1]!).toString()};s${BigInt(cur[2]!).toString()}` : null;
+}
 
 /**
  * The api's stream as the browser gets it. It reads from the api only when the browser has taken what was sent (so a
  * slow browser slows the read, and nothing piles up here), holds one event at a time, and closes the api's stream
  * when the browser goes away. `onDrop` is told the counts so far each time an event is dropped, and once more, with
  * `ended` true, when the stream is over: counts only.
+ *
+ * When the api says its stream cannot be served (its `unavailable` event), the relay sends the console's own outage
+ * frame and ends there: nothing of the api's event is sent on, it is not a dropped event, and nothing after it is
+ * read. The browser then waits the frame's `retry` before it connects again.
  */
-export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (counts: DropCounts, ended: boolean) => void): ReadableStream<Uint8Array> {
+export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (counts: DropCounts, ended: boolean) => void, now: () => number = Date.now): ReadableStream<Uint8Array> {
   const reader = upstream.getReader();
   const parser = new SseParser();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const counts = noDrops();
   let ended = false;
+  let gapAt = -Infinity;
+  /** A drop not yet told: the cursor of the last one. */
+  let owed: { id: string | null } | null = null;
   const dropped = (why: DropReason, n = 1) => {
     counts[why] += n;
     onDrop?.(counts, false);
+  };
+  /** The notice a drop is owed now, or null when one was sent within the last second: it is then held (`owed`). */
+  const dropGap = (id: string | null): string | null => {
+    const t = now();
+    if (t - gapAt < GAP_EVERY_MS) {
+      owed = { id: id ?? owed?.id ?? null };
+      return null;
+    }
+    gapAt = t;
+    owed = null;
+    return gap(t, id);
+  };
+  /** The notice held back, if any: sent before whatever is sent next. */
+  const heldGap = (): string | null => {
+    if (owed === null) return null;
+    const g = gap((gapAt = now()), owed.id);
+    owed = null;
+    return g;
   };
   const end = () => {
     if (ended) return;
@@ -208,6 +272,8 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           }
           if (ended) return;
           if (chunk.done) {
+            const g = heldGap();
+            if (g !== null) controller.enqueue(encoder.encode(g));
             end();
             controller.close();
             return;
@@ -216,17 +282,42 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
           let sent = false;
           for (const item of parser.push(decoder.decode(chunk.value, { stream: true }))) {
             if (item.kind === "comment") {
-              controller.enqueue(encoder.encode(KEEP_ALIVE));
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${beat(now())}`));
               sent = true;
               continue;
             }
-            const r = trimEvent(item);
+            if (item.event === OUTAGE_EVENT) {
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${OUTAGE_FRAME}`));
+              if (parser.oversized > before) dropped("oversized", parser.oversized - before);
+              end();
+              controller.close();
+              await reader.cancel().catch(() => undefined);
+              return;
+            }
+            const r = trimEvent(item, now());
             if (r.ok) {
-              controller.enqueue(encoder.encode(r.frame));
+              const g = heldGap();
+              controller.enqueue(encoder.encode(`${g ?? ""}${r.frame}`));
               sent = true;
-            } else dropped(r.why);
+              continue;
+            }
+            dropped(r.why);
+            const b = dropGap(cursorOf(item.id));
+            if (b !== null) {
+              controller.enqueue(encoder.encode(b));
+              sent = true;
+            }
           }
-          if (parser.oversized > before) dropped("oversized", parser.oversized - before);
+          if (parser.oversized > before) {
+            dropped("oversized", parser.oversized - before);
+            const b = dropGap(null);
+            if (b !== null) {
+              controller.enqueue(encoder.encode(b));
+              sent = true;
+            }
+          }
           if (sent) return;
         }
       },

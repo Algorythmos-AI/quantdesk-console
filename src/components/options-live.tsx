@@ -1,30 +1,33 @@
 import Link from "next/link";
 import { PendingMark } from "@/components/client/pending-mark";
-import { LiveDuration, LiveHeartbeat, MarkFigure, Sourced } from "@/components/client/ages";
-import { ProtectedBadge, ProtectionRecord, TileBadge, TimelineList } from "@/components/desk-parts";
+import { LiveHeartbeat, Sourced } from "@/components/client/ages";
+import { LiveDecisions, LiveFills, LivePositions } from "@/components/client/live-panels";
+import { ProtectionRecord, TileBadge } from "@/components/desk-parts";
 import { OptionsDesk } from "@/components/options-desk";
 import { headStart, Late, Pane, Safety, When } from "@/components/pane";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, Skipped } from "@/components/panels";
-import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { MAX_ASK_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
+import type { Seed } from "@/components/client/live-store";
+import { STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
-import { freshnessOf, isStale, MARK_OLD_AFTER_S, markAgeAt, type Freshness } from "@/lib/freshness";
-import { num, price, usd, words } from "@/lib/format";
-import { hero, timeline } from "@/lib/now-state";
+import { freshnessOf, isStale, type Freshness } from "@/lib/freshness";
+import { usd } from "@/lib/format";
+import { startOrders, type StartedOrders } from "@/lib/live-read";
+import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
+import { hero } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
-import { EXPIRY_RULES, fillsToday, funnel, occExpiry, positionFacts } from "@/lib/options-day";
-import { readDecisions, readOrders, readReports } from "@/lib/reads";
+import { EXPIRY_RULES, occExpiry } from "@/lib/options-day";
+import { readDecisions, readReports, type OrdersList } from "@/lib/reads";
+import type { ApiResult } from "@/lib/api";
 import type { SafetyView } from "@/lib/safety";
 import { deskSafety } from "@/lib/safety-input";
-import { isNoneYet, snapshotSource, SOURCES } from "@/lib/sources";
+import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
 import type { SnapshotRow } from "@/lib/types";
 
 const ENGINE = "options_clone";
-const ORDER_LIMIT = 500;
 /** Execution's heartbeat limit: past it, entries stop. */
 const HEARTBEAT_MAX_S = EXEC_LIMITS.heartbeatMaxS;
 
@@ -39,9 +42,7 @@ function Fact({ term, children, testId }: { term: string; children: React.ReactN
 
 const NOT_IN_SNAPSHOT = "Not in snapshot";
 
-type Orders = Awaited<ReturnType<typeof readOrders>>;
-type Tca = Awaited<ReturnType<typeof readReports>>;
-type Decisions = Awaited<ReturnType<typeof readDecisions>>;
+type Orders = ApiResult<OrdersList>;
 
 /** What every panel of the page reads: the desk, the engine's snapshot and how fresh it is, and the day. */
 interface Day {
@@ -52,29 +53,21 @@ interface Day {
   stale: boolean;
   nowMs: number;
   today: string;
+  /** What the panels kept current between two draws start from (client/live-panels.tsx): one object for all of them. */
+  seed: Seed;
 }
 
-const eventsOf = (orders: Orders) => (orders.ok ? orders.data.rows : []);
-
-/** Each position with its facts, and the age of its mark at this draw (null when the snapshot gives the mark no time). */
-function positionsOf({ snap, orders, nowMs }: Day) {
-  if (!snap) return [];
-  const events = eventsOf(orders);
-  return snap.state.positions.map((p, i) => {
-    const facts = positionFacts(snap.state, i, events, nowMs);
-    // A mark dated in the future is undated: its age is not known, so it is not read as a mark of this moment.
-    return { p, facts, markAgeS: markAgeAt(facts.markAt, nowMs) };
-  });
-}
 
 /** The Options Clone as a live desk: now, today's decisions, positions, fills, expiry, focus, protection record. */
-async function dayOf(desk: Promise<Desk>, ordersRead: Promise<Orders>): Promise<Day> {
-  const [d, orders] = await Promise.all([desk, ordersRead]);
+async function dayOf(desk: Promise<Desk>, ordersRead: Promise<StartedOrders>): Promise<Day> {
+  const [d, { orders, startedAt }] = await Promise.all([desk, ordersRead]);
   const r = d.snapshots[ENGINE];
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   const nowMs = d.now.getTime();
-  return { d, orders, snap, f, stale: isStale(f), nowMs, today: nyDate(nowMs) };
+  const today = nyDate(nowMs);
+  const seed = { engine: ENGINE, orders: ordersAnswer(orders, startedAt, stampNow(), today), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, d.snapshotsStartedAt, stampNow()) };
+  return { d, orders, snap, f, stale: isStale(f), nowMs, today, seed };
 }
 
 /**
@@ -84,10 +77,12 @@ async function dayOf(desk: Promise<Desk>, ordersRead: Promise<Orders>): Promise<
  */
 export async function OptionsLive() {
   const desk = loadDesk();
-  const orders = readOrders(ENGINE, ORDER_LIMIT);
+  const started = startOrders(ENGINE);
+  const orders = started.then((x) => x.orders);
   const tca = readReports("tca", ENGINE);
-  const day = dayOf(desk, orders);
-  const decisions = day.then((x) => readDecisions(ENGINE, x.today));
+  const day = dayOf(desk, started);
+  // Started with the other reads, not after them: the day asked for is the New York day of this draw.
+  const decisions = readDecisions(ENGINE, nyDate(stampNow()));
   const view = desk.then(deskSafety);
   const now = Promise.all([day, view]);
   const decided = Promise.all([day, decisions]);
@@ -121,13 +116,13 @@ export async function OptionsLive() {
         <When p={now}>{([x, v]) => <NowCard day={x} view={v} />}</When>
       </Pane>
       <Pane name="Today's decisions">
-        <When p={decided}>{([x, dec]) => <DecisionsCard day={x} decisions={dec} />}</When>
+        <When p={decided}>{([x, dec]) => <LiveDecisions seed={x.seed} decisions={dec} />}</When>
       </Pane>
       <Pane name="Positions">
-        <When p={day}>{(x) => <PositionsCard day={x} />}</When>
+        <When p={day}>{(x) => <LivePositions seed={x.seed} />}</When>
       </Pane>
       <Pane name="Fills and execution quality">
-        <When p={fills}>{([x, t]) => <FillsCard day={x} tca={t} />}</When>
+        <When p={fills}>{([x, t]) => <LiveFills seed={x.seed} tca={t} />}</When>
       </Pane>
       <Pane name="Expiry day">
         <When p={day}>{(x) => <ExpiryBanner day={x} />}</When>
@@ -136,7 +131,7 @@ export async function OptionsLive() {
         <OptionsDesk />
       </Pane>
       <Pane name="Protection record">
-        <When p={orders}>{(o) => <ProtectionRecord orders={o} limit={ORDER_LIMIT} />}</When>
+        <When p={orders}>{(o) => <ProtectionRecord orders={o} />}</When>
       </Pane>
       <Safety desk={desk} />
     </>
@@ -193,155 +188,8 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   );
 }
 
-function DecisionsCard({ day, decisions }: { day: Day; decisions: Decisions }) {
-  const { orders, today } = day;
-  const dec = decisions.ok ? decisions.data : null;
-  const events = eventsOf(orders);
-  const fun = orders.ok ? funnel(events, today) : null;
-  const rows = orders.ok ? timeline(events, today) : [];
-  const lastEvent = events.length ? events.reduce((a, b) => (a.ts > b.ts ? a : b)).ts : null;
-  return (
-    <Card aria-labelledby="dec-h" data-testid="decisions">
-      <CardTitle id="dec-h">Today&apos;s decisions, New York time</CardTitle>
-      {!fun ? (
-        <div className="mt-2"><ReadFailed what="Order events" r={orders.ok ? { ok: false, reason: "invalid" } : orders} source={SOURCES.orders} /></div>
-      ) : (
-        <>
-          <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="funnel">
-            <Fact term="Candidates" testId="fact-candidates">{dec && dec.candidates !== null ? <strong className="tabular-nums">{dec.candidates}</strong> : <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span>}</Fact>
-            <Fact term="Signals" testId="fact-signals">{dec && dec.signals !== null ? <strong className="tabular-nums">{dec.signals}</strong> : <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span>}</Fact>
-            <Fact term="Intents sent"><strong className="tabular-nums">{fun.intents}</strong></Fact>
-            <Fact term="Entries at broker"><strong className="tabular-nums">{fun.entriesSent}</strong></Fact>
-            <Fact term="Entries filled"><strong className="tabular-nums">{fun.entriesFilled}</strong></Fact>
-            <Fact term="Refusals"><strong className="tabular-nums">{fun.refusals.length}</strong></Fact>
-          </dl>
-          <p className="text-muted-foreground mt-1 text-xs" data-testid="decisions-source">
-            Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal.
-            {dec ? ` The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : " The api's day count could not be read."}
-          </p>
-          {fun.refusals.length > 0 ? (
-            <ul className="mt-3 space-y-2" data-testid="refusals">
-              {fun.refusals.map((x) => (
-                <li key={x.id} className="text-sm">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <time className="text-muted-foreground font-mono text-xs tabular-nums">{x.time}</time>
-                    <Badge tone="bad">Refused{x.leg ? `, ${x.leg}` : ""}</Badge>
-                    {x.code ? <code className="text-xs">{x.code}</code> : null}
-                  </span>
-                  <span className="mt-0.5 block">{x.words}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {rows.length === 0 ? (
-            <div className="mt-3"><NotReported what="Order events today" why="No intent has been sent today." source={SOURCES.orders} last={lastEvent} /></div>
-          ) : (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm font-medium">Every order event today ({rows.length})</summary>
-              <TimelineList rows={rows} />
-            </details>
-          )}
-          <Skipped n={orders.ok ? orders.data.skipped : 0} />
-        </>
-      )}
-    </Card>
-  );
-}
-
-function PositionsCard({ day }: { day: Day }) {
-  const { snap, f, stale, today } = day;
-  const positions = positionsOf(day);
-  const src = snapshotSource(ENGINE);
-  return (
-    <Card aria-labelledby="pos-h" data-testid="positions">
-      <CardTitle id="pos-h">Positions</CardTitle>
-      {!snap ? (
-        <div className="mt-2"><NotReported what="Positions" why="There is no snapshot to read them from." source={src} /></div>
-      ) : positions.length === 0 ? (
-        <p className="text-muted-foreground mt-2 text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known: the snapshot is late." : "Flat: no open contract."}</Sourced></p>
-      ) : (
-        <ScrollBox label="Options Clone positions">
-          <table className="w-full min-w-[46rem] text-left text-sm">
-            <thead className="bg-muted text-xs">
-              <tr><th scope="col" className="p-2">Contract</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg</th><th scope="col" className="p-2">At broker</th><th scope="col" className="p-2">Stop</th><th scope="col" className="p-2">In trade</th><th scope="col" className="p-2">Risk to stop</th><th scope="col" className="p-2">Mark</th><th scope="col" className="p-2">Open P&amp;L</th><th scope="col" className="p-2">R now</th></tr>
-            </thead>
-            <tbody>
-              {positions.map(({ p, facts, markAgeS }, i) => (
-                <tr key={`${p.symbol}-${p.occ ?? i}`} className="border-border border-t" data-testid="option-position-row">
-                  <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}</th>
-                  <td className="p-2 tabular-nums">{num(p.qty)}</td>
-                  <td className="p-2 tabular-nums">{price(p.avg_price)}</td>
-                  <td className="p-2"><Sourced f={f} stamp={stampNow()}><ProtectedBadge p={p} stale={stale} /></Sourced></td>
-                  <td className="p-2 tabular-nums">{facts.stop === null ? <span className="text-muted-foreground">not among working orders</span> : price(facts.stop)}</td>
-                  <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration s={facts.inTradeS} stamp={stampNow()} />}</td>
-                  <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>
-                  <td className="p-2 tabular-nums" data-testid="mark">
-                    {p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} showAge stamp={stampNow()}>{price(facts.mark)}</MarkFigure>}
-                  </td>
-                  <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={stampNow()}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
-                  <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (p.mark_price === undefined ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={stampNow()}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollBox>
-      )}
-      <p className="text-muted-foreground mt-2 text-xs">
-        Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, or one older than {MARK_OLD_AFTER_S} s, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
-      </p>
-    </Card>
-  );
-}
-
-function FillsCard({ day, tca }: { day: Day; tca: Tca }) {
-  const { orders, today } = day;
-  const fills = orders.ok ? fillsToday(eventsOf(orders), today) : [];
-  const tcaToday = tca.ok ? tca.data.rows.flatMap((rep) => rep.days.filter((x) => x.day === today)).at(-1) : undefined;
-  const tcaLast = tca.ok ? tca.data.rows.flatMap((rep) => rep.days.map((x) => x.day)).sort().at(-1) ?? null : null;
-  return (
-    <Card aria-labelledby="fills-h" data-testid="fills">
-      <CardTitle id="fills-h">Fills and execution quality today</CardTitle>
-      {!orders.ok ? (
-        <div className="mt-2"><ReadFailed what="Fills" r={orders} source={SOURCES.orders} /></div>
-      ) : fills.length === 0 ? (
-        <p className="text-muted-foreground mt-2 text-sm">No fill today.</p>
-      ) : (
-        <ScrollBox label="Fills today">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Time</th><th scope="col" className="p-2">Leg</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th></tr></thead>
-            <tbody>
-              {fills.map((x) => (
-                <tr key={x.id} className="border-border border-t" data-testid="fill-row">
-                  <td className="p-2 font-mono text-xs tabular-nums">{x.time}</td>
-                  <td className="p-2">{x.leg ?? "unknown"}{x.partial ? " (part)" : ""}</td>
-                  <td className="p-2 tabular-nums">{num(x.qty)}</td>
-                  <td className="p-2 tabular-nums">{price(x.price)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollBox>
-      )}
-      <div className="mt-3">
-        {!tca.ok ? (
-          <ReadFailed what="Execution quality" r={tca} source={SOURCES.tca} />
-        ) : tcaToday ? (
-          <ul className="grid gap-1 text-sm sm:grid-cols-2" data-testid="tca-today">
-            {Object.entries(tcaToday.values).map(([k, v]) => (
-              <li key={k}><span className="text-muted-foreground">{words(k)}</span> <span className="tabular-nums">{v === null ? "not reported" : typeof v === "number" ? num(v, Number.isInteger(v) ? 0 : 3) : words(v)}</span></li>
-            ))}
-          </ul>
-        ) : (
-          <NotReported what="Execution quality for today" why="Slippage against arrival and decision, fill rate, time to fill and spread paid come from the session's report." source={SOURCES.tca} last={tcaLast} />
-        )}
-      </div>
-      <p className="text-muted-foreground mt-2 text-xs">The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).</p>
-    </Card>
-  );
-}
-
 function ExpiryBanner({ day }: { day: Day }) {
-  const expiringToday = positionsOf(day).filter((x) => x.facts.expiry === day.today);
+  const expiringToday = day.snap ? day.snap.state.positions.filter((p) => occExpiry(p.occ ?? null) === day.today) : [];
   return expiringToday.length > 0 ? (
       <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
         <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>

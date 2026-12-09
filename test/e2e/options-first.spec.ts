@@ -120,7 +120,7 @@ test("Live shows the four dollar limits of the arming record", async ({ page }) 
 test.describe("owner controls: clear a kill, close a delivery", () => {
   test("a kill set from the phone can be cleared from the phone, with a reason, and is audited", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /Kill 1/ }).click();
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
     await page.getByRole("button", { name: "Clear kill…" }).click();

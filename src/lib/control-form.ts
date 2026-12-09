@@ -1,15 +1,18 @@
 /**
- * The account a control call names. The chosen one while the control read still lists it; otherwise the first listed
- * account, so a list that arrives after the bar first drew (the read failed, then recovered) is used without the owner
- * touching the field. An empty string means no account is known: the caller must not send.
+ * The account a control call names: the one the owner picked, while the control read still lists it. No account is
+ * ever picked for the owner, not the first listed and not the only one. An empty string means none is picked (or the
+ * picked one is no longer listed): the caller must not send.
  */
 export function pickAccount(chosen: string, accounts: readonly string[]): string {
-  return accounts.includes(chosen) ? chosen : (accounts[0] ?? "");
+  return accounts.includes(chosen) ? chosen : "";
 }
 
-/** When an arming of `hours` confirmed at `sentMs` ends, as the api wants it; "" when `hours` is not a number. */
+/**
+ * When an arming of `hours` confirmed at `sentMs` ends, as the api wants it; "" when `hours` is not a number or is
+ * outside what an arming may last (over 0, up to 24). It never throws: it is called while the bar draws.
+ */
 export function armExpiry(sentMs: number, hours: number): string {
-  return Number.isFinite(hours) ? new Date(sentMs + hours * 3_600_000).toISOString() : "";
+  return Number.isFinite(hours) && hours > 0 && hours <= 24 ? new Date(sentMs + hours * 3_600_000).toISOString() : "";
 }
 
 /** The wall clock at the moment a call is sent (an event handler's read, never a render's). */
@@ -28,13 +31,31 @@ export interface ListedDelivery {
  * Why a control call may not be sent now, or null when it may. Asked when the confirm is drawn (it is then off, and
  * the dialog says why) and again at the moment of sending, against the lists as they are then.
  *
- * A kill and the clearing of a kill need no list and are never refused here. An arm or a disarm names an account. A
+ * A kill and the clearing of a kill on every engine need no list and are never refused here; on one engine they are
+ * sent only while the engines list still holds it. An arm or a disarm names an account the
+ * owner picked from the list: with no list there is none to name, and with a list and no pick none is assumed. A
  * close picked from a row of the delivery list (`pickedId`) is sent only while that list is current and still holds
  * that delivery, long and open: a list read again without it means it was closed, or is gone. A close whose id the
  * owner typed is not held to the list.
  */
-export function sendRefusal(p: { kind: string; account: string; pickedId?: string; deliveries: readonly ListedDelivery[] | null; listsLate: boolean }): "no_account" | "late_row" | "gone_row" | null {
-  if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return "no_account";
+export function sendRefusal(p: {
+  kind: string;
+  account: string;
+  /** How many accounts the control read lists. */
+  listed: number;
+  /** Where a kill or a clear applies: "root", or an engine. */
+  scope?: string;
+  /** The engines the dialog's list shows now. */
+  engines?: readonly string[];
+  pickedId?: string;
+  deliveries: readonly ListedDelivery[] | null;
+  listsLate: boolean;
+}): "no_account" | "pick_account" | "gone_scope" | "late_row" | "gone_row" | null {
+  // What is sent is what the dialog shows. An engine that is no longer in the list cannot be shown as picked, so it
+  // is not sent; "root" needs no list and is always sent.
+  if ((p.kind === "kill" || p.kind === "kill_clear") && p.scope !== undefined && p.scope !== "root" && !(p.engines ?? []).includes(p.scope)) return "gone_scope";
+  // No list is not the same as no pick: the first waits for the read, the second for the owner.
+  if ((p.kind === "arm" || p.kind === "disarm") && p.account === "") return p.listed === 0 ? "no_account" : "pick_account";
   if (p.kind === "close_delivery" && p.pickedId !== undefined) {
     if (p.listsLate) return "late_row";
     if (!(p.deliveries ?? []).some((d) => d.id === p.pickedId && !d.closed && d.qty > 0)) return "gone_row";
@@ -69,8 +90,17 @@ export interface Outcome {
 export const KILL_WORDS = { 1: "No entries", 2: "Cancel all working orders", 3: "Flatten everything" } as const;
 
 export function describeOutcome(action: string, status: number, body: unknown): Outcome {
-  const b = (body && typeof body === "object" ? body : {}) as { error?: string; codes?: string[]; audit?: { seq?: number } | null };
+  const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as { error?: string; codes?: string[]; record?: unknown; audit?: { seq?: number } | null };
   if (status >= 200 && status < 300) {
+    // The api's success always carries the record it wrote. A success status without one (a proxy's page, an
+    // interstitial, an empty body) is not the api's answer: nothing is known from it, and it is not said as done.
+    if (typeof b.record !== "object" || b.record === null) {
+      return {
+        tone: "warn",
+        headline: "Outcome unknown",
+        detail: `The answer (HTTP ${status}) was not the api's own, so it says nothing about the call, which may have taken effect. Check the armed and kill line at the top of the page and the audit log on the Operations page before sending it again.`,
+      };
+    }
     const seq = b.audit?.seq;
     if (action === "close_delivery") {
       return seq !== undefined
@@ -88,7 +118,191 @@ export function describeOutcome(action: string, status: number, body: unknown): 
       : { tone: "warn", headline: `${did}, not audited`, detail: "The api did not return an audit entry. Check the audit log on the Operations page." };
   }
   const codes = (b.codes?.length ? b.codes : [b.error ?? `HTTP_${status}`]).join(", ");
+  // The api's own word that the effect was applied wins over the status it came with: the change is there, and what
+  // failed is the record of it.
+  if (b.codes?.includes("EFFECT_APPLIED") || b.error === "EFFECT_APPLIED") {
+    const what = action === "kill" || action === "kill_clear" ? "The kill file was changed, but the audit row was not written" : "The change was made, but the audit row was not written";
+    return { tone: "warn", headline: "Took effect, not audited", detail: `${what}. Check the armed and kill line at the top of the page. Codes: ${codes}.` };
+  }
+  // The console's route reached the api and waited its 15 s: the api has the call and said nothing.
+  if (b.codes?.includes("API_NO_ANSWER") || b.error === "API_NO_ANSWER") {
+    return { tone: "bad", headline: "Not confirmed", detail: "No answer from the api in time. The call was handed to it and may have taken effect: check the armed and kill line at the top of the page and the audit log on the Operations page." };
+  }
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
-  return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
+  // Only the api's own refusal (a 4xx) says that nothing changed. A server error, or an error page from the edge
+  // (520 to 524), can come after the effect: that is not known from here, and is never worded as a refusal.
+  if (status >= 400 && status < 500) return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
+  return {
+    tone: "warn",
+    headline: "Outcome unknown",
+    detail: `The call ended in an error and may have taken effect. Check the armed and kill line at the top of the page and the audit log on the Operations page before sending it again. Codes: ${codes}.`,
+  };
 }
 
+
+/**
+ * How long the browser waits for the console's answer to a control call. The console's own route waits up to 15 s for
+ * the api (app/api/control/[action]/route.ts), so an answer that exists arrives inside this.
+ */
+export const CONTROL_CALL_TIMEOUT_MS = 20_000;
+
+/** No answer came in time. The call was sent, so it may have taken effect: this is never said as a refusal. */
+export function unknownOutcome(timeoutMs: number): Outcome {
+  return {
+    tone: "warn",
+    headline: "Outcome unknown",
+    detail: `No answer came within ${Math.round(timeoutMs / 1000)} s. The call may have taken effect: check the audit log on the Operations page before sending it again.`,
+  };
+}
+
+/**
+ * Sends one control call to the console's own route and says what came back, always: the api's answer in the shared
+ * words, "not confirmed" when the route could not be reached, and "outcome unknown" when nothing came in time. It
+ * never throws and never waits without end.
+ */
+export async function postControl(action: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
+  const gaveUp = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The wait ends at `timeoutMs` whatever the call is doing then: still connecting, or with its headers in and its
+  // body not. An answer is never waited for past it.
+  const wait = new Promise<Outcome>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(unknownOutcome(timeoutMs));
+      gaveUp.abort();
+    }, timeoutMs);
+  });
+  const call = (async (): Promise<Outcome> => {
+    try {
+      const res = await fetch(`/api/control/${action}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        credentials: "same-origin",
+        // A redirect is not followed: whatever page it leads to is not the api's answer.
+        redirect: "error",
+        // A kill is not cancelled by a reload or a closed tab while it is out. Nothing else outlives its page.
+        keepalive: action === "kill",
+        signal: gaveUp.signal,
+      });
+      const parsed: unknown = await res.json().catch(() => null);
+      return describeOutcome(action, res.status, parsed);
+    } catch {
+      return { tone: "bad", headline: "Not confirmed", detail: "The console could not be reached, or the connection broke. The call may or may not have taken effect: check the audit log on the Operations page." };
+    }
+  })();
+  try {
+    return await Promise.race([call, wait]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether leaving the page should be asked about first: a call that is out can be cancelled by a reload or a closed tab. */
+export function askBeforeLeaving(e: { preventDefault: () => void; returnValue?: unknown }, calls: readonly ControlCall[]): void {
+  if (!anySending(calls)) return;
+  e.preventDefault();
+  // Some browsers ask only when the return value is set as well.
+  e.returnValue = "";
+}
+
+// Control calls on their way and their answers, as a list the control bar and the last-resort error screen each keep
+// (components/client/control-outcome.ts, app/global-error.tsx). A call has a key. Two calls with one key are one
+// call: the second is not begun while the first is out. Calls with different keys never wait for each other.
+
+/**
+ * A kill's key is its level and where it applies, so a kill is held back only by that same kill already on its way:
+ * never by an arm, a disarm, a clear, a close, or a kill of another level or another scope. Every other call shares
+ * one key: one of them at a time.
+ */
+export function controlKey(kind: string, state?: number, scope?: string): string {
+  return kind === "kill" ? `kill:${state ?? 0}:${scope ?? "root"}` : "other";
+}
+
+const CALL_WORDS: Record<string, string> = { disarm: "Disarm", arm: "Arm", kill_clear: "Clear kill", close_delivery: "Close delivery" };
+
+/** The call in the owner's words, said beside its answer so two answers on screen are not mistaken for each other. */
+export function controlLabel(kind: string, state?: number, scope?: string): string {
+  if (kind !== "kill") return CALL_WORDS[kind] ?? kind;
+  return `Kill ${state ?? 0}, ${scope === undefined || scope === "root" ? "every engine" : `${scope.replaceAll("_", " ")} only`}`;
+}
+
+export interface ControlCall {
+  key: string;
+  label: string;
+  /** Sent, and its answer is not in. */
+  sending: boolean;
+  /** The answer, once in. */
+  outcome: Outcome | null;
+  /** What the call is ("kill", "kill_clear", ...), and for a kill or a clear where it applies. */
+  kind?: string;
+  scope?: string;
+  /**
+   * A kill and a clear that covers it were on their way at the same time. The api takes them in an order that is not
+   * known here: if the clear came second, the kill is off again although both lines say done.
+   */
+  clearRace?: boolean;
+}
+
+/** The call got no answer that settles it: it may still take effect after this. */
+const mayStillLand = (o: Outcome): boolean => o.headline === "Outcome unknown" || o.headline === "Not confirmed";
+const isKill = (c: ControlCall): boolean => c.key.startsWith("kill:");
+/** A clear on `cleared` takes off a kill on `killed`: the same scope, or the clear is on every engine. */
+const covers = (cleared: string | undefined, killed: string | undefined): boolean => (cleared ?? "root") === "root" || cleared === (killed ?? "root");
+
+/**
+ * The list after a call with `key` is begun, or null when that same call is already on its way (nothing is then
+ * sent). A call still on its way keeps its place, and its answer will be shown when it comes. Answers already in
+ * give way to the new call, with one exception: a kill's answer that did not say "done" (outcome unknown, not
+ * confirmed, refused, not audited), or that is marked as crossed by a clear, stays until that same kill is sent
+ * again, a later clear that covers it is done (`endCall`), or the owner dismisses it (`dismissCall`). Whether a kill
+ * is on is never left off the screen by a later call that does not settle it.
+ *
+ * A kill begun while a clear that covers it is on its way, or was given up on with its outcome not known, marks
+ * both lines (`clearRace`), and that clear's line stays beside the kill's.
+ */
+export function beginCall(calls: readonly ControlCall[], key: string, label: string, what: { kind?: string; scope?: string } = {}): ControlCall[] | null {
+  if (calls.some((c) => c.key === key && c.sending)) return null;
+  // A clear that covers this kill and may still land: on its way, or given up on with nothing known (the api may
+  // still hold it, as when it was slow to answer). One that was done, or refused, is over.
+  const crossed = (c: ControlCall) => what.kind === "kill" && c.kind === "kill_clear" && covers(c.scope, what.scope) && (c.sending || (c.outcome !== null && mayStillLand(c.outcome)));
+  const kept = calls.filter((c) => c.sending || crossed(c) || (c.key !== key && isKill(c) && c.outcome !== null && (c.outcome.tone !== "good" || c.clearRace === true)));
+  const raced = kept.some(crossed);
+  const mine: ControlCall = { key, label, sending: true, outcome: null, ...(what.kind === undefined ? {} : { kind: what.kind }), ...(what.scope === undefined ? {} : { scope: what.scope }), ...(raced ? { clearRace: true } : {}) };
+  return [...kept.map((c) => (crossed(c) ? { ...c, clearRace: true } : c)), mine];
+}
+
+/** What a line marked `clearRace` says, on the kill's line and on the clear's. */
+export const CLEAR_RACE_WORDS = "A clear was in flight when this kill was sent. If the api took the clear second, the kill is off again: check the kill line at the top of the page, and send the kill again if it is not on.";
+
+/**
+ * The list after the call with `key` got its answer. No other call's line is touched, with one exception: a clear
+ * that is done takes away the answered lines of the kills it covers that were sent before it. Those lines say to
+ * check, or to send the kill again, and the owner has since taken that kill off on purpose. A kill sent after the
+ * clear was (its line is below the clear's) keeps its line and its mark: which of the two the api took second is not
+ * known. A kill still on its way keeps its line. A clear recorded with no scope takes nothing away.
+ */
+export function endCall(calls: readonly ControlCall[], key: string, outcome: Outcome): ControlCall[] {
+  const at = calls.findIndex((c) => c.key === key && c.sending);
+  if (at < 0) return [...calls];
+  const mine = calls[at]!;
+  const cleared = mine.kind === "kill_clear" && outcome.tone === "good";
+  return calls.flatMap((c, i) => {
+    if (i === at) return [{ ...c, sending: false, outcome }];
+    if (cleared && i < at && isKill(c) && !c.sending && mine.scope !== undefined && covers(mine.scope, c.scope)) return [];
+    return [c];
+  });
+}
+
+/**
+ * A line that later calls do not replace (see `beginCall`): a kill's answer that did not say "done", or a line
+ * marked as crossed. Such a line has a dismiss control beside it. A call still on its way is never one.
+ */
+export const isKept = (c: ControlCall): boolean => !c.sending && c.outcome !== null && (c.clearRace === true || (isKill(c) && c.outcome.tone !== "good"));
+
+/** The list without the answered line of `key`: the owner has read it. A call still on its way is not taken off. */
+export function dismissCall(calls: readonly ControlCall[], key: string): ControlCall[] {
+  return calls.filter((c) => c.key !== key || c.sending);
+}
+
+export const anySending = (calls: readonly ControlCall[]): boolean => calls.some((c) => c.sending);
+export const isSending = (calls: readonly ControlCall[], key: string): boolean => calls.some((c) => c.key === key && c.sending);

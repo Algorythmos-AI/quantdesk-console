@@ -60,7 +60,7 @@ test.describe("the relayed event stream", () => {
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
   });
 
-  test("an order event reaches the browser as its type, its cursor and its time, and nothing of the document", async ({ page }) => {
+  test("an order event reaches the browser as its type, its cursor and the fields the page draws from: no broker id, no account label", async ({ page }) => {
     await page.goto("/engineering");
     await listen(page);
     await emit("order");
@@ -69,10 +69,12 @@ test.describe("the relayed event stream", () => {
     const frame = /id: o\d+;s\d+\nevent: order\ndata: (\{[^\n]*\})\n\n/.exec(text);
     expect(frame, text).not.toBeNull();
     const data = JSON.parse(frame![1]!) as Record<string, unknown>;
-    expect(Object.keys(data)).toEqual(["at"]);
+    expect(Object.keys(data)).toEqual(["at", "engine", "seen", "order"]);
+    expect(Object.keys(data.order as object)).toEqual(["event", "seq", "intent_id", "engine", "client_order_id", "qty_filled", "avg_price", "reason_code", "ts"]);
     expect(Date.parse(String(data.at))).toBeGreaterThan(Date.now() - 60_000);
+    // The mock api puts the mark in the broker's order id and in its first line: neither is sent on.
     expect(text).not.toContain(MARK);
-    expect(text).not.toMatch(/live-main|intent_id|broker|quantdesk-api/);
+    expect(text).not.toMatch(/live-main|account_ref|broker|raw|quantdesk-api/);
   });
 
   test("an event with a denied field, a bad account label, an unknown type or no JSON never reaches the browser, and the next good one does", async ({ page }) => {
@@ -84,9 +86,14 @@ test.describe("the relayed event stream", () => {
     const text = await heard(page);
     expect(text).not.toContain(MARK);
     expect(text).not.toMatch(/headlines|subject|98765/);
-    // Every line is one this console writes: a keep-alive, a cursor, a known type, or the time alone.
-    for (const line of text.split("\n")) expect(line).toMatch(/^(|: keep-alive|id: o\d+;s\d+|event: (order|snapshot)|data: \{"at":"[0-9T:.Z-]+"\})$/);
-    expect(text.match(/event: /g)).toHaveLength(1);
+    // Every line is one this console writes: its beat, a cursor, a known type, or the time and this console's clock alone.
+    for (const line of text.split("\n")) expect(line).toMatch(/^(|id: o\d+;s\d+|event: (snapshot|beat|gap)|data: \{"seen":\d+\}|data: \{"at":"[0-9T:.Z-]+","seen":\d+\})$/);
+    expect(text.match(/event: snapshot/g)).toHaveLength(1);
+    expect(text).not.toMatch(/event: order/);
+    // The page is told that something was not sent on, with where the stream had got to, and the header says so.
+    expect(text).toMatch(/id: o\d+;s\d+\nevent: gap\n/);
+    await expect(page.getByTestId("live-link")).toHaveAttribute("data-stream", "degraded");
+    await expect(page.getByTestId("live-link")).toContainText("some events not shown");
   });
 
   test("a good event still redraws the page, and a dropped one leaves the stream up", async ({ page, scenario }) => {

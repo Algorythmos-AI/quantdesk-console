@@ -47,3 +47,13 @@ export function forwardHeaders(h: Headers, action: ControlAction): Headers | Ref
 }
 
 export const isRefusal = (v: Headers | Refusal): v is Refusal => !(v instanceof Headers);
+
+/**
+ * What the route answers when its call to the api threw. A timer that ran out means the api had been reached and did
+ * not answer in time (504, API_NO_ANSWER); anything else means it was not reached (502, API_UNREACHABLE). Either way
+ * the call may have taken effect.
+ */
+export function upstreamFailure(e: unknown): Refusal {
+  const name = e instanceof Error ? e.name : "";
+  return name === "TimeoutError" || name === "AbortError" ? { status: 504, code: "API_NO_ANSWER" } : { status: 502, code: "API_UNREACHABLE" };
+}

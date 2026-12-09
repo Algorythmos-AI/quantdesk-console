@@ -1,20 +1,14 @@
 // Starts the standalone server exactly as the image does, and writes everything it prints to E2E_SERVER_LOG, so the
 // run can fail on any server error (global-teardown.ts) even when a pane's boundary hid it from the page.
 import { spawn } from "node:child_process";
-import { cpSync, createWriteStream, existsSync, rmSync } from "node:fs";
+import { createWriteStream, rmSync } from "node:fs";
 import { join } from "node:path";
+import { prepareStandalone } from "./prepare-standalone.mjs";
 
 const root = process.cwd();
-const sa = join(root, ".next", "standalone");
-if (!existsSync(join(sa, "server.js"))) {
-  console.error("no standalone build: run `pnpm build` first");
-  process.exit(1);
-}
-// What the Dockerfile copies next to server.js.
-cpSync(join(root, ".next", "static"), join(sa, ".next", "static"), { recursive: true });
-if (existsSync(join(root, "public"))) cpSync(join(root, "public"), join(sa, "public"), { recursive: true });
-cpSync(join(root, "contracts"), join(sa, "contracts"), { recursive: true });
-cpSync(join(root, "CORE_SHA"), join(sa, "CORE_SHA"));
+// Two consoles on one build (run-projects.mjs) are handed a build that is already prepared: neither copies into it
+// while the other is serving from it.
+const sa = process.env.E2E_STANDALONE_READY === "1" ? join(root, ".next", "standalone") : prepareStandalone(root);
 
 const log = createWriteStream(process.env.E2E_SERVER_LOG ?? join(root, "test-results", "console.log"));
 rmSync(process.env.E2E_SERVER_LOG ?? "", { force: true });

@@ -27,13 +27,21 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
 const sseClients = new Set<ServerResponse>();
-/** The stream's cursor, as the api counts it: the last order event id and the last snapshot id. */
-const cursor = { o: 0, s: 0 };
+/**
+ * The stream's cursor, as the api counts it: the last order event id and the last snapshot id. An order event's id is
+ * its place in the api's journal, so the events the stream carries are numbered above every event the fixtures hold.
+ */
+const FIRST_STREAM_ORDER = 6000;
+const cursor = { o: FIRST_STREAM_ORDER, s: 0 };
+/** The frames written to the stream, oldest first, so a test can have one sent again. */
+const frames: string[] = [];
+/** While true the stream writes nothing at all, not even its first line or a keep-alive: open, and dead. */
+let quiet = false;
 /** A text no real document holds: the browser test looks for it in everything the console sends the browser. */
 const STREAM_MARK = "e2e-stream-mark-7c1e";
 
@@ -62,8 +70,31 @@ function emit(kind: string): number {
   if (event === "order") cursor.o += 1;
   else cursor.s += 1;
   const text = typeof data === "string" ? data : JSON.stringify(data);
-  for (const c of sseClients) c.write(`id: o${cursor.o};s${cursor.s}\nevent: ${event}\ndata: ${text}\n\n`);
+  write(`id: o${cursor.o};s${cursor.s}\nevent: ${event}\ndata: ${text}\n\n`);
   return sseClients.size;
+}
+
+function write(frame: string): void {
+  frames.push(frame);
+  if (!quiet) for (const c of sseClients) c.write(frame);
+}
+
+/**
+ * Order events as the api journals them and its stream carries them: each is added to the list the api serves, under
+ * the id the stream's cursor gives it. `unsent`: journalled, but never written to the stream (an event the stream
+ * missed). The broker id carries the mark, as everything does that the console must keep to itself.
+ */
+function emitOrders(engine: string, kind: string, n: number, unsent: boolean): void {
+  for (let i = 0; i < n; i++) {
+    const now = Date.now();
+    cursor.o += 1;
+    const fill = kind === "fill" ? { broker_status: "filled", qty_filled: 1, avg_price: 2.5 } : {};
+    const event = orderEvent(engine, now, 9000 + cursor.o, 0x99, { event: kind, broker_order_id: `b-${STREAM_MARK}`, ...fill });
+    fx.orders.unshift({ id: cursor.o, event });
+    const frame = `id: o${cursor.o};s${cursor.s}\nevent: order\ndata: ${JSON.stringify(event)}\n\n`;
+    if (unsent) continue;
+    write(frame);
+  }
 }
 
 const log: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
@@ -73,6 +104,10 @@ function reset(): void {
   fx = buildFixtures(Date.now());
   auditSeq = 1;
   log.length = 0;
+  cursor.o = FIRST_STREAM_ORDER;
+  cursor.s = 0;
+  frames.length = 0;
+  quiet = false;
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -153,16 +188,17 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
-  if (scenario === "options_trade" || scenario === "old_mark") {
+  if (scenario === "options_trade" || scenario === "old_mark" || scenario === "overnight") {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
+    // "overnight": the same contract, entered two days ago, with more than a page of events since (below).
     const now2 = Date.now();
-    const id = intentId("options_clone", now2, 0x77);
+    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : now2 - 30 * 60_000;
+    const id = intentId("options_clone", at, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
     st.positions = [{ asset_class: "option", symbol: "SPY", occ, qty: 1, avg_price: 1.1, protected_at_broker: true, stop_order_ids: ["b-ostop"], mark_price: 1.4, mark_at: iso(now2 - (scenario === "old_mark" ? 300_000 : 4000)) }];
     st.entries_off_codes = ["ENTITLEMENT_LOST"];
     st.working_orders = [{ client_order_id: `${id}-p1`, broker_order_id: "b-ostop", kind: "protect", side: "sell", type: "stop", qty: 1, limit_price: null, stop_price: 0.8, broker_status: "new" }];
-    const at = now2 - 30 * 60_000;
     const ev = (seq: number, o: Record<string, unknown>) => orderEvent("options_clone", at + seq * 1000, 900 + seq, 0x77, { intent_id: id, ...o });
     const add = [
       ev(1, { event: "intent_received", client_order_id: null }),
@@ -172,6 +208,14 @@ function view(): Fixtures {
       ev(5, { event: "protected", client_order_id: `${id}-p1`, broker_order_id: "b-ostop" }),
     ];
     f.orders.unshift(...add.reverse().map((event, i) => ({ id: 5000 - i, event })));
+    if (scenario === "overnight") {
+      // Newest first: three events of today, then 550 of yesterday, then the entry above. So the first page of 500
+      // reaches back before today and does not reach the entry fill; the second page does.
+      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", now2 - (i + 1) * 60_000, 30_000 - i, 0x78, {}) }));
+      const filler = Array.from({ length: 550 }, (_, i) => ({ id: -1, event: orderEvent("options_clone", now2 - 86_400_000 - i * 1000, 20_000 - i, 0x79, {}) }));
+      f.orders.unshift(...late, ...filler);
+      f.orders.forEach((o, i) => (o.id = f.orders.length - i));
+    }
   }
   if (scenario === "first_live") {
     // What production looked like on the day of the audit: the clone alone in control, not armed, nothing sent yet.
@@ -196,6 +240,12 @@ function view(): Fixtures {
     (f.trades as { open: number }).open = 0;
     (f.trades as { unpriced: number }).unpriced = 0;
     (f.audit as { rows: unknown[] }).rows = [];
+  }
+  if (scenario === "many_orders") {
+    // Four sessions' worth of old events for one engine, more than the console reads in one go (three pages of 500).
+    const at = now - 20 * 86_400_000;
+    for (let i = 0; i < 1700; i++) f.orders.push({ id: -1, event: orderEvent("gap_hunter", at - Math.floor(i / 500) * 86_400_000, 20_000 - i, 0x55, {}) });
+    f.orders.forEach((o, i) => (o.id = f.orders.length - i));
   }
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
@@ -279,6 +329,29 @@ const server = createServer((req, res) => {
     if (path === "/__emit") {
       return send(res, 200, { clients: emit(url.searchParams.get("kind") ?? "snapshot") });
     }
+    if (path === "/__orders") {
+      const q = url.searchParams;
+      // `replay=k`: the frame written k frames ago, written again as it was.
+      const replay = Number(q.get("replay") ?? 0);
+      if (replay > 0) {
+        const frame = frames.at(-replay);
+        if (frame) for (const c of sseClients) c.write(frame);
+      } else emitOrders(q.get("engine") ?? "gap_hunter", q.get("event") ?? "sent", Number(q.get("n") ?? 1), q.get("unsent") === "1");
+      return send(res, 200, { clients: sseClients.size, cursor });
+    }
+    if (path === "/__stream") {
+      // `rewind=n`: the stream's cursor goes back to n, as after the api's journal was put back from a copy.
+      const rewind = url.searchParams.get("rewind");
+      if (rewind !== null) {
+        cursor.o = Number(rewind);
+        cursor.s = 0;
+        // The copy holds nothing journalled after it was taken.
+        fx.orders = fx.orders.filter((o) => o.id <= cursor.o);
+        return send(res, 200, { cursor });
+      }
+      quiet = url.searchParams.get("quiet") === "1";
+      return send(res, 200, { quiet });
+    }
     if (path === "/__clients") return send(res, 200, { clients: sseClients.size });
     if (path === "/livez") return send(res, 200, { status: "ok" });
     if (path === "/readyz") return scenario === "down" ? send(res, 503, { status: "not_ready" }) : send(res, 200, { status: "ready" });
@@ -298,9 +371,9 @@ const server = createServer((req, res) => {
     if (!READS.has(need)) return send(res, 403, { error: "KEY_SCOPE", codes: ["KEY_SCOPE"] });
     if (path === "/sse") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-      res.write(`: quantdesk-api sse ${STREAM_MARK}, resume with Last-Event-ID o${cursor.o};s${cursor.s}\n\n`);
+      if (!quiet) res.write(`: quantdesk-api sse ${STREAM_MARK}, resume with Last-Event-ID o${cursor.o};s${cursor.s}\n\n`);
       sseClients.add(res);
-      const t = setInterval(() => res.write(": keep-alive\n\n"), 5000);
+      const t = setInterval(() => (quiet ? undefined : res.write(": keep-alive\n\n")), 5000);
       req.on("close", () => {
         clearInterval(t);
         sseClients.delete(res);
@@ -316,8 +389,14 @@ const server = createServer((req, res) => {
     }
     if (path === "/orders") {
       const engine = url.searchParams.get("engine");
-      const events = f.orders.filter((o) => !engine || (o.event as { engine?: string }).engine === engine);
-      return send(res, 200, { events, next_before_id: null });
+      // As the api lists them (reads.py): newest first, at most `limit`, under `before_id`, and the last row's id to go on from.
+      const limit = Math.min(Number(url.searchParams.get("limit") ?? 200), 500);
+      const before = Number(url.searchParams.get("before_id") ?? 0);
+      const events = f.orders
+        .filter((o) => (!engine || (o.event as { engine?: string }).engine === engine) && (before <= 0 || o.id < before))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, limit);
+      return send(res, 200, { events, next_before_id: events.at(-1)?.id ?? null });
     }
     if (path === "/trades") {
       if (!url.searchParams.get("since")?.match(/(Z|[+-]\d\d:\d\d)$/)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
