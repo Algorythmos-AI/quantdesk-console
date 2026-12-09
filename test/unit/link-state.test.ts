@@ -21,6 +21,13 @@ describe("what the live link says", () => {
     expect(LINK_WORDS.offline).toMatch(/^Offline/);
     expect(LINK_WORDS.offline).toMatch(/nothing on this page is being updated/);
   });
+  it("says the console cannot be reached next: online by the browser's word, and still nothing reaches the page", () => {
+    expect(linkState({ ...base, unreachable: true })).toBe("unreachable");
+    expect(linkState({ ...base, unreachable: true, stalled: true, silent: true })).toBe("unreachable");
+    expect(linkState({ ...base, unreachable: true, offline: true })).toBe("offline");
+    expect(LINK_WORDS.unreachable).toMatch(/^Cannot reach the console/);
+    expect(LINK_WORDS.unreachable).toMatch(/nothing on this page is being updated/);
+  });
   it("keeps the order it had online: stalled, then silent, then the stream's own state", () => {
     expect(linkState(base)).toBe("live");
     expect(linkState({ ...base, dropping: true })).toBe("degraded");

@@ -2,9 +2,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { browserOffline } from "@/lib/control-form";
 import { cn } from "@/lib/utils";
 import { PendingMark } from "./pending-mark";
+import { consoleUnreachable, drawIfReachable } from "./reach";
 
 export const NAV = [
   { href: "/", label: "Today" },
@@ -36,7 +38,16 @@ export function activeHref(nav: readonly { href: string }[], pathname: string, h
 
 export function NavTabs() {
   const pathname = usePathname();
+  const router = useRouter();
   const current = activeHref(NAV, pathname);
+  // While the console is known not to answer (or the browser has no network), a tab asks it first and goes only once
+  // it answers: otherwise the router's fallback would load the browser's error page in place of the console.
+  const guard = (href: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!consoleUnreachable() && !browserOffline()) return;
+    e.preventDefault();
+    drawIfReachable(() => router.push(href));
+  };
   return (
     <nav aria-label="Sections" className="-mb-px overflow-x-auto [scrollbar-width:none]">
       <ul className="flex min-w-max gap-1">
@@ -44,6 +55,7 @@ export function NavTabs() {
           <li key={item.href}>
             <Link
               href={item.href}
+              onClick={guard(item.href)}
               aria-current={item.href === current ? "page" : undefined}
               className={cn(
                 "inline-flex h-11 items-center border-b-2 px-3 text-sm",

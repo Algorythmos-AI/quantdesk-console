@@ -177,10 +177,25 @@ export function notSentOffline(): Outcome {
   };
 }
 
+export const UNREACHED_HEADLINE = "Not sent or not confirmed";
+
+/**
+ * The call was handed to the network and no answer of any kind came back: the console could not be reached, or the
+ * connection broke. The browser does not say which, nor whether the request left it before that. So it may not have
+ * been sent, or it may have reached the api and taken effect: both are said, and neither is guessed.
+ */
+export function unreachedOutcome(): Outcome {
+  return {
+    tone: "bad",
+    headline: UNREACHED_HEADLINE,
+    detail: "The console could not be reached: no answer came back, and this browser cannot tell whether the call left it. It may not have been sent, or it may have reached the api and taken effect. Check the armed and kill line at the top of the page and the audit log on the Operations page before sending it again.",
+  };
+}
+
 /**
  * Sends one control call to the console's own route and says what came back, always: the api's answer in the shared
- * words, "not confirmed" when the route could not be reached, and "outcome unknown" when nothing came in time. It
- * never throws and never waits without end. When the browser says it has no network the call is not sent at all
+ * words, "not sent or not confirmed" when no answer of any kind came back, and "outcome unknown" when nothing came
+ * in time. It never throws and never waits without end. When the browser says it has no network the call is not sent at all
  * (`notSentOffline`).
  */
 export async function postControl(action: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
@@ -211,7 +226,7 @@ export async function postControl(action: string, headers: Record<string, string
       const parsed: unknown = await res.json().catch(() => null);
       return describeOutcome(action, res.status, parsed);
     } catch {
-      return { tone: "bad", headline: "Not confirmed", detail: "The console could not be reached, or the connection broke. The call may or may not have taken effect: check the audit log on the Operations page." };
+      return unreachedOutcome();
     }
   })();
   try {
@@ -273,7 +288,7 @@ export interface ControlCall {
 }
 
 /** The call got no answer that settles it: it may still take effect after this. */
-const mayStillLand = (o: Outcome): boolean => o.headline === "Outcome unknown" || o.headline === "Not confirmed";
+const mayStillLand = (o: Outcome): boolean => o.headline === "Outcome unknown" || o.headline === "Not confirmed" || o.headline === UNREACHED_HEADLINE;
 const isKill = (c: ControlCall): boolean => c.key.startsWith("kill:");
 /** A clear on `cleared` takes off a kill on `killed`: the same scope, or the clear is on every engine. */
 const covers = (cleared: string | undefined, killed: string | undefined): boolean => (cleared ?? "root") === "root" || cleared === (killed ?? "root");

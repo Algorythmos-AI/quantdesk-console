@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Component, startTransition, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { drawIfReachable } from "./reach";
 
 interface CatchProps {
   children: ReactNode;
@@ -67,10 +68,13 @@ export function PaneBoundary({ name, stamp, inline, children }: { name: string; 
             <Button
               variant="outline"
               onClick={() =>
-                startTransition(() => {
-                  router.refresh();
-                  reset();
-                })
+                // Only once the console answers: a refresh that cannot reach it would load the browser's error page.
+                drawIfReachable(() =>
+                  startTransition(() => {
+                    router.refresh();
+                    reset();
+                  }),
+                )
               }
             >
               Try again

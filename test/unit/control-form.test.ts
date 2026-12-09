@@ -15,6 +15,7 @@ import {
   isSending,
   killBody,
   notSentOffline,
+  unreachedOutcome,
   pickAccount,
   postControl,
   sendRefusal,
@@ -255,7 +256,7 @@ describe("control calls on their way, and their answers", () => {
     expect(kill(beginCall([], "other", "Disarm", { kind: "disarm" })!, "root").some((c) => c.clearRace)).toBe(false);
     // A clear given up on with nothing known may still land (a slow api holds it): a kill sent after is marked, and
     // the clear's line stays beside it. A clear that was refused, or done, is over and marks nothing.
-    for (const [headline, tone, raced] of [["Outcome unknown", "warn", true], ["Not confirmed", "bad", true], ["Refused", "bad", false], ["Took effect, not audited", "warn", false]] as const) {
+    for (const [headline, tone, raced] of [["Outcome unknown", "warn", true], ["Not confirmed", "bad", true], ["Not sent or not confirmed", "bad", true], ["Refused", "bad", false], ["Took effect, not audited", "warn", false]] as const) {
       const after = kill(endCall(clear("root"), "other", { tone, headline, detail: "x" }), "root");
       expect(after.map((c) => [c.key, c.clearRace === true]), headline).toEqual(raced ? [["other", true], ["kill:3:root", true]] : [["kill:3:root", false]]);
     }
@@ -393,9 +394,19 @@ describe("sending a control call from the browser", () => {
     expect(said).toMatchObject({ headline: "Outcome unknown" });
     expect((said as { detail: string }).detail).toMatch(/No answer came within 20 s/);
   });
-  it("a route that cannot be reached is not confirmed", async () => {
+  it("a route that gives no answer of any kind is not sent or not confirmed: which of the two is not known", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed to fetch"))));
-    expect(await postControl("kill", {}, {})).toMatchObject({ tone: "bad", headline: "Not confirmed" });
+    const said = await postControl("kill", {}, {});
+    expect(said).toEqual(unreachedOutcome());
+    expect(said).toMatchObject({ tone: "bad", headline: "Not sent or not confirmed" });
+    expect(said.detail).toMatch(/^The console could not be reached: no answer came back/);
+    expect(said.detail).toMatch(/may not have been sent, or it may have reached the api and taken effect/);
+    // Never worded as a refusal or as done.
+    expect(said.detail).not.toMatch(/Nothing changed|audited/);
+  });
+  it("an answer that came back keeps its own words: a 502 from the console's route is the api not reached, not this", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer(502, { error: "API_UNREACHABLE" })));
+    expect(await postControl("kill", {}, {})).toMatchObject({ headline: "Not confirmed" });
   });
   it("no answer in time ends as outcome unknown, in words that point at the audit log, and never as a refusal", async () => {
     vi.useFakeTimers();
@@ -441,12 +452,13 @@ describe("sending a control call from the browser", () => {
     expect(await postControl("kill", {}, {})).toMatchObject({ headline: "Done and audited" });
     expect(fetched).toHaveBeenCalledTimes(1);
   });
-  it("online by the browser's word is no promise: a call that breaks on the way is still not confirmed, never not sent", async () => {
+  it("online by the browser's word is no promise: a call that breaks on the way may have been sent, so it is never just 'not sent'", async () => {
     vi.stubGlobal("navigator", { onLine: true });
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("failed to fetch"))));
     const said = await postControl("kill", {}, {});
-    expect(said).toMatchObject({ tone: "bad", headline: "Not confirmed" });
-    expect(said.detail).toMatch(/may or may not have taken effect/);
+    expect(said.headline).toBe("Not sent or not confirmed");
+    expect(said.headline).not.toBe(notSentOffline().headline);
+    expect(said.detail).toMatch(/may have reached the api and taken effect/);
   });
   it("a browser that does not say whether it is online is not taken as offline", async () => {
     const fetched = vi.fn(async () => answer(200, { record: { type: "kill" }, audit: { seq: 9 } }));

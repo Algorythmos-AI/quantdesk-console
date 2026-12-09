@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { elapsedS, type Seen } from "@/lib/freshness";
 import { browserOffline, LINK_WORDS, linkState } from "@/lib/link-state";
@@ -9,6 +9,7 @@ import { parseStreamEvent } from "@/lib/live-store";
 import { REFRESH_EVERY_MS } from "./currency";
 import { liveDispatch, liveHolds, liveStreamQuiet, onLiveRestChanged } from "./live-store";
 import { drawArriving, drawLanded, navPending } from "./pending";
+import { askConsole, consoleUnreachable, stayedSince, stayHere, subscribeReach } from "./reach";
 
 type Conn = "connecting" | "live" | "reconnecting";
 
@@ -28,6 +29,13 @@ const STALL_MS = 20_000;
  * the console's relay sends each one on as a `beat`: three missed in a row is a stream that is open and dead.
  */
 export const SILENT_AFTER_S = 45;
+
+const noStay = () => 0;
+/** Said when a navigation was held because the console did not answer. */
+export const STAY_WORDS = "Cannot reach the console; staying on this page. Nothing here is current until it answers again; the kill buttons stay.";
+
+/** The fields of the Navigation API's navigate event that are read here (not in every TypeScript lib yet). */
+type NavigateLike = Event & { cancelable: boolean; navigationType: string; hashChange: boolean; downloadRequest: string | null; destination: { url: string; sameDocument: boolean } };
 
 const nowSeen = (): Seen => ({ wallMs: Date.now(), monoMs: performance.now() });
 /**
@@ -63,6 +71,13 @@ const awakeMs = (then: Seen): number => {
  * anew, which offline is the browser's error page, with the kill buttons gone), and the stream is closed. When the
  * network is back the stream is opened and the page refreshed at once.
  *
+ * The console must answer first. A refresh that cannot reach the console is not drawn as an error either: the router
+ * loads the page anew, which is then the browser's own error page. So every refresh asks the console's health route
+ * first (client/reach.ts) and is not started when no answer comes: the badge then says the console cannot be reached,
+ * the live rows are marked, the stream is closed, and the next tick asks again. A hard navigation the router starts
+ * anyway (a draw already on its way when the network went, a tab) is held while the console is asked, and is let go
+ * only when it answers; otherwise the page stays, says so, and is put right with a fresh draw once the console is back.
+ *
  * The wait has a limit (STALL_MS). A draw that has not finished by then got no answer: the badge says the updates are
  * stalled, and a new refresh is started in its place, then another every STALL_MS until one lands. So at most one
  * refresh is started per STALL_MS while nothing answers, and the page is current again by itself once something does.
@@ -73,6 +88,9 @@ export function LiveLink() {
   const [silent, setSilent] = useState(false);
   // The browser says it has no network (lib/control-form.ts `browserOffline`).
   const [offline, setOffline] = useState(false);
+  // The console did not answer its health route (client/reach.ts).
+  const [cut, setCut] = useState(false);
+  const stayed = useSyncExternalStore(subscribeReach, stayedSince, noStay);
   // The relay said it did not send an event on, within the last DROPPING_FOR_MS.
   const [dropping, setDropping] = useState(false);
   const [refreshing, startTransition] = useTransition();
@@ -95,11 +113,27 @@ export function LiveLink() {
   useEffect(() => {
     let waiting: ReturnType<typeof setTimeout> | null = null;
     let trailing: ReturnType<typeof setTimeout> | null = null;
+    let probing = false;
+    let gone = false;
+    // A hard navigation of the router was held back while the console could not be reached: its state then points at
+    // a page that was never drawn, and the next draw is a fresh one of the page on screen, not a refresh.
+    let heldNav = false;
     const start = () => {
+      if (probing) return;
+      probing = true;
       last.current = Date.now();
       since.current = nowSeen();
-      busy.current = true;
-      startTransition(() => router.refresh());
+      void askConsole().then((ok) => {
+        probing = false;
+        if (!ok || gone) return;
+        since.current = nowSeen();
+        busy.current = true;
+        if (heldNav) {
+          heldNav = false;
+          const here = `${window.location.pathname}${window.location.search}`;
+          startTransition(() => router.replace(here, { scroll: false }));
+        } else startTransition(() => router.refresh());
+      });
     };
     // A refresh landed: the wait is over, and so is the stall if there was one.
     landed.current = () => {
@@ -111,7 +145,7 @@ export function LiveLink() {
     // and the kill buttons would be gone with the console. The page is refreshed again as soon as the network is back.
     let noNet = browserOffline();
     const go = () => {
-      if (noNet || waiting !== null) return;
+      if (noNet || probing || waiting !== null) return;
       if (busy.current || navPending() || drawArriving()) {
         since.current ??= nowSeen();
         if (awakeMs(since.current) >= STALL_MS) {
@@ -190,8 +224,9 @@ export function LiveLink() {
       droppingOver = setTimeout(() => setDropping(false), DROPPING_FOR_MS);
       if (!liveHolds()) refreshSoon();
     };
+    let unreached = consoleUnreachable();
     const open = () => {
-      if (noNet) return;
+      if (noNet || unreached) return;
       es = new EventSource("/api/stream");
       es.onerror = down;
       es.addEventListener("unavailable", down);
@@ -227,8 +262,58 @@ export function LiveLink() {
     window.addEventListener("offline", lost);
     window.addEventListener("online", back);
     if (noNet) lost();
+    // What the last ask of the console found, wherever it was asked from. Not answering: said at once, the rows are
+    // marked and the stream is closed (its relay is the console). Answering again: the stream is opened and the page
+    // drawn.
+    const onReach = () => {
+      const now = consoleUnreachable();
+      if (now === unreached) return;
+      unreached = now;
+      setCut(now);
+      if (now) {
+        liveStreamQuiet(true);
+        up = false;
+        setConn("reconnecting");
+        es?.close();
+        es = null;
+        return;
+      }
+      heard = nowSeen();
+      if (es === null) open();
+      go();
+    };
+    const unsubscribe = subscribeReach(onReach);
+    // A navigation that loads a new document of the console (the router's own fallback when a draw fails, a link that
+    // is not the router's) is held while the console is asked; it goes only once the console answers. Where the
+    // browser has no Navigation API this cannot be done, and the asks above are all there is.
+    let letGo: string | null = null;
+    const onNavigate = (e: Event) => {
+      const n = e as NavigateLike;
+      if (!n.cancelable || n.navigationType === "traverse" || n.hashChange || n.downloadRequest !== null || n.destination.sameDocument) return;
+      if (new URL(n.destination.url).origin !== window.location.origin) return;
+      if (letGo === n.destination.url) {
+        letGo = null;
+        return;
+      }
+      n.preventDefault();
+      const to = n.destination.url;
+      const how = n.navigationType;
+      void askConsole().then((ok) => {
+        if (!ok) {
+          heldNav = true;
+          stayHere();
+          return;
+        }
+        letGo = to;
+        if (how === "reload") window.location.reload();
+        else if (how === "replace") window.location.replace(to);
+        else window.location.assign(to);
+      });
+    };
+    const navApi = (window as unknown as { navigation?: EventTarget }).navigation;
+    navApi?.addEventListener("navigate", onNavigate);
     const watch = setInterval(() => {
-      if (noNet || elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
+      if (noNet || unreached || elapsedS(heard, nowSeen()) < SILENT_AFTER_S) return;
       setSilent(true);
       liveStreamQuiet(true);
       up = false;
@@ -248,16 +333,26 @@ export function LiveLink() {
       onLiveRestChanged(null);
       window.removeEventListener("offline", lost);
       window.removeEventListener("online", back);
+      navApi?.removeEventListener("navigate", onNavigate);
+      unsubscribe();
+      gone = true;
       es?.close();
     };
   }, [router]);
 
-  const state = linkState({ offline, stalled, silent, conn, dropping });
+  const state = linkState({ offline, unreachable: cut, stalled, silent, conn, dropping });
   return (
-    <p className="text-xs" data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
-      <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" ? "bad" : "warn"} unknown={state === "connecting"}>
-        {LINK_WORDS[state]}
-      </Badge>
-    </p>
+    <div className="text-xs">
+      <p data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
+        <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" || state === "unreachable" ? "bad" : "warn"} unknown={state === "connecting"}>
+          {LINK_WORDS[state]}
+        </Badge>
+      </p>
+      {stayed > 0 ? (
+        <p role="alert" data-testid="stay-notice" className="text-bad mt-1 font-semibold">
+          {STAY_WORDS}
+        </p>
+      ) : null}
+    </div>
   );
 }

@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { armExpiry, browserOffline, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
+import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 
 /**
@@ -146,9 +147,9 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     // opened meanwhile is never closed by this call's answer. The result line says the call is on its way.
     close();
     endControlPost(key, await postControl(action, headers, body));
-    // Offline, a refresh would load the page anew into the browser's error page (live-link.tsx): the header's live
-    // link refreshes the page once the network is back.
-    if (!browserOffline()) router.refresh();
+    // Only once the console answers: a refresh that cannot reach it would load the page anew into the browser's error
+    // page (client/reach.ts). The header's live link draws the page when the console is back.
+    void askConsole().then((ok) => (ok ? router.refresh() : undefined));
   };
 
   const problems = pending?.kind === "arm" ? armProblems() : [];
