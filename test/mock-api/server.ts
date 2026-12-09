@@ -232,7 +232,10 @@ function view(): Fixtures {
         ...h.services[1]!,
         status: "degraded",
         code: "CALENDAR_UNREACHABLE",
-        checks: ((h.services[1]!.checks as { name: string }[]) ?? []).map((c) => (c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_UNREACHABLE" } : c)),
+        // 2026-12-09: the tape dropped rows behind the down calendar, and Today named only the calendar.
+        checks: ((h.services[1]!.checks as { name: string }[]) ?? []).map((c) =>
+          c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_UNREACHABLE" } : c.name === "tape" ? { ...c, status: "degraded", code: "TAPE_ROWS_DROPPED" } : c,
+        ),
       },
     ];
     for (const k of Object.keys(f.reports) as (keyof Fixtures["reports"])[]) f.reports[k] = [];
