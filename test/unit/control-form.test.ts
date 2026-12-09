@@ -313,6 +313,19 @@ describe("control calls on their way, and their answers", () => {
     const scoped = clear(kill(endCall(kill([], 2, "gap_hunter"), "kill:2:gap_hunter", unknown), 3, "gap_hunter"), "gap_hunter");
     expect(endCall(endCall(scoped, "kill:3:gap_hunter", unknown), "other", done).map((c) => c.key)).toEqual(["kill:3:gap_hunter", "other"]);
   });
+  it("a kill answered before a clear and sent again while that clear is out keeps its new line when the clear is done", () => {
+    const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
+    const kill = (calls: readonly ControlCall[]) => beginCall(calls, "kill:3:root", "Kill 3 root", { kind: "kill", scope: "root" })!;
+    // Kill 3 on every engine is answered; then a clear on every engine is sent, and notes that kill as answered.
+    const cleared = beginCall(endCall(kill([]), "kill:3:root", unknown), "other", "Clear kill", { kind: "kill_clear", scope: "root" })!;
+    expect(cleared.find((c) => c.key === "other")?.settles).toEqual(["kill:3:root"]);
+    // The same kill is sent again while the clear is out: its new line is below the clear's, with the same key.
+    const again = endCall(kill(cleared), "kill:3:root", unknown);
+    expect(again.map((c) => c.key)).toEqual(["other", "kill:3:root"]);
+    // The clear is done. The line is the later kill's, not the one the clear noted: it stays, with its mark.
+    const after = endCall(again, "other", done);
+    expect(after.map((c) => [c.key, c.outcome?.headline, c.clearRace === true])).toEqual([["other", done.headline, true], ["kill:3:root", "Outcome unknown", true]]);
+  });
   it("a kept line can be dismissed by the owner; a call still on its way cannot", () => {
     const unknown = { tone: "warn" as const, headline: "Outcome unknown", detail: "x" };
     const held = endCall(begun(begun([], "other")!, "kill:3:root")!, "kill:3:root", unknown);
