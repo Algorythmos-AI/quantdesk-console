@@ -2,6 +2,7 @@ import { Age, NotReported, PageTitle, ReadFailed, Skipped, StatusBadge } from "@
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
 import { SOURCES } from "@/lib/sources";
@@ -28,14 +29,14 @@ export default async function OperationsPage() {
               <table className="w-full min-w-[40rem] text-left text-sm">
                 <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">App</th><th scope="col" className="p-2">State</th><th scope="col" className="p-2">Last heard</th><th scope="col" className="p-2">Deployed version</th><th scope="col" className="p-2">Failing check</th></tr></thead>
                 <tbody>
-                  <tr className="border-border border-t" data-testid="app-api"><th scope="row" className="p-2 font-normal">api</th><td className="p-2"><StatusBadge s={h.data.api.status} /></td><td className="p-2">now</td><td className="p-2 font-mono text-xs">contracts {h.data.api.contracts_sha256.slice(0, 12)}</td><td className="p-2">{h.data.api.checks.find((c) => c.status !== "ok")?.code ?? "—"}</td></tr>
+                  <tr className="border-border border-t" data-testid="app-api"><th scope="row" className="p-2 font-normal">api</th><td className="p-2"><StatusBadge s={h.data.api.status} /></td><td className="p-2">now</td><td className="p-2 font-mono text-xs">contracts {h.data.api.contracts_sha256.slice(0, 12)}</td><td className="p-2">{apiFailingCodes(h.data.api).join(", ") || "—"}</td></tr>
                   {h.data.services.map((s) => (
                     <tr key={s.service} className="border-border border-t" data-testid={`app-${s.service}`}>
                       <th scope="row" className="p-2 font-normal">{s.service}</th>
                       <td className="p-2"><StatusBadge s={s.status} /></td>
                       <td className="p-2">{s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}</td>
                       <td className="p-2 font-mono text-xs">{s.version ?? "—"}</td>
-                      <td className="p-2">{s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (s.code ?? "—")}</td>
+                      <td className="p-2">{s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || "—")}</td>
                     </tr>
                   ))}
                 </tbody>

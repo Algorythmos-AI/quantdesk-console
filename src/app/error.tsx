@@ -8,6 +8,7 @@ import { ControlBarHost } from "@/components/client/control-bar-host";
 import { controlPosting } from "@/components/client/control-outcome";
 import { REFRESH_EVERY_MS } from "@/components/client/currency";
 import { onDrawLanded } from "@/components/client/pending";
+import { drawIfReachable } from "@/components/client/reach";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 
@@ -52,10 +53,13 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
           <Button
             variant="outline"
             onClick={() =>
-              startTransition(() => {
-                router.refresh();
-                reset();
-              })
+              // Only once the console answers: a refresh that cannot reach it would load the browser's error page.
+              drawIfReachable(() =>
+                startTransition(() => {
+                  router.refresh();
+                  reset();
+                }),
+              )
             }
           >
             Try again now

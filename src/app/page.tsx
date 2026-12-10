@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf } from "@/lib/freshness";
+import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { hero } from "@/lib/now-state";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
@@ -81,6 +82,7 @@ function FirstEngine({ d }: { d: Desk }) {
 
 function DeskHealth({ d }: { d: Desk }) {
   const notOk = d.health.ok ? d.health.data.services.filter((s) => s.status !== "ok") : [];
+  const apiBad = d.health.ok ? apiFailingCodes(d.health.data.api) : [];
   return (
     <Card aria-labelledby="health-h">
       <CardTitle id="health-h">Desk health</CardTitle>
@@ -89,14 +91,19 @@ function DeskHealth({ d }: { d: Desk }) {
           <p className="mt-2 text-sm">
             <StatusBadge s={d.health.data.status} /> <span className="text-muted-foreground">Worst of every app and the api&apos;s own checks. Detail on Operations.</span>
           </p>
-          {notOk.length > 0 ? (
+          {notOk.length > 0 || apiBad.length > 0 ? (
             <ul className="mt-2 space-y-1 text-sm" data-testid="health-reasons">
+              {apiBad.length > 0 ? (
+                <li key="api">
+                  <strong>api</strong>: {d.health.ok && d.health.data.api.status === "down" ? "down" : "degraded"} ({apiBad.join(", ")}).
+                </li>
+              ) : null}
               {notOk.map((s) => {
                 const src = serviceSource(s.service);
                 return (
                   <li key={s.service}>
                     <strong>{s.service}</strong>:{" "}
-                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{s.status === "down" ? "down" : "degraded"}{s.code ? ` (${s.code})` : ""}, last heard <Age ageS={s.age_s} />.</>}
+                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{s.status === "down" ? "down" : "degraded"}{failingCodes(s).length ? ` (${failingCodes(s).join(", ")})` : ""}, last heard <Age ageS={s.age_s} />.</>}
                     {src && s.code === "NEVER_REPORTED" ? <span className="text-muted-foreground"> {sourceWords(src)}</span> : null}
                   </li>
                 );
