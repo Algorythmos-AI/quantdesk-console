@@ -103,7 +103,7 @@ export default async function RiskPage() {
                     <th scope="row" className="p-2 font-medium">{label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
                     <td className="p-2 tabular-nums">{snap ? `${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}` : <span className="text-muted-foreground">not in snapshot</span>}</td>
-                    <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{isStale(f) ? "None, but late" : "None"}</Badge></Sourced>}</td>
+                    <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
                     <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={view.tiles.find((t) => t.key === `kill-${e}`)} missing="Unknown" /></Sourced></span></td>
                   </tr>
                 );

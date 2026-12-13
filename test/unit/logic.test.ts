@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findDenied } from "@/lib/denylist";
-import { describeAge, freshnessOf } from "@/lib/freshness";
+import { butStale, describeAge, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { hero, ladder, timeline } from "@/lib/now-state";
 import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
@@ -162,5 +162,29 @@ describe("health read", () => {
     h.services[0]!.checks.push(null, { name: 5 });
     const p = parseHealth(h)!;
     expect(p.services[0]!.checks).toHaveLength(6);
+  });
+});
+
+describe("an age that is not known is never read as current (rule 7)", () => {
+  it("counts unknown as stale, so no tile or badge shows protected or clear on it", () => {
+    for (const ageS of [null, Number.NaN, -5]) expect(isStale(freshnessOf({ ageS }))).toBe(true);
+    expect(isStale(freshnessOf({ ageS: 3 }))).toBe(false);
+  });
+  it("says the age is not known rather than late", () => {
+    const fx = buildFixtures(NOW);
+    const row = (fx.snapshots.options_clone?.snapshots as SnapshotRow[])[0] as SnapshotRow;
+    const snap: SnapshotRow = { ...row, age_s: Number.NaN, stale: false };
+    const h = hero({ snapshot: snap, killRoot: false, killEngine: false });
+    expect(h.word).toBe("Snapshot age not known");
+    expect(h.line).toContain("age is not known");
+  });
+});
+
+describe("a stale source says why: late, or of an age not known", () => {
+  it("never calls an unmeasured age late", () => {
+    expect(staleReason(freshnessOf({ ageS: null }))).toBe("the snapshot's age is not known");
+    expect(butStale(freshnessOf({ ageS: Number.NaN }))).toBe("but age not known");
+    expect(staleReason(freshnessOf({ ageS: 45 }))).toBe("the snapshot is late");
+    expect(butStale(freshnessOf({ ageS: 45 }))).toBe("but late");
   });
 });
