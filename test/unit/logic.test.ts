@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findDenied } from "@/lib/denylist";
-import { describeAge, freshnessOf } from "@/lib/freshness";
+import { describeAge, freshnessOf, isStale } from "@/lib/freshness";
 import { hero, ladder, timeline } from "@/lib/now-state";
 import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
@@ -162,5 +162,12 @@ describe("health read", () => {
     h.services[0]!.checks.push(null, { name: 5 });
     const p = parseHealth(h)!;
     expect(p.services[0]!.checks).toHaveLength(6);
+  });
+});
+
+describe("an age that is not known is never read as current (rule 7)", () => {
+  it("counts unknown as stale, so no tile or badge shows protected or clear on it", () => {
+    for (const ageS of [null, Number.NaN, -5]) expect(isStale(freshnessOf({ ageS }))).toBe(true);
+    expect(isStale(freshnessOf({ ageS: 3 }))).toBe(false);
   });
 });
