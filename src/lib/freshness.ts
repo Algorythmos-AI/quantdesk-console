@@ -55,8 +55,8 @@ export function elapsedS(seen: Seen, now: Seen): number {
   return Math.floor(ms / 1000);
 }
 
-/** A source whose "off" may no longer hold. */
-export const isStale = (f: Freshness): boolean => f.state === "late" || f.state === "stopped";
+/** A source whose "off" may no longer hold: late, stopped, or of an age not known (rule 7: never current on a guess). */
+export const isStale = (f: Freshness): boolean => f.state !== "fresh";
 
 export function describeAge(ageS: number | null): string {
   if (ageS === null) return "not sent";
