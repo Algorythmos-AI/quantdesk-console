@@ -58,6 +58,16 @@ export function elapsedS(seen: Seen, now: Seen): number {
 /** A source whose "off" may no longer hold: late, stopped, or of an age not known (rule 7: never current on a guess). */
 export const isStale = (f: Freshness): boolean => f.state !== "fresh";
 
+/** Why a stale source is stale, in words: late, or of an age that is not known. Never "late" for an age not measured. */
+export function staleReason(f: Freshness, what = "snapshot"): string {
+  return f.state === "unknown" ? `the ${what}'s age is not known` : `the ${what} is late`;
+}
+
+/** The tail added to an answer from a stale source: "but late", or "but age not known". */
+export function butStale(f: Freshness): string {
+  return f.state === "unknown" ? "but age not known" : "but late";
+}
+
 export function describeAge(ageS: number | null): string {
   if (ageS === null) return "not sent";
   if (!Number.isFinite(ageS) || ageS < 0) return "age not known";
@@ -74,8 +84,8 @@ export function describeAge(ageS: number | null): string {
  * An engine's heartbeat as the desk states it: good only while it is within execution's limit and the snapshot that
  * carries it is not late. `note` says which of the two failed.
  */
-export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean): { ok: boolean; note: string | null } {
-  if (snapshotLate) return { ok: false, note: "snapshot late" };
+export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean, snapshotAgeUnknown = false): { ok: boolean; note: string | null } {
+  if (snapshotLate) return { ok: false, note: snapshotAgeUnknown ? "snapshot age not known" : "snapshot late" };
   if (!Number.isFinite(ageS) || ageS < 0) return { ok: false, note: "age not known" };
   if (ageS > maxS) return { ok: false, note: `over ${maxS} s` };
   return { ok: true, note: null };

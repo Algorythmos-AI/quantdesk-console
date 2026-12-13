@@ -43,7 +43,8 @@ export function LiveDuration({ s, stamp }: { s: number; stamp: number }) {
 export function LiveHeartbeat({ ageS, maxS, snapshot, stamp }: { ageS: number; maxS: number; snapshot: Freshness; stamp: number }) {
   const more = useAgeS(stamp);
   const age = ageS + more;
-  const v = heartbeatView(age, maxS, isStale(agedBy(snapshot, more)));
+  const aged = agedBy(snapshot, more);
+  const v = heartbeatView(age, maxS, isStale(aged), aged.state === "unknown");
   return (
     <Badge tone={v.ok ? "good" : "bad"}>
       {describeAge(age)}
