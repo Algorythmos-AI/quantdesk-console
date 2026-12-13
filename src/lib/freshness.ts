@@ -84,8 +84,8 @@ export function describeAge(ageS: number | null): string {
  * An engine's heartbeat as the desk states it: good only while it is within execution's limit and the snapshot that
  * carries it is not late. `note` says which of the two failed.
  */
-export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean): { ok: boolean; note: string | null } {
-  if (snapshotLate) return { ok: false, note: "snapshot late" };
+export function heartbeatView(ageS: number, maxS: number, snapshotLate: boolean, snapshotAgeUnknown = false): { ok: boolean; note: string | null } {
+  if (snapshotLate) return { ok: false, note: snapshotAgeUnknown ? "snapshot age not known" : "snapshot late" };
   if (!Number.isFinite(ageS) || ageS < 0) return { ok: false, note: "age not known" };
   if (ageS > maxS) return { ok: false, note: `over ${maxS} s` };
   return { ok: true, note: null };

@@ -163,7 +163,7 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2">
-                      <Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} /></Sourced>
+                      <Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} ageUnknown={f.state === "unknown"} /></Sourced>
                     </td>
                   </tr>
                 ))}
@@ -276,7 +276,7 @@ export function LivePositions({ seed }: { seed: Seed }) {
                     <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}</th>
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
-                    <td className="p-2"><Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} /></Sourced></td>
+                    <td className="p-2"><Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} ageUnknown={f.state === "unknown"} /></Sourced></td>
                     <td className="p-2 tabular-nums">{facts.stop === null ? <span className="text-muted-foreground">not among working orders</span> : price(facts.stop)}</td>
                     <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration s={facts.inTradeS} stamp={s.stamp} />}</td>
                     <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>

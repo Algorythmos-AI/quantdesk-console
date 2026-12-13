@@ -8,7 +8,7 @@ import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
-import { freshnessOf, isStale } from "@/lib/freshness";
+import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
 import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
@@ -177,7 +177,7 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
       </p>
       <Budget s={snap} />
       <p className="text-sm">
-        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced>}
+        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
       </p>
 
       {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
@@ -186,7 +186,7 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>
         {s.working_orders.length === 0 ? (
-          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
+          <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={stampNow()}>{stale ? `None known (${staleReason(f)}).` : "None."}</Sourced></p>
         ) : (
           <ScrollBox label={`${label(s.engine)} working orders`}>
             <table className="w-full min-w-[40rem] text-left text-sm">
