@@ -58,6 +58,16 @@ export function elapsedS(seen: Seen, now: Seen): number {
 /** A source whose "off" may no longer hold: late, stopped, or of an age not known (rule 7: never current on a guess). */
 export const isStale = (f: Freshness): boolean => f.state !== "fresh";
 
+/** Why a stale source is stale, in words: late, or of an age that is not known. Never "late" for an age not measured. */
+export function staleReason(f: Freshness, what = "snapshot"): string {
+  return f.state === "unknown" ? `the ${what}'s age is not known` : `the ${what} is late`;
+}
+
+/** The tail added to an answer from a stale source: "but late", or "but age not known". */
+export function butStale(f: Freshness): string {
+  return f.state === "unknown" ? "but age not known" : "but late";
+}
+
 export function describeAge(ageS: number | null): string {
   if (ageS === null) return "not sent";
   if (!Number.isFinite(ageS) || ageS < 0) return "age not known";

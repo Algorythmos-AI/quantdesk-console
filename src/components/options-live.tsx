@@ -12,7 +12,7 @@ import type { Seed } from "@/components/client/live-store";
 import { STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
-import { freshnessOf, isStale, type Freshness } from "@/lib/freshness";
+import { butStale, freshnessOf, isStale, type Freshness } from "@/lib/freshness";
 import { usd } from "@/lib/format";
 import { startOrders, type StartedOrders } from "@/lib/live-read";
 import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
@@ -174,7 +174,7 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
           </Sourced>
         </Fact>
         <Fact term="Entries off (latches, pauses, disarms, health codes)" testId="fact-entries-off">
-          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? "None, but late" : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
+          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
         </Fact>
         {/* Execution works the heartbeat's age out when it builds the snapshot, so the snapshot's own age is added: the age now. */}
         <Fact term="Heartbeat" testId="fact-heartbeat">

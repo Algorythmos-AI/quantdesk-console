@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import type { ApiResult } from "@/lib/api";
 import { MAX_ASK_USD } from "@/lib/capital";
-import { freshnessOf, isStale, MARK_OLD_AFTER_S } from "@/lib/freshness";
+import { freshnessOf, isStale, MARK_OLD_AFTER_S, staleReason } from "@/lib/freshness";
 import { num, price, rMult, usd, words } from "@/lib/format";
 import type { EngineLive } from "@/lib/live-store";
 import { timeline } from "@/lib/now-state";
@@ -122,7 +122,7 @@ export function LiveLadders({ seed }: { seed: Seed }) {
                     </table>
                   </ScrollBox>
                 ) : (
-                  <p className="text-muted-foreground text-sm">No ladder: {isStale(f) ? "the snapshot is late." : "its resting stop is not among the working orders, so its risk is not known."}</p>
+                  <p className="text-muted-foreground text-sm">No ladder: {isStale(f) ? `${staleReason(f)}.` : "its resting stop is not among the working orders, so its risk is not known."}</p>
                 )}
               </div>
             );
@@ -148,7 +148,7 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
       {!snap ? (
         <NotReported what="Positions" why="The api holds no snapshot to read them from now." source={snapshotSource(seed.engine)} />
       ) : snap.positions.length === 0 ? (
-        <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={s.stamp}>{stale ? "None known (the snapshot is late)." : "None."}</Sourced></p>
+        <p className="text-muted-foreground text-sm"><Sourced f={f} stamp={s.stamp}>{stale ? `None known (${staleReason(f)}).` : "None."}</Sourced></p>
       ) : (
         <Rows late={late}>
           <ScrollBox label={`${name} positions`}>
@@ -262,7 +262,7 @@ export function LivePositions({ seed }: { seed: Seed }) {
       {!snap ? (
         <div className="mt-2"><NotReported what="Positions" why="There is no snapshot to read them from." source={src} /></div>
       ) : snap.positions.length === 0 ? (
-        <p className="text-muted-foreground mt-2 text-sm"><Sourced f={f} stamp={s.stamp}>{stale ? "None known: the snapshot is late." : "Flat: no open contract."}</Sourced></p>
+        <p className="text-muted-foreground mt-2 text-sm"><Sourced f={f} stamp={s.stamp}>{stale ? `None known: ${staleReason(f)}.` : "Flat: no open contract."}</Sourced></p>
       ) : (
         <Rows late={late}>
           <ScrollBox label="Options Clone positions">
