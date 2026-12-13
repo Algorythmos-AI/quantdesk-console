@@ -91,11 +91,13 @@ const sentence = (detail: string | null, more: string) => (detail ? `${detail.re
  * keeps its word and adds "but late" in the warning tone: it may no longer hold. A tile that is already unknown or in
  * dispute is left as it is.
  */
-function lateTile(t: SafetyTile, what: string): SafetyTile {
+function lateTile(t: SafetyTile, what: string, ageUnknown = false): SafetyTile {
   if (t.stale) return t;
   if (t.on === null) return t;
   if (t.on && t.kind !== "arm") return { ...t, stale: true };
-  return { ...t, word: `${t.word}, but late`, tone: "warn", detail: sentence(t.detail, `The ${what} is late: this may no longer hold.`), stale: true };
+  // an age that is not known is guarded as a late one, and said as what it is
+  const [tail, why] = ageUnknown ? ["age not known", `The ${what} carries no age that can be read`] : ["late", `The ${what} is late`];
+  return { ...t, word: `${t.word}, but ${tail}`, tone: "warn", detail: sentence(t.detail, `${why}: this may no longer hold.`), stale: true };
 }
 
 /** A tile read from a control document whose age is not known: its answer is not known to be current. */
@@ -230,7 +232,7 @@ export function safetyView(input: SafetyInput): SafetyView {
     }
     const latched = snap.state.latches.length > 0;
     const t: SafetyTile = { key: `latch-${e}`, kind: "latch", label: `${label(e)} latch`, on: latched, word: latched ? "Latched" : "Clear", tone: latched ? "bad" : "good", detail: latched ? `Codes: ${snap.state.latches.join(", ")}` : null, source: "snapshot", stale: false, conflict: false };
-    tiles.push(stale ? lateTile(t, "snapshot") : t);
+    tiles.push(stale ? lateTile(t, "snapshot", f?.state === "unknown") : t);
   }
 
   // What control says is only as current as the control document itself.

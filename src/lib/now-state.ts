@@ -25,10 +25,11 @@ export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
   const f = freshnessOf({ ageS: snapshot.age_s, stale: snapshot.stale });
   const late = isStale(f);
   // The age itself is on the freshness badge beside this sentence, where the browser keeps it counting.
-  const lateNote = late ? " The snapshot is late, so this may no longer hold." : "";
+  const unknownAge = f.state === "unknown";
+  const lateNote = !late ? "" : unknownAge ? " The snapshot's age is not known, so this may no longer hold." : " The snapshot is late, so this may no longer hold.";
   // Protected needs the flag AND at least one stop id: a flag with no stop to point at is not confirmed.
   const unprotected = s.positions.filter((p) => !p.protected_at_broker || p.stop_order_ids.length === 0);
-  if (late) return { word: "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
+  if (late) return { word: unknownAge ? "Snapshot age not known" : "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
   if (killRoot === true || killEngine === true || s.kill_state > 0) {
     return { word: "Kill switch on", tone: "bad", line: "No new entries until the owner clears it. Exits are still managed." };
   }

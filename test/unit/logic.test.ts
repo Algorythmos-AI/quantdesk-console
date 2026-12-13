@@ -170,4 +170,12 @@ describe("an age that is not known is never read as current (rule 7)", () => {
     for (const ageS of [null, Number.NaN, -5]) expect(isStale(freshnessOf({ ageS }))).toBe(true);
     expect(isStale(freshnessOf({ ageS: 3 }))).toBe(false);
   });
+  it("says the age is not known rather than late", () => {
+    const fx = buildFixtures(NOW);
+    const row = (fx.snapshots.options_clone?.snapshots as SnapshotRow[])[0] as SnapshotRow;
+    const snap: SnapshotRow = { ...row, age_s: Number.NaN, stale: false };
+    const h = hero({ snapshot: snap, killRoot: false, killEngine: false });
+    expect(h.word).toBe("Snapshot age not known");
+    expect(h.line).toContain("age is not known");
+  });
 });
