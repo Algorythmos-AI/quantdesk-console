@@ -19,7 +19,7 @@ const PHASE: Record<PhaseStatus, { word: string; tone: Tone }> = {
 };
 
 export default async function ReadinessPage() {
-  const { doc, source, apiReason } = await readReadinessDoc();
+  const { doc, source, apiReason, readAtMs } = await readReadinessDoc();
   return (
     <>
       <PageTitle title="Readiness" />
@@ -36,7 +36,7 @@ export default async function ReadinessPage() {
         )
       ) : (
         <>
-          <ReadinessSource doc={doc} source={source} apiReason={apiReason} />
+          <ReadinessSource doc={doc} source={source} apiReason={apiReason} readAtMs={readAtMs} />
           {(() => {
             const s = summarise(doc);
             return (
@@ -55,7 +55,7 @@ export default async function ReadinessPage() {
           })()}
           <Card aria-labelledby="phases-h" data-testid="phases">
             <CardTitle id="phases-h">Phases</CardTitle>
-            <ScrollBox label="Phases">
+            <ScrollBox label="Phase table">
               <table className="w-full min-w-[40rem] text-left text-sm">
                 <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Phase</th><th scope="col" className="p-2">State</th><th scope="col" className="p-2">Owner</th><th scope="col" className="p-2">Next action</th><th scope="col" className="p-2">Evidence</th></tr></thead>
                 <tbody>

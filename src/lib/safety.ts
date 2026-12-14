@@ -1,6 +1,7 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/lib/safety-tiles.ts (safetyView, killTile, latchTile, the overall word); changes: the sources are quantdesk-api's control state and per-engine snapshots, kill states 1/2/3 and the arming window replace the file/latch blocks, the two copies of a fact are cross-checked, and an unreadable kill file counts as in force.
 import { agedBy, freshnessOf, isStale, SNAPSHOT_LATE_AFTER_S, type Freshness } from "./freshness";
 import { EXEC_LIMITS } from "./exec-limits";
+import { nyStamp } from "./ny";
 import type { ControlState, KillFile, SnapshotRow } from "./types";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -253,7 +254,7 @@ export function safetyView(input: SafetyInput): SafetyView {
         detail: conflict
           ? "The control state and the engine's snapshot disagree."
           : live && a.record
-            ? `Until ${a.record.expires_at}`
+            ? `Until ${nyStamp(a.record.expires_at)}`
             : a.armed
               ? "The arming window has ended."
               : "Trading is off until the owner arms it.",

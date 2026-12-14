@@ -1,4 +1,4 @@
-import { Sourced } from "@/components/client/ages";
+import { Countdown, Sourced } from "@/components/client/ages";
 import { LivePositionRows } from "@/components/client/live-panels";
 import type { Seed } from "@/components/client/live-store";
 import { ArmLimits } from "@/components/desk-parts";
@@ -17,6 +17,7 @@ import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
 import type { SnapshotRow } from "@/lib/types";
+import { NyTime } from "@/components/ny-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
@@ -110,7 +111,7 @@ function Limits({ d }: { d: Desk }) {
           <div key={a.account_ref} className="mt-2 text-sm" data-testid={`limits-${a.account_ref}`}>
             <p className="flex flex-wrap items-center gap-2 font-medium">
               {a.account_ref}
-              {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <time dateTime={a.record.expires_at}>{a.record.expires_at}</time></span></> : armWord("Not armed", "neutral")}
+              {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <NyTime iso={a.record.expires_at} />, <Countdown iso={a.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></span></> : armWord("Not armed", "neutral")}
             </p>
             {armNote ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{armNote}</p> : null}
             {a.record ? (

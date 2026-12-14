@@ -56,7 +56,7 @@ export default async function OperationsPage() {
           <>
             <p className="mt-1 text-sm">Chain over this window: <Badge tone={audit.data.window_ok ? "good" : "bad"}>{audit.data.window_ok ? "Intact" : "Broken"}</Badge> · head entry {audit.data.head.seq}</p>
             <Skipped n={audit.data.skipped} />
-            <ScrollBox label="Control audit log">
+            <ScrollBox label="Control audit log entries">
               <table className="w-full min-w-[34rem] text-left text-sm">
                 <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Entry</th><th scope="col" className="p-2">Time (New York)</th><th scope="col" className="p-2">Action</th><th scope="col" className="p-2">By</th><th scope="col" className="p-2">Scope</th></tr></thead>
                 <tbody>

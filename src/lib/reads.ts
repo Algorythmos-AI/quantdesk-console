@@ -353,13 +353,16 @@ export interface ReadinessRead {
   source: "api" | "committed";
   /** Why the api's copy was not used, when that was a failure and not "the api holds no checklist yet". */
   apiReason: string | null;
+  /** The console's clock when the read answered: what the checklist's own date is measured against. */
+  readAtMs: number;
 }
 export async function readReadinessDoc(): Promise<ReadinessRead> {
   const r = await read("/readiness", undefined, parseReadiness);
-  if (r.ok) return { doc: r.data, source: "api", apiReason: null };
+  const readAtMs = Date.now();
+  if (r.ok) return { doc: r.data, source: "api", apiReason: null, readAtMs };
   if (r.reason === "not_found") {
-    if (r.code === NO_READINESS_CODE) return { doc: COMMITTED_READINESS, source: "committed", apiReason: null };
-    return { doc: null, source: "api", apiReason: r.reason };
+    if (r.code === NO_READINESS_CODE) return { doc: COMMITTED_READINESS, source: "committed", apiReason: null, readAtMs };
+    return { doc: null, source: "api", apiReason: r.reason, readAtMs };
   }
-  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason };
+  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason, readAtMs };
 }

@@ -8,6 +8,7 @@ import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlL
 import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
+import { nyStamp } from "@/lib/ny";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -452,7 +453,7 @@ function ArmReview({ body }: { body: ArmBody }) {
         <li>Most lost in a week: {usd(body.per_week_max_loss_usd)}</li>
         <li>Most gross exposure: {usd(body.max_gross_usd)}</li>
         <li>Most positions: {body.max_positions}</li>
-        <li>Ends about {body.expires_at} (counted from the moment you confirm)</li>
+        <li>Ends about <time dateTime={body.expires_at} title={body.expires_at}>{nyStamp(body.expires_at)}</time> (counted from the moment you confirm)</li>
       </ul>
     </div>
   );
