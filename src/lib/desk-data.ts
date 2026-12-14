@@ -29,7 +29,9 @@ export function marketAt(cal: Calendar | null, ms: number): "open" | "closed" | 
   if (!cal) return null;
   const row = cal.days.find((d) => d.date === nyDate(ms));
   if (!row) return null;
-  if (row.open === null || row.close === null) return "closed";
+  // No session at all is closed; one time without the other is not a day that can be read.
+  if (row.open === null && row.close === null) return "closed";
+  if (row.open === null || row.close === null) return null;
   const open = Date.parse(row.open);
   const close = Date.parse(row.close);
   if (!Number.isFinite(open) || !Number.isFinite(close)) return null;

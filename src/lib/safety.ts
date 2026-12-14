@@ -120,7 +120,7 @@ export function killReading(f: KillFile | null, snapKill: number | null, heartbe
 export function heldWhy(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
   if (r.cause === "no_heartbeat") {
     const since = r.heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(r.heartbeatS)} s when the snapshot was made`;
-    return `${since}, so execution holds its new entries. No kill is set, so clearing one changes nothing: the hold lifts when the heartbeats resume.`;
+    return `${since}, so execution holds its new entries. No kill is set, so clearing one changes nothing: the hold lifts when the heartbeats resume, unless a market halt holds it too.`;
   }
   return "Execution holds new entries with no kill set: a market halt, a halt check it could not read, or a kill cleared after this snapshot was made.";
 }

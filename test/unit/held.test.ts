@@ -81,6 +81,7 @@ describe("the held tile and the panel's word", () => {
     expect(t).toMatchObject({ on: false, held: true, word: "Entries held", tone: "warn", conflict: false });
     expect(t.detail).toContain("No heartbeat from Options Clone since execution started");
     expect(t.detail).toContain("clearing one changes nothing");
+    expect(t.detail).toContain("unless a market halt holds it too");
     expect(v).toMatchObject({ onCount: 0, unknownCount: 0, heldCount: 1, heldUrgent: true, overall: "held" });
   });
   it("names the heartbeat's age when there was one, and the other causes when it is current", () => {
@@ -180,5 +181,7 @@ describe("the market's state from the calendar", () => {
     expect(marketAt(null, NOW.getTime())).toBeNull();
     expect(marketAt(cal("2026-12-01T09:30:00-05:00", "2026-12-01T16:00:00-05:00"), Date.parse("2026-12-03T15:00:00Z"))).toBeNull();
     expect(marketAt(cal("not a time", "2026-12-01T16:00:00-05:00"), NOW.getTime())).toBeNull();
+    expect(marketAt(cal("2026-12-01T09:30:00-05:00", null), NOW.getTime())).toBeNull();
+    expect(marketAt(cal(null, "2026-12-01T16:00:00-05:00"), NOW.getTime())).toBeNull();
   });
 });
