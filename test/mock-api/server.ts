@@ -143,7 +143,7 @@ function view(): Fixtures {
     const row = (v as { snapshots: Record<string, unknown>[] }).snapshots[0]!;
     // "aging": a snapshot three seconds short of its 30 s limit and not flagged stale, the same on every read, so
     // only the browser's own count can take it past the limit.
-    const age = scenario === "stale" ? 200 : scenario === "aging" ? 27 : 3;
+    const age = scenario === "stale" ? 200 : scenario === "aging" ? 72 : 3;
     row.as_of = iso(now - age * 1000);
     row.age_s = age;
     row.stale = scenario === "stale";

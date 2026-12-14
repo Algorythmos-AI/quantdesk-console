@@ -40,14 +40,14 @@ export function LiveDuration({ s, stamp }: { s: number; stamp: number }) {
 }
 
 /** An engine's heartbeat: good only while it is within `maxS` and its snapshot is not late, judged on every tick. */
-export function LiveHeartbeat({ ageS, maxS, snapshot, stamp }: { ageS: number; maxS: number; snapshot: Freshness; stamp: number }) {
-  const more = useAgeS(stamp);
-  const age = ageS + more;
-  const aged = agedBy(snapshot, more);
-  const v = heartbeatView(age, maxS, isStale(aged), aged.state === "unknown");
+export function LiveHeartbeat({ atSnapshotS, maxS, snapshot, stamp }: { atSnapshotS: number; maxS: number; snapshot: Freshness; stamp: number }) {
+  // Judged as execution judged it when it made the snapshot; the time since is the snapshot's own age, and a late
+  // snapshot makes the heartbeat not current. Adding the two would call a healthy engine silent half of every cycle.
+  const aged = agedBy(snapshot, useAgeS(stamp));
+  const v = heartbeatView(atSnapshotS, maxS, isStale(aged), aged.state === "unknown");
   return (
     <Badge tone={v.ok ? "good" : "bad"}>
-      {describeAge(age)}
+      {Number.isFinite(atSnapshotS) && atSnapshotS >= 0 ? `${Math.round(atSnapshotS)} s old when the snapshot was made` : "age not known"}
       {v.note ? `, ${v.note}` : ""}
     </Badge>
   );
@@ -58,10 +58,12 @@ export function LiveHeartbeat({ ageS, maxS, snapshot, stamp }: { ageS: number; m
  * as it is. Once the snapshot is late or the quote behind the mark is older than the limit, it is dimmed and labelled
  * "old mark", so it is not read as a current number.
  */
-export function MarkFigure({ markAgeS, snapshot, showAge, stamp, children }: { markAgeS: number | null; snapshot: Freshness; showAge?: boolean; stamp: number; children: ReactNode }) {
+export function MarkFigure({ markAgeS, snapshot, rowsLate = false, showAge, stamp, children }: { markAgeS: number | null; snapshot: Freshness; rowsLate?: boolean; showAge?: boolean; stamp: number; children: ReactNode }) {
   const more = useAgeS(stamp);
   const age = markAgeS === null ? null : markAgeS + more;
-  const state = markAge({ markAgeS: age, snapshotLate: isStale(agedBy(snapshot, more)) });
+  // Rows that may be behind (the stream is silent, the browser offline, a read failed): a newer price could be waiting,
+  // so the mark is not drawn as current whatever its age.
+  const state = markAge({ markAgeS: age, snapshotLate: rowsLate || isStale(agedBy(snapshot, more)) });
   return (
     <span data-mark={state}>
       <span className={state === "current" ? undefined : "text-muted-foreground"}>{children}</span>

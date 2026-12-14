@@ -281,10 +281,10 @@ export function LivePositions({ seed }: { seed: Seed }) {
                     <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration s={facts.inTradeS} stamp={s.stamp} />}</td>
                     <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>
                     <td className="p-2 tabular-nums" data-testid="mark">
-                      {!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} showAge stamp={s.stamp}>{price(facts.mark)}</MarkFigure>}
+                      {!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} showAge stamp={s.stamp}>{price(facts.mark)}</MarkFigure>}
                     </td>
-                    <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={s.stamp}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
-                    <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={s.stamp}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
+                    <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} stamp={s.stamp}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
+                    <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} stamp={s.stamp}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -293,7 +293,7 @@ export function LivePositions({ seed }: { seed: Seed }) {
         </Rows>
       )}
       <p className="text-muted-foreground mt-2 text-xs">
-        Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, or one older than {MARK_OLD_AFTER_S} s, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
+        Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, one older than {MARK_OLD_AFTER_S} s, or one shown while live updates are not arriving, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
       </p>
       {snap ? <LiveNote stamp={s.stamp} late={late} quiet={quiet} what="Positions" /> : null}
     </Card>

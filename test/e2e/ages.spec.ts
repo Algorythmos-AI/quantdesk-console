@@ -31,7 +31,7 @@ test.describe("ages count in the browser", () => {
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await mark(page);
     await expect(badge).toHaveAttribute("data-fresh", "late", { timeout: 9000 });
-    await expect(badge).toContainText(/Late · 3\d s ago/);
+    await expect(badge).toContainText("Late · 1 min ago");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
     await expect(page.getByTestId("tile-latch-options_clone")).toContainText("Clear, but late");
     // The sentence beside the badge was true of the snapshot when it was drawn: it is dimmed and marked, not left as it was.
