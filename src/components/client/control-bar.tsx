@@ -313,6 +313,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                   <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.clearCode} onChange={set("clearCode")} required />
                 </label>
                 <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
+                <p className="text-muted-foreground text-sm" data-testid="clear-held-note">An engine shown as &ldquo;Entries held&rdquo; has no kill to clear: execution holds it by itself, and clearing changes nothing. It lifts when the engine&apos;s heartbeats resume or the market halt ends.</p>
               </>
             ) : null}
             {pending.kind === "close_delivery" ? (

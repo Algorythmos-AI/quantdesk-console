@@ -1,8 +1,9 @@
 import "server-only";
-import { readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
+import { readCalendar, readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
+import { nyDate } from "./ny";
 import type { ApiResult } from "./api";
 import { KNOWN_ENGINES } from "./engines";
-import type { ControlState, Counted, HealthView, SnapshotRow } from "./types";
+import type { Calendar, ControlState, Counted, HealthView, SnapshotRow } from "./types";
 
 export { KNOWN_ENGINES };
 
@@ -16,17 +17,38 @@ export interface Desk {
   engines: string[];
   snapshots: Record<string, ApiResult<Counted<SnapshotRow>>>;
   health: ApiResult<HealthView>;
+  /** Whether the market is open at `now` by the session calendar; null when the calendar could not be read. */
+  market: "open" | "closed" | null;
+}
+
+/**
+ * Open or closed at `ms` by the calendar's row for that New York day. A day with no row, or a time that cannot be read,
+ * is not known: null, never a guess.
+ */
+export function marketAt(cal: Calendar | null, ms: number): "open" | "closed" | null {
+  if (!cal) return null;
+  const row = cal.days.find((d) => d.date === nyDate(ms));
+  if (!row) return null;
+  // No session at all is closed; one time without the other is not a day that can be read.
+  if (row.open === null && row.close === null) return "closed";
+  if (row.open === null || row.close === null) return null;
+  const open = Date.parse(row.open);
+  const close = Date.parse(row.close);
+  if (!Number.isFinite(open) || !Number.isFinite(close)) return null;
+  return ms >= open && ms < close ? "open" : "closed";
 }
 
 export async function loadDesk(): Promise<Desk> {
   const startedAt = Date.now();
-  const [control, health] = await Promise.all([readControlState(), readHealth()]);
+  const today = nyDate(startedAt);
+  const [control, health, calendar] = await Promise.all([readControlState(), readHealth(), readCalendar(today, today)]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
   const snapshotsStartedAt = Date.now();
   const snaps = await Promise.all(engines.map((e) => readSnapshot(e)));
   const snapshots: Desk["snapshots"] = {};
   engines.forEach((e, i) => (snapshots[e] = snaps[i]!));
-  return { startedAt, snapshotsStartedAt, now: new Date(), control, engines, snapshots, health };
+  const now = new Date();
+  return { startedAt, snapshotsStartedAt, now, control, engines, snapshots, health, market: marketAt(calendar.ok ? calendar.data : null, now.getTime()) };
 }
 
 export { failureWords } from "./failure-words";

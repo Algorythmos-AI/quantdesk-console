@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -185,6 +185,14 @@ function view(): Fixtures {
       row.state.kill_state = merged ?? 0;
       row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed; // execution follows the arming it reads
     }
+  }
+  // "held": execution's own hold on the clone, with no kill file. The clone is parked, so it has never sent a
+  // heartbeat, and execution reports kill state 1 for it by itself. Set after the kill mirroring above, which would
+  // otherwise put the snapshot back to the control state's 0.
+  if (scenario === "held") {
+    const st = (f.snapshots.options_clone as { snapshots: { state: { kill_state: number; slo: { heartbeat_age_s: number | null } } }[] }).snapshots[0]!.state;
+    st.kill_state = 1;
+    st.slo.heartbeat_age_s = null;
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };

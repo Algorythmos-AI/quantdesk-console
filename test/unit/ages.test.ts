@@ -83,7 +83,7 @@ describe("figures that rest on a mark", () => {
 describe("the now-state sentence", () => {
   it("carries no age of its own when the snapshot is late: the badge beside it counts", () => {
     const row = structuredClone((fx.snapshots.options_clone as { snapshots: SnapshotRow[] }).snapshots[0]!);
-    const h = hero({ snapshot: { ...row, stale: true, age_s: 100 }, killRoot: false, killEngine: false });
+    const h = hero({ snapshot: { ...row, stale: true, age_s: 100 }, kill: { state: null, unreadable: false } });
     expect(h.word).toBe("Snapshot late");
     expect(h.line).toContain("The snapshot is late");
     expect(h.line).not.toMatch(/\d+ (s|min) ago/);
@@ -190,10 +190,12 @@ describe("a stale snapshot is not a witness against a kill that is on", () => {
     });
   const view = (ageS: number, stale = false) => safetyView(input({ control: killOn(), snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snapOff(ageS, stale) } }));
 
-  it("a fresh snapshot that says off puts the kill in dispute", () => {
+  it("a fresh snapshot that says off leaves the kill on, flagged as not yet confirmed by execution", () => {
     const v = view(3);
-    expect(tile(v, "kill-options_clone")).toMatchObject({ on: null, word: "In dispute", conflict: true });
-    expect(v.overall).toBe("unknown");
+    expect(tile(v, "kill-options_clone")).toMatchObject({ on: true, word: "On, state 1", tone: "bad", conflict: true });
+    expect(tile(v, "kill-options_clone").detail).toContain("Not yet confirmed by execution");
+    expect(v.overall).toBe("on");
+    expect(v.onCount).toBe(1);
   });
   it("a late snapshot that says off does not: the kill reads on, and the panel says a switch is on", () => {
     for (const v of [view(SNAPSHOT_LATE_AFTER_S + 5), view(3, true), view(SNAPSHOT_LATE_AFTER_S * 3 + 1)]) {
@@ -202,10 +204,10 @@ describe("a stale snapshot is not a witness against a kill that is on", () => {
       expect(v.onCount).toBe(1);
     }
   });
-  it("a snapshot that goes late in the browser stops disputing the kill there", () => {
+  it("a snapshot that goes late in the browser stops flagging the kill as unconfirmed there", () => {
     const drawn = view(SNAPSHOT_LATE_AFTER_S - 3);
-    expect(drawn.overall).toBe("unknown");
-    expect(ageSafetyView(drawn, 2).overall).toBe("unknown");
+    expect(drawn.overall).toBe("on");
+    expect(tile(ageSafetyView(drawn, 2), "kill-options_clone").conflict).toBe(true);
     const later = ageSafetyView(drawn, 5);
     expect(tile(later, "kill-options_clone")).toMatchObject({ on: true, word: "On, state 1", conflict: false });
     expect(later.overall).toBe("on");
@@ -214,14 +216,14 @@ describe("a stale snapshot is not a witness against a kill that is on", () => {
     expect(tile(muchLater, "kill-options_clone")).toMatchObject({ on: true, stale: true });
     expect(muchLater.overall).toBe("on");
   });
-  it("a late snapshot that says on, against a control state that says off, is still a dispute: off is not vouched for", () => {
+  it("a late snapshot that says 2, against a control state that says off, is still a dispute: off is not vouched for", () => {
     const v = safetyView(
       input({
         snapshots: {
           gap_hunter: snap("gap_hunter"),
           options_clone: snap("options_clone", (r) => {
             r.age_s = SNAPSHOT_LATE_AFTER_S + 5;
-            r.state.kill_state = 1;
+            r.state.kill_state = 2;
           }),
         },
       }),

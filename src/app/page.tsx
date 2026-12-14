@@ -10,6 +10,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf } from "@/lib/freshness";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { hero } from "@/lib/now-state";
+import { killFileOf } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
 import { serviceSource, sourceWords } from "@/lib/sources";
@@ -54,12 +55,7 @@ export default async function TodayPage() {
 function FirstEngine({ d }: { d: Desk }) {
   const r = d.snapshots[FIRST];
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
-  const ef = d.control.ok ? d.control.data.kill.engines[FIRST] : undefined;
-  const h = hero({
-    snapshot: snap,
-    killRoot: d.control.ok ? d.control.data.kill.root.state !== null || d.control.data.kill.root.unreadable : null,
-    killEngine: ef ? ef.state !== null || ef.unreadable : null,
-  });
+  const h = hero({ snapshot: snap, kill: killFileOf(d.control.ok ? d.control.data : null, FIRST), market: d.market });
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">

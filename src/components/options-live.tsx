@@ -21,7 +21,7 @@ import { nyDate } from "@/lib/ny";
 import { EXPIRY_RULES, occExpiry } from "@/lib/options-day";
 import { readDecisions, readReports, type OrdersList } from "@/lib/reads";
 import type { ApiResult } from "@/lib/api";
-import type { SafetyView } from "@/lib/safety";
+import { killFileOf, type SafetyView } from "@/lib/safety";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
@@ -141,10 +141,7 @@ export async function OptionsLive() {
 function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   const { d, snap, f, stale } = day;
   const r = d.snapshots[ENGINE];
-  const ef = d.control.ok ? d.control.data.kill.engines[ENGINE] : undefined;
-  const killRoot = d.control.ok ? d.control.data.kill.root.state !== null || d.control.data.kill.root.unreadable : null;
-  const killEngine = ef ? ef.state !== null || ef.unreadable : null;
-  const h = hero({ snapshot: snap, killRoot, killEngine });
+  const h = hero({ snapshot: snap, kill: killFileOf(d.control.ok ? d.control.data : null, ENGINE), market: d.market });
   const offCodes = snap ? [...new Set([...snap.state.latches, ...(snap.state.entries_off_codes ?? []), ...(snap.state.disarmed_codes ?? []), ...snap.state.health.codes])] : [];
   // Arming and kill come from the safety tiles: the same words, and the same "in dispute" when control and the snapshot disagree.
   const armTile = view.tiles.find((t) => t.kind === "arm" && (snap ? t.key === `arm-${snap.account_ref}` : true));
@@ -178,7 +175,7 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
         </Fact>
         {/* Execution works the heartbeat's age out when it builds the snapshot, so the snapshot's own age is added: the age now. */}
         <Fact term="Heartbeat" testId="fact-heartbeat">
-          {!snap || snap.state.slo.heartbeat_age_s === null ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : <LiveHeartbeat ageS={snap.state.slo.heartbeat_age_s + Math.round(snap.age_s)} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
+          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.slo.heartbeat_age_s === null ? <Sourced f={f} stamp={stamp}><Badge tone="warn">None since execution started</Badge></Sourced> : <LiveHeartbeat ageS={snap.state.slo.heartbeat_age_s + Math.round(snap.age_s)} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
         </Fact>
       </dl>
       <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>

@@ -54,10 +54,13 @@ describe("safety tiles", () => {
     expect(tile(v, "latch-gap_hunter").detail).toContain("DAY_LOSS");
     expect(v.overall).toBe("on");
   });
-  it("is in dispute, not clear, when control and the snapshot disagree", () => {
-    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.kill_state = 1)), options_clone: snap("options_clone") } }));
-    expect(tile(v, "kill-gap_hunter")).toMatchObject({ on: null, word: "In dispute", conflict: true });
-    expect(v.overall).toBe("unknown");
+  it("is in dispute, not clear, when the snapshot reports a kill above execution's own hold and control shows none", () => {
+    for (const k of [2, 3] as const) {
+      const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.kill_state = k)), options_clone: snap("options_clone") } }));
+      expect(tile(v, "kill-gap_hunter")).toMatchObject({ on: null, word: "In dispute", conflict: true });
+      expect(tile(v, "kill-gap_hunter").detail).toContain(`kill state ${k}`);
+      expect(v.overall).toBe("unknown");
+    }
     const armed = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone") } }));
     expect(tile(armed, "arm-live-main").word).toBe("In dispute");
   });

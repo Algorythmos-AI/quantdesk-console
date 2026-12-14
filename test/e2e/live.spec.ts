@@ -53,12 +53,14 @@ function watchReads(page: Page) {
 }
 
 // What one draw of each page asks of the api. A change here is a change of what a page reads: make it on purpose.
+// Every page that reads the desk reads today's calendar with it: whether the market is open sets the tone of a hold.
 const PINNED_READS: Record<string, Record<string, number>> = {
-  "/": { "/control/state": 1, "/deliveries": 1, "/health": 1, "/readiness": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
-  "/live": { "/control/state": 1, "/deliveries": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/deliveries": 1, "/health": 1, "/readiness": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/live": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/deliveries": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   "/options": {
     "/api/edition/…?kind=options": 1,
     "/api/focus": 1,
+    "/calendar?from=…&to=…": 1,
     "/control/state": 1,
     "/decisions?day=…&engine=options_clone": 1,
     "/health": 1,
@@ -67,8 +69,8 @@ const PINNED_READS: Record<string, Record<string, number>> = {
     "/snapshot/options_clone": 1,
     "/tca?engine=options_clone&limit=30": 1,
   },
-  "/gap-hunter": { "/control/state": 1, "/health": 1, "/orders?engine=gap_hunter&limit=500": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
-  "/calendar": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/gap-hunter": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/health": 1, "/orders?engine=gap_hunter&limit=500": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/calendar": { "/calendar?from=…&to=…": 2, "/control/state": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   // Pages with no switch of their own: the control state is read for the armed and kill line at the top of the frame.
   "/trades": { "/control/state": 1, "/trades?limit=500&since=…": 1 },
   "/engineering": { "/control/state": 1 },
