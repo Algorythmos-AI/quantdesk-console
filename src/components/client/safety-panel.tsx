@@ -6,11 +6,13 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
 import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 
-const OVERALL: Record<SafetyView["overall"] | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
+const OVERALL: Record<SafetyView["overall"] | "held_idle" | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
   rereading: { tone: "warn", word: "Being read again", line: "What is shown is the last answer, from before this page was opened. It is not an all-clear until the new answer is in." },
   on: { tone: "bad", word: "A switch is on", line: "At least one kill or latch is in force." },
   unknown: { tone: "warn", word: "Not known", line: "At least one source is missing or in dispute. This is not an all-clear." },
-  stale: { tone: "warn", word: "A source is late", line: "Every switch reads off, but a source is late, so it may no longer hold." },
+  stale: { tone: "warn", word: "A source is late", line: "No switch reads on, but a source is late, so this may no longer hold." },
+  held: { tone: "warn", word: "Entries held", line: "Execution holds new entries on an armed account while the market is open, or not known to be closed. No kill is set: each held engine's tile says why." },
+  held_idle: { tone: "neutral", word: "Held, not trading", line: "Execution holds new entries, but the account is not armed or the market is closed, so no trade is missed. No kill is set." },
   clear: { tone: "good", word: "All clear", line: "Every switch reads off from a fresh source." },
   not_current: { tone: "warn", word: "Not current", line: "This page has stopped refreshing, so none of it can be trusted as the present state. Reload it." },
 };
@@ -83,7 +85,8 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
   const stalled = age > NOT_CURRENT_AFTER_S;
   // A switch that is on, or a state already unknown, is shown as it is. Anything that vouches for the desk is not
   // repeated from an earlier draw or from a page that has stopped being redrawn.
-  const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : view.overall;
+  const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
+  const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
   const o = OVERALL[overall];
   return (
     <div data-testid="safety-panel" data-overall={overall}>

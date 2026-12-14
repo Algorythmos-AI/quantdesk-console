@@ -1,5 +1,6 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/lib/safety-tiles.ts (safetyView, killTile, latchTile, the overall word); changes: the sources are quantdesk-api's control state and per-engine snapshots, kill states 1/2/3 and the arming window replace the file/latch blocks, the two copies of a fact are cross-checked, and an unreadable kill file counts as in force.
 import { agedBy, freshnessOf, isStale, SNAPSHOT_LATE_AFTER_S, type Freshness } from "./freshness";
+import { EXEC_LIMITS } from "./exec-limits";
 import type { ControlState, KillFile, SnapshotRow } from "./types";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -20,6 +21,11 @@ export interface SafetyTile {
   stale: boolean;
   /** Control and the snapshot say different things about this switch. */
   conflict: boolean;
+  /**
+   * Execution holds this engine's new entries by itself, with no kill set (`on` is false: no switch is on). It is never
+   * an all-clear. The tile rests on two sources: the control state (no kill file) and the snapshot (the hold).
+   */
+  held?: boolean;
   /**
    * For a kill in dispute where the control state says on: the tile to show once the snapshot that disputes it is
    * late. A late snapshot's "off" is an old answer, so it no longer disputes a kill the control state holds on.
@@ -42,8 +48,14 @@ export interface SafetyView {
   sources: SourceStamp[];
   onCount: number;
   unknownCount: number;
-  /** The panel's one word: any kill or latch on; else any not sent or in dispute; else any source late; else all clear. */
-  overall: "on" | "unknown" | "stale" | "clear";
+  heldCount: number;
+  /** A hold on an armed account while the market is open, or not known to be closed: it is missing trades. */
+  heldUrgent: boolean;
+  /**
+   * The panel's one word: any kill or latch on; else any not sent or in dispute; else any source late; else entries
+   * held by execution; else all clear.
+   */
+  overall: "on" | "unknown" | "stale" | "held" | "clear";
 }
 
 /** A failed read; `missing` is the api's own "none sent yet" answer (e.g. NO_SNAPSHOT), which is not a failure. */
@@ -56,12 +68,61 @@ export interface SafetyInput {
   /** The engines to show when control cannot say. */
   engines: string[];
   now: Date;
+  /** Whether the market is open now, by the session calendar; null when the calendar could not be read (taken as open). */
+  market?: "open" | "closed" | null;
 }
 
 const KILL_WORDS: Record<number, string> = { 1: "No entries", 2: "Cancelling orders", 3: "Flattening" };
 
 function inForce(f: KillFile): boolean {
   return f.unreadable || (f.state !== null && f.state > 0);
+}
+
+/**
+ * The kill file that covers one engine: the api's per-engine reading, which already takes the larger of the root and
+ * the engine file; the root alone for an engine the control state does not list. Null when control could not be read.
+ */
+export function killFileOf(c: ControlState | null, engine: string): KillFile | null {
+  if (!c) return null;
+  return c.kill.engines[engine] ?? c.kill.root;
+}
+
+/**
+ * What one engine's kill is, from the control state's file and the engine's newest snapshot.
+ *
+ * Execution reports kill state 1 for an engine by itself, with no kill file, when the engine's heartbeat is older than
+ * EXEC_LIMITS.heartbeatMaxS or never came, or when the market-wide halt is on or its check could not be read. That is a hold,
+ * not an owner's kill: clearing a kill does not lift it. Execution never raises itself above 1, so a snapshot at 2 or
+ * 3 with no file is a real dispute. A kill on file that a fresh snapshot shows as 0 is counted as on: it may have been
+ * set after that snapshot was made, and the control state carries no time to tell (the tile says so).
+ */
+export type KillReading =
+  | { kind: "unknown" }
+  | { kind: "off" }
+  | { kind: "on"; state: number; unreadable: boolean; unconfirmed: boolean }
+  | { kind: "held"; cause: "no_heartbeat"; heartbeatS: number | null }
+  | { kind: "held"; cause: "other" }
+  | { kind: "dispute"; snapKill: number };
+
+export function killReading(f: KillFile | null, snapKill: number | null, heartbeatS: number | null, snapLate: boolean): KillReading {
+  if (f === null) return { kind: "unknown" };
+  if (inForce(f)) {
+    const state = f.unreadable ? 1 : (f.state ?? 1);
+    return { kind: "on", state, unreadable: f.unreadable, unconfirmed: snapKill === 0 && !snapLate };
+  }
+  if (snapKill === null || snapKill <= 0) return { kind: "off" };
+  if (snapKill > 1) return { kind: "dispute", snapKill };
+  if (heartbeatS === null || !Number.isFinite(heartbeatS) || heartbeatS > EXEC_LIMITS.heartbeatMaxS) return { kind: "held", cause: "no_heartbeat", heartbeatS: heartbeatS !== null && Number.isFinite(heartbeatS) ? heartbeatS : null };
+  return { kind: "held", cause: "other" };
+}
+
+/** Why execution holds an engine's entries, in one sentence. */
+export function heldWhy(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
+  if (r.cause === "no_heartbeat") {
+    const since = r.heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(r.heartbeatS)} s when the snapshot was made`;
+    return `${since}, so execution holds its new entries. No kill is set, so clearing one changes nothing: the hold lifts when the heartbeats resume.`;
+  }
+  return "Execution holds new entries with no kill set: a market halt, a halt check it could not read, or a kill cleared after this snapshot was made.";
 }
 
 /**
@@ -95,6 +156,7 @@ function lateTile(t: SafetyTile, what: string, ageUnknown = false): SafetyTile {
   if (t.stale) return t;
   if (t.on === null) return t;
   if (t.on && t.kind !== "arm") return { ...t, stale: true };
+  if (t.held) return { ...t, word: "Entries held, but late", tone: "warn", detail: sentence(t.detail, "The snapshot or the control state is late: this may no longer hold."), stale: true };
   // an age that is not known is guarded as a late one, and said as what it is
   const [tail, why] = ageUnknown ? ["age not known", `The ${what} carries no age that can be read`] : ["late", `The ${what} is late`];
   return { ...t, word: `${t.word}, but ${tail}`, tone: "warn", detail: sentence(t.detail, `${why}: this may no longer hold.`), stale: true };
@@ -107,44 +169,51 @@ function undatedTile(t: SafetyTile): SafetyTile {
   return { ...t, on: null, word: `${t.word}, age unknown`, tone: "warn", detail: sentence(t.detail, "The control state carries no usable time, so it is not known how old this is."), stale: true };
 }
 
-const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^latch-/, "")}`);
+const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^(latch|kill)-/, "")}`);
+/** Every source a tile rests on: a held tile goes late when either its snapshot or the control state does. */
+const sourceKeysOf = (t: SafetyTile): string[] => (t.held ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
 
-function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "overall"> {
+function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "overall"> {
   const onCount = tiles.filter((t) => t.kind !== "arm" && t.on === true).length;
   const unknownCount = tiles.filter((t) => t.on === null).length;
+  const heldTiles = tiles.filter((t) => t.held && t.on === false);
+  const heldUrgent = heldTiles.some((t) => t.tone === "warn");
   const anyStale = sources.some((s) => s.stale) || tiles.some((t) => t.stale);
   const notKnown = unknownCount > 0 || sources.some((s) => s.state !== "read" || s.fresh?.state === "unknown");
-  return { onCount, unknownCount, overall: onCount > 0 ? "on" : notKnown ? "unknown" : anyStale ? "stale" : "clear" };
+  const overall = onCount > 0 ? "on" : notKnown ? "unknown" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
+  return { onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
 }
 
 /**
- * One kill switch. The control state is the source; a fresh snapshot that says otherwise puts the tile in dispute. A
- * late snapshot is not a witness against a kill that is on (`snapLate`): its "off" is from before, and "a switch is
- * on" must win. A late snapshot that says on while the control state says off still disputes it: off is never
- * vouched for over a doubt.
+ * One engine's kill switch (or the root, with no snapshot), drawn from `killReading`. A late snapshot is not a witness
+ * against a kill that is on: its "off" is from before, and "a switch is on" must win. A late snapshot that says 2 or 3
+ * while the control state says off still disputes it: off is never vouched for over a doubt. Execution's own hold is
+ * neither on nor off: it is "Entries held", amber while it costs trades (`urgent`), calm otherwise.
  */
-function killTile(key: string, label: string, f: KillFile | null, snapKill: number | null, snapLate = false): SafetyTile {
-  if (f === null) {
-    return { key, kind: "kill", label, on: null, word: "Unknown", tone: "warn", detail: "The control state could not be read, so this kill is not known.", source: "control", stale: false, conflict: false };
+function killTile(key: string, label: string, r: KillReading, snapF: Freshness | null, urgent: boolean): SafetyTile {
+  const base = { key, kind: "kill" as const, label, source: "control" as const, stale: false, conflict: false };
+  switch (r.kind) {
+    case "unknown":
+      return { ...base, on: null, word: "Unknown", tone: "warn", detail: "The control state could not be read, so this kill is not known." };
+    case "off":
+      return { ...base, on: false, word: "Off", tone: "good", detail: null };
+    case "on": {
+      const held: SafetyTile = { ...base, on: true, word: `On, state ${r.state}`, tone: "bad", detail: r.unreadable ? "The kill file could not be read: treated as on (no entries)." : `${KILL_WORDS[r.state] ?? "In force"}; exits are still managed.` };
+      if (!r.unconfirmed) return held;
+      return {
+        ...held,
+        conflict: true,
+        detail: sentence(held.detail, "Not yet confirmed by execution: its newest snapshot shows no kill. A kill set since then shows in the next one; if that one still shows none, execution has not applied it."),
+        whenSnapshotLate: held,
+      };
+    }
+    case "dispute":
+      return { ...base, on: null, word: "In dispute", tone: "warn", detail: `The engine's snapshot reports kill state ${r.snapKill}, but the control state shows no kill. Execution never raises its own hold above 1.`, conflict: true };
+    case "held": {
+      const t: SafetyTile = { ...base, source: "snapshot", on: false, held: true, word: "Entries held", tone: urgent ? "warn" : "neutral", detail: heldWhy(r, label.replace(/ kill$/, "")) };
+      return snapF && isStale(snapF) ? lateTile(t, "snapshot", snapF.state === "unknown") : t;
+    }
   }
-  const on = inForce(f);
-  const state = f.unreadable ? 1 : (f.state ?? 0);
-  const held: SafetyTile = {
-    key,
-    kind: "kill",
-    label,
-    on,
-    word: on ? `On, state ${state}` : "Off",
-    tone: on ? "bad" : "good",
-    detail: on ? (f.unreadable ? "The kill file could not be read: treated as on (no entries)." : `${KILL_WORDS[state] ?? "In force"}; exits are still managed.`) : null,
-    source: "control",
-    stale: false,
-    conflict: false,
-  };
-  const differs = snapKill !== null && (snapKill > 0) !== on;
-  if (!differs || (on && snapLate)) return held;
-  const disputed: SafetyTile = { ...held, on: null, word: "In dispute", tone: "warn", detail: "The control state and the engine's snapshot disagree.", conflict: true };
-  return on ? { ...disputed, whenSnapshotLate: held } : disputed;
 }
 
 export function safetyView(input: SafetyInput): SafetyView {
@@ -164,6 +233,8 @@ export function safetyView(input: SafetyInput): SafetyView {
     return r && r.ok && r.data.rows.length > 0 ? r.data.rows[0]! : null;
   };
 
+  // Accounts that are armed, or in dispute about it (counted as armed): a hold there costs trades.
+  const armedAccounts = new Set<string>();
   // Arming, per account.
   if (c) {
     for (const a of c.arms) {
@@ -171,6 +242,7 @@ export function safetyView(input: SafetyInput): SafetyView {
       const live = a.armed && Number.isFinite(expires) && expires > now.getTime();
       const snaps = engines.map(snapOf).filter((s): s is SnapshotRow => s !== null && s.account_ref === a.account_ref);
       const conflict = snaps.some((s) => s.state.armed !== live);
+      if (live || conflict) armedAccounts.add(a.account_ref);
       tiles.push({
         key: `arm-${a.account_ref}`,
         kind: "arm",
@@ -196,13 +268,18 @@ export function safetyView(input: SafetyInput): SafetyView {
   }
 
   // The root kill covers every engine (#709).
-  tiles.push(killTile("kill-root", "Root kill (every engine)", c ? c.kill.root : null, null));
+  tiles.push(killTile("kill-root", "Root kill (every engine)", killReading(c ? c.kill.root : null, null, null, false), null, false));
 
+  // An unreadable calendar is taken as open: a hold is not called harmless on a guess.
+  const marketOpen = input.market !== "closed";
   for (const e of engines) {
     const snap = snapOf(e);
     const kf = c ? (c.kill.engines[e] ?? null) : null;
-    const t = killTile(`kill-${e}`, `${label(e)} kill`, kf, snap ? snap.state.kill_state : null, snap ? isStale(freshnessOf({ ageS: snap.age_s, stale: snap.stale })) : false);
-    if (c && c.kill.root.state !== null && inForce(c.kill.root) && t.on === false) t.detail = "Its own file is off, but the root kill stops it too.";
+    const sf = snap ? freshnessOf({ ageS: snap.age_s, stale: snap.stale }) : null;
+    const r = killReading(kf, snap ? snap.state.kill_state : null, snap ? snap.state.slo.heartbeat_age_s : null, sf ? isStale(sf) : false);
+    const urgent = marketOpen && snap !== null && armedAccounts.has(snap.account_ref);
+    const t = killTile(`kill-${e}`, `${label(e)} kill`, r, sf, urgent);
+    if (c && c.kill.root.state !== null && inForce(c.kill.root) && t.on === false && !t.held) t.detail = "Its own file is off, but the root kill stops it too.";
     tiles.push(t);
   }
 
@@ -236,7 +313,7 @@ export function safetyView(input: SafetyInput): SafetyView {
   }
 
   // What control says is only as current as the control document itself.
-  const dated = cf === null || cf.state === "fresh" ? tiles : tiles.map((t) => (t.source !== "control" ? t : cf.state === "unknown" ? undatedTile(t) : lateTile(t, "control state")));
+  const dated = cf === null || cf.state === "fresh" ? tiles : tiles.map((t) => (t.source !== "control" && !t.held ? t : cf.state === "unknown" ? undatedTile(t) : lateTile(t, "control state")));
   return { tiles: dated, sources, ...overallOf(dated, sources) };
 }
 
@@ -260,7 +337,7 @@ export function ageSafetyView(view: SafetyView, elapsedS: number): SafetyView {
     // A snapshot that has gone late no longer disputes a kill the control state holds on.
     const held = t.whenSnapshotLate && lateNow.has(`snap-${t.key.replace(/^kill-/, "")}`) ? t.whenSnapshotLate : null;
     const x = held ?? t;
-    const late = newlyLate.has(sourceKeyOf(x)) || (held !== null && lateNow.has(sourceKeyOf(x)));
+    const late = sourceKeysOf(x).some((k) => newlyLate.has(k)) || (held !== null && lateNow.has(sourceKeyOf(x)));
     return late ? lateTile(x, x.source === "control" ? "control state" : "snapshot") : x;
   });
   return { tiles, sources, ...overallOf(tiles, sources) };

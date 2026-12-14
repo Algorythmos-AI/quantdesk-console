@@ -1,8 +1,8 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/lib/gap-hunter-now.ts (hero, eventWords, dayRail, Rung ladder); changes: the inputs are an engine's snapshot and order events from quantdesk-api, the words come from the order_event contract's event enum and reason codes, no rule names or setup text.
-import type { Tone } from "./safety";
+import { heldWhy, killReading, label, type Tone } from "./safety";
 import { intentDay, nyTime } from "./ny";
 import { freshnessOf, isStale } from "./freshness";
-import type { EngineState, OrderEvent, OrderFacts, SnapshotRow } from "./types";
+import type { EngineState, KillFile, OrderEvent, OrderFacts, SnapshotRow } from "./types";
 
 export interface Hero {
   word: string;
@@ -12,14 +12,16 @@ export interface Hero {
 
 export interface HeroInput {
   snapshot: SnapshotRow | null;
-  killRoot: boolean | null;
-  killEngine: boolean | null;
+  /** The kill file that covers this engine (safety.ts `killFileOf`); null when the control state could not be read. */
+  kill: KillFile | null;
+  /** Whether the market is open now by the session calendar; null when not known (taken as open). */
+  market?: "open" | "closed" | null;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** What an engine is doing now, in one sentence. A late or missing snapshot is said first; it is never read as "all well". */
-export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
+export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   if (!snapshot) return { word: "No snapshot yet", tone: "neutral", line: "The api holds no snapshot for this engine, so its state is not known." };
   const s: EngineState = snapshot.state;
   const f = freshnessOf({ ageS: snapshot.age_s, stale: snapshot.stale });
@@ -30,12 +32,26 @@ export function hero({ snapshot, killRoot, killEngine }: HeroInput): Hero {
   // Protected needs the flag AND at least one stop id: a flag with no stop to point at is not confirmed.
   const unprotected = s.positions.filter((p) => !p.protected_at_broker || p.stop_order_ids.length === 0);
   if (late) return { word: unknownAge ? "Snapshot age not known" : "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
-  if (killRoot === true || killEngine === true || s.kill_state > 0) {
-    return { word: "Kill switch on", tone: "bad", line: "No new entries until the owner clears it. Exits are still managed." };
+  // Late was said above, so the snapshot here is current.
+  const k = killReading(kill, s.kill_state, s.slo.heartbeat_age_s, false);
+  if (k.kind === "on") {
+    return {
+      word: "Kill switch on",
+      tone: "bad",
+      line: k.unconfirmed ? "No new entries until the owner clears it. Exits are still managed. Execution's newest snapshot does not show it yet." : "No new entries until the owner clears it. Exits are still managed.",
+    };
+  }
+  if (k.kind === "unknown" && s.kill_state > 0) {
+    return { word: "Entries off", tone: "bad", line: `Execution reports kill state ${s.kill_state}. The control state could not be read, so whether a kill is set is not known. Exits are still managed.` };
+  }
+  if (k.kind === "dispute") {
+    return { word: `Kill state ${k.snapKill}`, tone: "bad", line: `Execution reports kill state ${k.snapKill}, but the control state shows no kill. Which is right is not known.` };
   }
   if (s.latches.length > 0) return { word: "Stopped by its limits", tone: "bad", line: `A dollar latch holds new entries off (${s.latches.join(", ")}). Open positions are still managed.` };
   if (unprotected.length > 0) return { word: "Position without a stop", tone: "bad", line: `${plural(unprotected.length, "position")} not confirmed as protected at the broker.` };
   if (s.health.status !== "ok") return { word: s.health.status === "down" ? "Down" : "Degraded", tone: s.health.status === "down" ? "bad" : "warn", line: s.health.codes.length ? `Health codes: ${s.health.codes.join(", ")}.` : "The engine reports a problem." };
+  // Execution's own hold: below anything that needs the owner, so a standing hold never hides one.
+  if (k.kind === "held") return { word: "Entries held", tone: s.armed && market !== "closed" ? "warn" : "neutral", line: heldWhy(k, label(snapshot.engine)) };
   if (s.positions.length > 0) return { word: "In a trade", tone: "info", line: `${plural(s.positions.length, "position")}, all protected at the broker.${s.working_orders.length ? ` ${plural(s.working_orders.length, "order")} working.` : ""}` };
   if (s.working_orders.length > 0) return { word: "Orders resting", tone: "info", line: `${plural(s.working_orders.length, "order")} working at the broker. Nothing has filled.` };
   if (!s.armed) return { word: "Not armed", tone: "neutral", line: "Trading is off until the owner arms it. Flat." };

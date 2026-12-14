@@ -14,7 +14,7 @@ import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
 import { hero } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
 import { readSnapshot } from "@/lib/reads";
-import { label } from "@/lib/safety";
+import { killFileOf, label } from "@/lib/safety";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
 
@@ -28,10 +28,7 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
   const snapStartedAt = listed ? d.snapshotsStartedAt : Date.now();
   const r = listed ?? (await readSnapshot(engine));
   const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
-  const killRoot = d.control.ok ? d.control.data.kill.root.state !== null || d.control.data.kill.root.unreadable : null;
-  const ef = d.control.ok ? d.control.data.kill.engines[engine] : undefined;
-  const killEngine = ef ? ef.state !== null || ef.unreadable : null;
-  const h = hero({ snapshot: snap, killRoot, killEngine });
+  const h = hero({ snapshot: snap, kill: killFileOf(d.control.ok ? d.control.data : null, engine), market: d.market });
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   // What the panels that are kept current between two draws start from (client/live-panels.tsx): one object, so the
   // page carries it once however many panels read it.

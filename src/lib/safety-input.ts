@@ -11,6 +11,7 @@ export function deskSafety(d: Desk): SafetyView {
     snapshots,
     engines: d.engines,
     now: d.now,
+    market: d.market,
   });
 }
 
