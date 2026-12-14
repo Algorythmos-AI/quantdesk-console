@@ -173,9 +173,9 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
         <Fact term="Entries off (latches, pauses, disarms, health codes)" testId="fact-entries-off">
           {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
         </Fact>
-        {/* Execution works the heartbeat's age out when it builds the snapshot, so the snapshot's own age is added: the age now. */}
+        {/* Execution works the heartbeat's age out when it builds the snapshot: judged at that moment, and the snapshot's lateness says when that was. */}
         <Fact term="Heartbeat" testId="fact-heartbeat">
-          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.slo.heartbeat_age_s === null ? <Sourced f={f} stamp={stamp}><Badge tone="warn">None since execution started</Badge></Sourced> : <LiveHeartbeat ageS={snap.state.slo.heartbeat_age_s + Math.round(snap.age_s)} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
+          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.slo.heartbeat_age_s === null ? <Sourced f={f} stamp={stamp}><Badge tone="warn">None since execution started</Badge></Sourced> : <LiveHeartbeat atSnapshotS={snap.state.slo.heartbeat_age_s} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
         </Fact>
       </dl>
       <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>

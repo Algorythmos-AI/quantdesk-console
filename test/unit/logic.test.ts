@@ -18,7 +18,8 @@ const snapRow = (engine: string, over: Partial<SnapshotRow> = {}): SnapshotRow =
 describe("freshness", () => {
   it("is judged from the api's age and stale flag against the feed's rhythm", () => {
     expect(freshnessOf({ ageS: 3, stale: false }).state).toBe("fresh");
-    expect(freshnessOf({ ageS: 45, stale: false }).state).toBe("late");
+    expect(freshnessOf({ ageS: 60, stale: false }).state).toBe("fresh");
+    expect(freshnessOf({ ageS: 80, stale: false }).state).toBe("late");
     expect(freshnessOf({ ageS: 5, stale: true }).state).toBe("late");
     expect(freshnessOf({ ageS: 200, stale: true }).state).toBe("stopped");
     expect(freshnessOf({ ageS: null }).state).toBe("unknown");
