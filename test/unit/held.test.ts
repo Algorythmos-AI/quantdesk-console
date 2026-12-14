@@ -191,6 +191,8 @@ describe("times the desk reads in New York", () => {
     const { nyStamp, nyDaysSince } = await import("@/lib/ny");
     expect(nyStamp("2026-12-14T19:51:18Z")).toBe("Mon, Dec 14, 14:51 New York");
     expect(nyStamp("nope")).toBe("time not readable");
+    // A date alone stays that date: not midnight UTC shown as the evening before in New York.
+    expect(nyStamp("2026-12-14")).toBe("Mon, Dec 14");
     expect(nyDaysSince("2026-12-07", Date.parse("2026-12-15T15:00:00Z"))).toBe(8);
     expect(nyDaysSince("2026-12-15T03:00:00Z", Date.parse("2026-12-15T15:00:00Z"))).toBe(1);
     expect(nyDaysSince("not a day", Date.parse("2026-12-15T15:00:00Z"))).toBeNull();

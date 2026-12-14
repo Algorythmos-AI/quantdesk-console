@@ -13,6 +13,7 @@ export function nyTime(iso: string): string {
   return Number.isFinite(t) ? timeFmt.format(new Date(t)) : "—";
 }
 
+const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 const stampFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /**
@@ -20,6 +21,12 @@ const stampFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York"
  * string itself goes in the element's title and dateTime; a time that cannot be read is said so, never guessed.
  */
 export function nyStamp(iso: string): string {
+  // A date with no time is a day, not midnight UTC: shown as that day, never moved to the evening before in New York.
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (day) {
+    const noonUtc = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 12);
+    return Number.isFinite(noonUtc) ? dayFmt.format(new Date(noonUtc)) : "time not readable";
+  }
   const t = Date.parse(iso);
   return Number.isFinite(t) ? `${stampFmt.format(new Date(t))} New York` : "time not readable";
 }
