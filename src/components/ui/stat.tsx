@@ -1,0 +1,65 @@
+import type { Tone } from "@/lib/safety";
+import { cn } from "@/lib/utils";
+
+const BAR: Record<Tone, string> = {
+  good: "bg-good",
+  warn: "bg-warn",
+  bad: "bg-bad",
+  info: "bg-info",
+  neutral: "bg-muted-foreground",
+};
+
+/**
+ * How much of a limit is used. `value` null means it could not be read: then no bar is drawn at all, because an empty
+ * bar would read as "nothing used". `text` is always shown and always says the figure and its limit in words: the bar
+ * only repeats it, so colour and length are never the only carriers.
+ */
+export interface StatMeter {
+  value: number | null;
+  max: number;
+  min?: number;
+  text: string;
+  tone?: Tone;
+}
+
+/** The share of the track a value fills, from 0 to 100; a value past either end fills to that end. */
+export function meterPercent(value: number, min: number, max: number): number {
+  if (!(max > min) || !Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+}
+
+/**
+ * A figure with its label, and when given its limit as a meter. The figure is text the caller has already formatted
+ * (its unit, its sign, "not known"), so this never invents a number.
+ */
+export function Stat({ label, value, sub, meter, size = "md", className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; meter?: StatMeter; size?: "md" | "lg"; className?: string }) {
+  const min = meter?.min ?? 0;
+  const known = meter != null && meter.value != null && Number.isFinite(meter.value) && meter.max > min;
+  return (
+    <div data-slot="stat" className={cn("bg-card border-border rounded-card min-w-0 border p-3", className)}>
+      <p className="text-muted-foreground text-xs font-medium">{label}</p>
+      <p className={cn("mt-1 tabular-nums", size === "lg" ? "text-figure-lg" : "text-figure")}>{value}</p>
+      {sub ? <p className="text-muted-foreground mt-0.5 text-xs">{sub}</p> : null}
+      {meter ? (
+        <div className="mt-2">
+          {known ? (
+            <div
+              role="meter"
+              aria-label={label}
+              aria-valuemin={min}
+              aria-valuemax={meter.max}
+              aria-valuenow={meter.value!}
+              aria-valuetext={meter.text}
+              className="bg-muted h-1.5 overflow-hidden rounded-full"
+            >
+              <div className={cn("h-full rounded-full", BAR[meter.tone ?? "neutral"])} style={{ width: `${meterPercent(meter.value!, min, meter.max)}%` }} />
+            </div>
+          ) : (
+            <div data-meter="unknown" aria-hidden className="border-border h-1.5 rounded-full border border-dashed" />
+          )}
+          <p className="text-muted-foreground mt-1 text-xs tabular-nums">{meter.text}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}

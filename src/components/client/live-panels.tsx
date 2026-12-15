@@ -18,6 +18,7 @@ import type { Counted, DecisionsView, Report } from "@/lib/types";
 import { LiveAge, LiveDuration, MarkFigure, Sourced } from "./ages";
 import { NOT_CURRENT_AFTER_S, useOlderThan } from "./currency";
 import { useEngineLive, type Seed } from "./live-store";
+import { Explain } from "@/components/ui/explain";
 
 // The panels that are kept current between two draws: an engine's order events of today and its positions. Each is
 // drawn by the server with its page, from what that draw read (`seed`), and from then on from the page's live store
@@ -232,10 +233,9 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
           {rows.length === 0 ? (
             <div className="mt-3"><NotReported what="Order events today" why="No intent has been sent today." source={SOURCES.orders} last={o.lastTs} /></div>
           ) : (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm font-medium">Every order event today ({rows.length})</summary>
+            <Explain className="mt-3" summary={`Every order event today (${rows.length})`}>
               <Rows late={late}><TimelineList rows={rows} /></Rows>
-            </details>
+            </Explain>
           )}
           <Skipped n={o.skipped} />
           {o.older ? <Older n={o.read} /> : null}
