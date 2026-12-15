@@ -43,7 +43,8 @@ export default defineConfig({
     {
       command: "node test/e2e/run-console.mjs",
       url: `http://127.0.0.1:${PORT}/api/livez`,
-      env: { PORT: String(PORT), QD_API_URL: `http://127.0.0.1:${API_PORT}`, QD_SECRETS_DIR: dir, E2E_SERVER_LOG: process.env.E2E_SERVER_LOG },
+      // The tests change the mock api's answers from one test to the next: no calendar answer is kept between draws.
+      env: { PORT: String(PORT), QD_API_URL: `http://127.0.0.1:${API_PORT}`, QD_SECRETS_DIR: dir, QD_CALENDAR_KEEP_S: "0", E2E_SERVER_LOG: process.env.E2E_SERVER_LOG },
       reuseExistingServer: false,
       timeout: 60_000,
     },
