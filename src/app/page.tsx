@@ -7,14 +7,14 @@ import { ReadinessSource } from "@/components/readiness-source";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
-import { Activity, HeartPulse, ListChecks } from "lucide-react";
+import { Activity, Cpu, HeartPulse, ListChecks } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf, type Freshness } from "@/lib/freshness";
 import { usd } from "@/lib/format";
 import type { SnapshotRow } from "@/lib/types";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { hero } from "@/lib/now-state";
-import { killFileOf } from "@/lib/safety";
+import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
 import { serviceSource, sourceWords } from "@/lib/sources";
@@ -42,6 +42,9 @@ export default async function TodayPage() {
       {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the safety card and the controls stay. */}
       <Pane name="Options Clone">
         <When p={desk}>{(d) => <FirstEngine d={d} />}</When>
+      </Pane>
+      <Pane name="Other engines">
+        <When p={desk}>{(d) => <OtherEngines d={d} />}</When>
       </Pane>
       <div className="grid gap-4 lg:grid-cols-2">
         <Pane name="Desk health">
@@ -114,6 +117,55 @@ function EngineFigures({ snap, f }: { snap: SnapshotRow | null; f: Freshness }) 
         />
       </div>
     </SourcedBlock>
+  );
+}
+
+/**
+ * Every other engine on one line: whether it holds a position, and whether each one is protected at the broker, from
+ * that engine's own newest snapshot. The safety card judges switches only, so a position with no stop at the broker
+ * would otherwise not be on this page at all. A failed read or a missing snapshot says "Not known", never "none".
+ */
+function OtherEngines({ d }: { d: Desk }) {
+  const others = d.engines.filter((e) => e !== FIRST);
+  if (others.length === 0) return null;
+  return (
+    <Card aria-labelledby="others-h" data-testid="today-engines">
+      <CardTitle id="others-h" icon={Cpu}>Other engines</CardTitle>
+      <ul className="mt-3 space-y-2">
+        {others.map((e) => {
+          const r = d.snapshots[e];
+          const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
+          const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+          const st = snap?.state;
+          const open = st ? st.positions.length : 0;
+          const bare = st ? st.positions.filter((p) => !p.protected_at_broker).length : 0;
+          return (
+            <li key={e} data-testid={`today-engine-${e}`}>
+              <SourcedBlock f={snap ? f : null} stamp={stampNow()}>
+                <div className="bg-inset border-border rounded-card flex flex-wrap items-center gap-x-3 gap-y-2 border p-3">
+                  <span className="min-w-32 font-semibold">{label(e)}</span>
+                  {!st ? (
+                    <Badge tone="warn" unknown>Not known</Badge>
+                  ) : open === 0 ? (
+                    <Badge tone="neutral">No position</Badge>
+                  ) : bare === 0 ? (
+                    <Badge tone="good">{open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`}</Badge>
+                  ) : (
+                    <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge>
+                  )}
+                  {st && st.latches.length > 0 ? <Badge tone="bad">Latched: {st.latches.join(", ")}</Badge> : null}
+                  {st && st.working_orders.length > 0 ? <span className="text-muted-foreground text-sm">{st.working_orders.length} working {st.working_orders.length === 1 ? "order" : "orders"}</span> : null}
+                  <span className="ml-auto"><FreshBadge f={f} /></span>
+                </div>
+              </SourcedBlock>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-sm">
+        <Link href="/live" className="text-primary underline">Positions and orders on Live<PendingMark /></Link>
+      </p>
+    </Card>
   );
 }
 
