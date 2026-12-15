@@ -2,6 +2,11 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import type { Tone } from "@/lib/safety";
+import { NyClock } from "./ny-clock";
+
+const STRIP: Record<Tone, string> = { good: "bg-good", warn: "bg-warn", bad: "bg-bad", info: "bg-info", neutral: "bg-muted-foreground" };
 import { deskBanner, heldAfter, type DeskHeld, type DeskStateRead } from "@/lib/desk-state";
 import { useAgeS } from "./currency";
 
@@ -47,14 +52,21 @@ export function DeskBanner({ read, stamp }: { read: Promise<DeskStateRead | null
   const since = useAgeS(h?.stamp ?? 0);
   const v = h === null ? deskBanner("reading", 0) : deskBanner(h.read, since, h.failedSince);
   return (
-    <aside aria-label="Armed and kill state" data-testid="desk-banner" data-state={v.state} className="border-border bg-card sticky top-0 z-40 border-b">
-      <p className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5 text-sm">
-        <Badge tone={v.tone} unknown={v.state === "unknown"}>
-          {v.word}
-        </Badge>
-        <span>{v.line}</span>
-        {v.age ? <span className="text-muted-foreground text-xs">({v.age})</span> : null}
-      </p>
+    <aside aria-label="Armed and kill state" data-testid="desk-banner" data-state={v.state} className="border-border bg-card/90 sticky top-0 z-40 border-b backdrop-blur">
+      <div className="mx-auto flex max-w-6xl items-center gap-x-3 px-4 py-2">
+        <span aria-hidden className={cn("w-1 self-stretch rounded-full", STRIP[v.tone])} />
+        <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <Badge tone={v.tone} unknown={v.state === "unknown"} size="md">
+            {v.word}
+          </Badge>
+          {/* The line is said in full whenever it carries a warning; a calm line folds away on a phone, its badge says it. */}
+          <span className={cn("text-muted-foreground", v.state === "armed" || v.state === "idle" ? "hidden md:inline" : "")}>{v.line}</span>
+        </p>
+        <span className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+          <NyClock />
+          {v.age ? <span className="text-muted-foreground text-xs">{v.age}</span> : null}
+        </span>
+      </div>
     </aside>
   );
 }

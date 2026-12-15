@@ -32,8 +32,7 @@ function Budget({ s }: { s: SnapshotRow }) {
     <Stat
       label="Budget used"
       value={usd(b.used_usd)}
-      sub={`${usd(b.left_usd)} left`}
-      meter={{ value: b.budget_usd > 0 ? b.used_usd : null, max: b.budget_usd, text: `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left` }}
+      meter={{ value: b.budget_usd > 0 ? b.used_usd : null, max: b.budget_usd, text: `${usd(b.left_usd)} left of ${usd(b.budget_usd)}` }}
     />
   );
 }
@@ -181,8 +180,8 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Budget s={snap} />
-        <div className="bg-card border-border rounded-card border p-3">
-          <p className="text-muted-foreground text-xs font-medium">Latches</p>
+        <div className="bg-inset border-border rounded-card border p-3">
+          <p className="eyebrow">Latches</p>
           <p className="mt-2 text-sm">
             {s.latches.length ? <Badge tone="bad" size="md">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"} size="md">{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
           </p>
@@ -221,16 +220,16 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
         {SLO_ROWS.every((row) => s.slo[row.key] === null) ? (
           <p className="text-muted-foreground mb-1 text-xs" data-testid="slo-none">Execution sends every service level empty today, so none is known and none is read as within its limit.</p>
         ) : null}
-        <ul className="grid gap-1 text-sm sm:grid-cols-2">
+        <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {SLO_ROWS.map((row) => {
             // The heartbeat's age is as of the snapshot: the snapshot's own age is added, so it is the age now.
             const v = row.key === "heartbeat_age_s" && s.slo[row.key] !== null ? s.slo[row.key]! + Math.round(snap.age_s) : s.slo[row.key];
             const verdict = sloVerdict(row, v, s.engine);
             return (
-              <li key={row.key} className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground">{row.label}</span>
-                <span className="tabular-nums">{v === null ? "—" : `${num(v, row.unit === "s" ? 0 : 0)} ${row.unit}`}</span>
-                {verdict ? <Badge tone={v === null ? "neutral" : verdict.ok ? "good" : "bad"} unknown={v === null}>{v === null ? "Not reported" : verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
+              <li key={row.key} className="bg-inset border-border rounded-card min-w-0 border p-3">
+                <span className="eyebrow block">{row.label}</span>
+                <span className="mt-1 block font-mono text-lg font-semibold tracking-tight tabular-nums">{v === null ? "—" : `${num(v, row.unit === "s" ? 0 : 0)} ${row.unit}`}</span>
+                {verdict ? <Badge className="mt-1" tone={v === null ? "neutral" : verdict.ok ? "good" : "bad"} unknown={v === null}>{v === null ? "Not reported" : verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
               </li>
             );
           })}

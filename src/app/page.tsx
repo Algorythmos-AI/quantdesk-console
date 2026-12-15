@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PendingMark } from "@/components/client/pending-mark";
-import { Sourced } from "@/components/client/ages";
+import { Sourced, SourcedBlock } from "@/components/client/ages";
 import { controlLists, Controls, headStart, Late, Pane, Safety, When } from "@/components/pane";
 import { Age, FreshBadge, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ReadinessSource } from "@/components/readiness-source";
@@ -9,7 +9,9 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
 import { Activity, HeartPulse, ListChecks } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
-import { freshnessOf } from "@/lib/freshness";
+import { freshnessOf, type Freshness } from "@/lib/freshness";
+import { usd } from "@/lib/format";
+import type { SnapshotRow } from "@/lib/types";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { hero } from "@/lib/now-state";
 import { killFileOf } from "@/lib/safety";
@@ -41,12 +43,14 @@ export default async function TodayPage() {
       <Pane name="Options Clone">
         <When p={desk}>{(d) => <FirstEngine d={d} />}</When>
       </Pane>
-      <Pane name="Desk health">
-        <When p={desk}>{(d) => <DeskHealth d={d} />}</When>
-      </Pane>
-      <Pane name="Readiness">
-        <When p={ready}>{(r) => <ReadinessCard ready={r} />}</When>
-      </Pane>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Pane name="Desk health">
+          <When p={desk}>{(d) => <DeskHealth d={d} />}</When>
+        </Pane>
+        <Pane name="Readiness">
+          <When p={ready}>{(r) => <ReadinessCard ready={r} />}</When>
+        </Pane>
+      </div>
 
       {/* Always drawn, and at once: a kill must not depend on a read that is slow or has just failed. */}
       <Controls lists={lists} />
@@ -73,10 +77,43 @@ function FirstEngine({ d }: { d: Desk }) {
           <span>{h.line}</span>
         </Sourced>
       </p>
-      <p className="mt-2 text-sm">
+      <EngineFigures snap={snap} f={f} />
+      <p className="mt-3 text-sm">
         <Link href="/options" className="text-primary underline">Open the Options desk<PendingMark /></Link>
       </p>
     </Card>
+  );
+}
+
+/**
+ * The engine's four figures, each from its newest snapshot and nothing else: the budget, its positions and how many
+ * are protected at the broker, its working orders and its latches. They go late with the snapshot (`SourcedBlock`);
+ * with no snapshot they say "Not known", never a zero.
+ */
+function EngineFigures({ snap, f }: { snap: SnapshotRow | null; f: Freshness }) {
+  const st = snap?.state;
+  const unprotected = st ? st.positions.filter((p) => !p.protected_at_broker).length : 0;
+  return (
+    <SourcedBlock f={snap ? f : null} stamp={stampNow()} className="mt-3">
+      <div data-testid="today-figures" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Stat
+          label="Budget used"
+          value={st ? usd(st.used_usd) : "Not known"}
+          meter={st ? { value: st.budget_usd > 0 ? st.used_usd : null, max: st.budget_usd, text: st.budget_usd > 0 ? `of ${usd(st.budget_usd)}` : "No budget set" } : undefined}
+        />
+        <Stat
+          label="Positions"
+          value={st ? String(st.positions.length) : "Not known"}
+          sub={!st ? undefined : st.positions.length === 0 ? "None open" : unprotected === 0 ? "All protected at broker" : <span className="text-bad font-semibold">{unprotected} not protected</span>}
+        />
+        <Stat label="Working orders" value={st ? String(st.working_orders.length) : "Not known"} sub={st ? (st.working_orders.length === 0 ? "None working" : "At the broker now") : undefined} />
+        <Stat
+          label="Latches"
+          value={st ? String(st.latches.length) : "Not known"}
+          sub={!st ? undefined : st.latches.length === 0 ? "None set" : <span className="text-bad font-semibold">{st.latches.join(", ")}</span>}
+        />
+      </div>
+    </SourcedBlock>
   );
 }
 
@@ -91,6 +128,15 @@ function DeskHealth({ d }: { d: Desk }) {
           <p className="mt-2 text-sm">
             <StatusBadge s={d.health.data.status} /> <span className="text-muted-foreground">Worst of every app and the api&apos;s own checks. Detail on Operations.</span>
           </p>
+          {/* Every app on one line each, its own word beside its name: which part of the desk is unwell, at a glance. */}
+          <ul aria-label="Each app" data-testid="health-apps" className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {d.health.data.services.map((s) => (
+              <li key={s.service} className="border-border bg-inset rounded-chip flex items-center justify-between gap-2 border py-1 pr-1 pl-2 text-xs">
+                <span className="truncate font-mono">{s.service}</span>
+                <StatusBadge s={s.status} />
+              </li>
+            ))}
+          </ul>
           {notOk.length > 0 || apiBad.length > 0 ? (
             <ul className="mt-2 space-y-1 text-sm" data-testid="health-reasons">
               {apiBad.length > 0 ? (

@@ -1,6 +1,8 @@
 "use client";
 
+import { CircleHelp, OctagonX, ShieldCheck, ShieldMinus, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { describeAge } from "@/lib/freshness";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
@@ -16,6 +18,17 @@ const OVERALL: Record<SafetyView["overall"] | "held_idle" | "not_current" | "rer
   clear: { tone: "good", word: "All clear", line: "Every switch reads off from a fresh source." },
   not_current: { tone: "warn", word: "Not current", line: "This page has stopped refreshing, so none of it can be trusted as the present state. Reload it." },
 };
+
+// The verdict's frame: its icon and tint repeat the word in it, never stand in for it.
+const VERDICT_ICON: Record<Tone, LucideIcon> = { good: ShieldCheck, warn: TriangleAlert, bad: OctagonX, info: CircleHelp, neutral: ShieldMinus };
+const VERDICT_BOX: Record<Tone, string> = {
+  good: "border-good/40 bg-good-bg/50",
+  warn: "border-warn/50 bg-warn-bg/60",
+  bad: "border-bad/60 bg-bad-bg/70",
+  info: "border-info/40 bg-info-bg/50",
+  neutral: "border-border bg-inset",
+};
+const VERDICT_ICON_BOX: Record<Tone, string> = { good: "bg-good text-card", warn: "bg-warn text-card", bad: "bg-bad text-card", info: "bg-info text-card", neutral: "bg-muted text-muted-foreground" };
 
 // The safety view as last read, with the stamp of the draw it came with. It is kept outside any component, like the
 // control bar's lists: the card is on the page at once and is never replaced or taken off by a read that is slow, has
@@ -88,27 +101,48 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
   const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
   const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
   const o = OVERALL[overall];
+  // A switch that reads plainly off from a fresh source folds into a chip; anything else keeps its whole tile, reason and all.
+  const quiet = (t: SafetyView["tiles"][number]) => t.tone === "good" && t.on === false && !t.detail;
+  const loud = view.tiles.filter((t) => !quiet(t));
+  const calm = view.tiles.filter(quiet);
+  const dim = stalled || overall === "rereading" ? "opacity-60" : "";
+  const Icon = VERDICT_ICON[o.tone];
   return (
     <div data-testid="safety-panel" data-overall={overall}>
-      <p className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge tone={o.tone} unknown={overall === "unknown" || overall === "not_current" || overall === "rereading"}>
-          {o.word}
-        </Badge>
-        <span className="text-muted-foreground">{o.line}</span>
-      </p>
-      <ul className={`mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 ${stalled || overall === "rereading" ? "opacity-60" : ""}`}>
-        {view.tiles.map((t) => (
-          <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border rounded-md border p-3">
-            <p className="text-muted-foreground text-xs">{t.label}</p>
-            <p className="mt-1">
-              <Badge tone={t.tone} unknown={t.on === null}>
-                {t.word}
-              </Badge>
-            </p>
-            {t.detail ? <p className="text-muted-foreground mt-1 text-xs">{t.detail}</p> : null}
-          </li>
-        ))}
-      </ul>
+      <div className={cn("flex items-start gap-3 rounded-card border p-3", VERDICT_BOX[o.tone])}>
+        <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-lg sm:size-11", VERDICT_ICON_BOX[o.tone])}>
+          <Icon className="size-5 sm:size-6" strokeWidth={2.5} />
+        </span>
+        <p className="min-w-0">
+          <span data-verdict className="block text-lg leading-6 font-semibold tracking-tight sm:text-xl sm:leading-7">{o.word}</span>
+          <span className="text-muted-foreground mt-0.5 block text-sm">{o.line}</span>
+        </p>
+      </div>
+      {loud.length > 0 ? (
+        <ul className={cn("mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3", dim)}>
+          {loud.map((t) => (
+            <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border bg-inset rounded-card border p-3">
+              <p className="eyebrow">{t.label}</p>
+              <p className="mt-1.5">
+                <Badge tone={t.tone} unknown={t.on === null} size="md">
+                  {t.word}
+                </Badge>
+              </p>
+              {t.detail ? <p className="text-muted-foreground mt-1.5 text-xs">{t.detail}</p> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {calm.length > 0 ? (
+        <ul aria-label="Switches that read off" className={cn("mt-3 flex flex-wrap gap-1.5", dim)}>
+          {calm.map((t) => (
+            <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border bg-inset rounded-chip inline-flex items-center gap-1.5 border py-0.5 pr-0.5 pl-2 text-xs">
+              <span className="text-muted-foreground">{t.label}</span>
+              <Badge tone={t.tone}>{t.word}</Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <p className="text-muted-foreground mt-3 text-xs">
         Sources:{" "}
         {view.sources.map((s, i) => (

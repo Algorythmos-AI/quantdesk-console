@@ -36,7 +36,7 @@ const HEARTBEAT_MAX_S = EXEC_LIMITS.heartbeatMaxS;
 function Fact({ term, children, testId }: { term: string; children: React.ReactNode; testId?: string }) {
   return (
     <div className="border-border bg-inset rounded-card border p-3" data-testid={testId}>
-      <dt className="text-muted-foreground text-xs font-medium">{term}</dt>
+      <dt className="eyebrow">{term}</dt>
       <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm">{children}</dd>
     </div>
   );
