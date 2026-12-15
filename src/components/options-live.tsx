@@ -9,6 +9,7 @@ import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Explain } from "@/components/ui/explain";
+import { ExpiryTimeline } from "@/components/expiry-timeline";
 import { Activity } from "lucide-react";
 import type { Seed } from "@/components/client/live-store";
 import { STARTING_CAPITAL_USD } from "@/lib/capital";
@@ -20,7 +21,7 @@ import { startOrders, type StartedOrders } from "@/lib/live-read";
 import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
 import { hero } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
-import { EXPIRY_RULES, occExpiry } from "@/lib/options-day";
+import { occExpiry } from "@/lib/options-day";
 import { readDecisions, readReports, type OrdersList } from "@/lib/reads";
 import type { ApiResult } from "@/lib/api";
 import { ACCOUNT_SEP, killFileOf, tilesOf, type SafetyView } from "@/lib/safety";
@@ -111,10 +112,12 @@ export async function OptionsLive() {
           </Late>
         </span>
       </PageTitle>
-      <p className="text-muted-foreground text-sm">
-        The engine that goes live first: single-leg long options, one contract at a time, on {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
-        <Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>; its limits are on <Link href="/live" className="text-primary underline">Live<PendingMark /></Link>.
-      </p>
+      <Explain summary="About this engine">
+        <p className="text-muted-foreground text-sm">
+          The engine that goes live first: single-leg long options, one contract at a time, on {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
+          <Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>; its limits are on <Link href="/live" className="text-primary underline">Live<PendingMark /></Link>.
+        </p>
+      </Explain>
 
       {/* Each data panel is drawn on its own: one that is slow or throws says so in its place, and the rest, the safety card included, stay. */}
       <Pane name="Now">
@@ -138,7 +141,7 @@ export async function OptionsLive() {
       <Pane name="Protection record">
         <When p={orders}>{(o) => <ProtectionRecord orders={o} />}</When>
       </Pane>
-      <Safety desk={desk} />
+      <Safety desk={desk} compact />
     </>
   );
 }
@@ -199,7 +202,7 @@ function AccountNow({ d, view, snap, name }: { d: Desk; view: SafetyView; snap: 
             <TileBadge tile={killTile} missing="Unknown" />
           </Sourced>
         </Fact>
-        <Fact term="Entries off (latches, pauses, disarms, health codes)" testId="fact-entries-off">
+        <Fact term="Entries off" testId="fact-entries-off">
           {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
         </Fact>
         {/* Execution works the heartbeat's age out when it builds the snapshot: judged at that moment, and the snapshot's lateness says when that was. */}
@@ -216,12 +219,7 @@ function ExpiryBanner({ day }: { day: Day }) {
   return expiringToday.length > 0 ? (
       <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
         <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>
-        <ul className="mt-2 space-y-1 text-sm">
-          {EXPIRY_RULES.map((x) => (
-            <li key={x.at}><strong className="tabular-nums">{x.at} New York</strong>: {x.words}</li>
-          ))}
-        </ul>
-        <p className="text-muted-foreground mt-2 text-xs">Execution applies these itself. On a 13:00 half day each time is three hours earlier.</p>
+        <ExpiryTimeline />
       </section>
   ) : null;
 }
