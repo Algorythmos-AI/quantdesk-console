@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -153,6 +153,26 @@ function view(): Fixtures {
       (st.positions as Record<string, unknown>[])[0]!.stop_order_ids = [];
       st.working_orders = [];
     }
+    // "mixed_protection": one position with no protection at all and one flagged protected with no stop id.
+    if (scenario === "mixed_protection" && e === "gap_hunter") {
+      const ps = st.positions as Record<string, unknown>[];
+      const first = ps[0]!;
+      ps.push({ ...first, symbol: "BBB", protected_at_broker: true, stop_order_ids: [] });
+      first.protected_at_broker = false;
+      first.stop_order_ids = [];
+      st.working_orders = [];
+    }
+    // "two_accounts": a second account's row for gap_hunter, holding a position with no protection at the broker.
+    if (scenario === "two_accounts" && e === "gap_hunter") {
+      const second = structuredClone(row);
+      second.account_ref = "live-second";
+      const ss = second.state as Record<string, unknown>;
+      const p = (ss.positions as Record<string, unknown>[])[0]!;
+      p.protected_at_broker = false;
+      p.stop_order_ids = [];
+      ss.working_orders = [];
+      (v as { snapshots: Record<string, unknown>[] }).snapshots.push(second);
+    }
     if (scenario === "unprotected" && e === "gap_hunter") {
       const p = (st.positions as Record<string, unknown>[])[0]!;
       p.protected_at_broker = false;
@@ -258,6 +278,8 @@ function view(): Fixtures {
     for (let i = 0; i < 1700; i++) f.orders.push({ id: -1, event: orderEvent("gap_hunter", at - Math.floor(i / 500) * 86_400_000, 20_000 - i, 0x55, {}) });
     f.orders.forEach((o, i) => (o.id = f.orders.length - i));
   }
+  // "bad_account_row": gap_hunter's read carries a second account row that cannot be read.
+  if (scenario === "bad_account_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots.push({ engine: "gap_hunter", broken: true });
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
     (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });

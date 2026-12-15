@@ -1,6 +1,8 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { agedBy, describeAge, duration, heartbeatView, isStale, markAge, type Freshness } from "@/lib/freshness";
 import type { Tone } from "@/lib/safety";
@@ -88,6 +90,29 @@ export function Sourced({ f, stamp, lateAfterS, children }: { f: Freshness | nul
       <span className="opacity-60">{children}</span>
       <span className="text-warn text-xs font-semibold">late: this may no longer hold</span>
     </span>
+  );
+}
+
+/**
+ * A block of figures from one source (a tile, a row of tiles). Unlike `Sourced`, which marks a word that already says
+ * its own age, a figure cannot say it is late: so this marks the block whenever its source is late, already at the
+ * draw or later in the browser, and when the source's age is not known at all. The figures stay at full contrast, with
+ * the reason above them, in a frame; nothing is hidden or faded.
+ */
+export function SourcedBlock({ f, stamp, lateAfterS, children, className }: { f: Freshness | null; stamp: number; lateAfterS?: number; children: ReactNode; className?: string }) {
+  const more = useAgeS(stamp);
+  const unknown = f === null || f.state === "unknown";
+  const late = !unknown && isStale(agedBy(f, more, lateAfterS));
+  if (!late && !unknown) return <div className={className}>{children}</div>;
+  return (
+    // Framed, not faded: a dimmed figure would fail contrast, and the frame and its words say "late" plainly.
+    <div data-sourced-block={late ? "late" : "unknown"} className={cn("border-warn/70 bg-warn-bg/30 rounded-card border border-dashed p-2", className)}>
+      <p className="text-warn mb-1.5 flex items-center gap-1 text-xs font-semibold">
+        <TriangleAlert aria-hidden className="size-3.5" strokeWidth={2.5} />
+        {late ? "Late figures: these may no longer hold" : "Age not known: these may not be current"}
+      </p>
+      {children}
+    </div>
   );
 }
 

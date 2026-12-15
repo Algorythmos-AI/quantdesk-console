@@ -21,6 +21,15 @@ export interface HeroInput {
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** What an engine is doing now, in one sentence. A late or missing snapshot is said first; it is never read as "all well". */
+/**
+ * Whether one position is protected at the broker, by the snapshot's own words: protected needs the flag AND at least
+ * one stop id; a flag with no stop to point at is not confirmed. The one reading for every page that says it.
+ */
+export function protectionOf(p: { protected_at_broker: boolean; stop_order_ids: readonly string[] }): "protected" | "unconfirmed" | "bare" {
+  if (!p.protected_at_broker) return "bare";
+  return p.stop_order_ids.length === 0 ? "unconfirmed" : "protected";
+}
+
 export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   if (!snapshot) return { word: "No snapshot yet", tone: "neutral", line: "The api holds no snapshot for this engine, so its state is not known." };
   const s: EngineState = snapshot.state;
@@ -29,8 +38,7 @@ export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   // The age itself is on the freshness badge beside this sentence, where the browser keeps it counting.
   const unknownAge = f.state === "unknown";
   const lateNote = !late ? "" : unknownAge ? " The snapshot's age is not known, so this may no longer hold." : " The snapshot is late, so this may no longer hold.";
-  // Protected needs the flag AND at least one stop id: a flag with no stop to point at is not confirmed.
-  const unprotected = s.positions.filter((p) => !p.protected_at_broker || p.stop_order_ids.length === 0);
+  const unprotected = s.positions.filter((p) => protectionOf(p) !== "protected");
   if (late) return { word: unknownAge ? "Snapshot age not known" : "Snapshot late", tone: "warn", line: `Last known: ${stateLine(s)}${lateNote}` };
   // Late was said above, so the snapshot here is current.
   const k = killReading(kill, s.kill_state, s.slo.heartbeat_age_s, false);
