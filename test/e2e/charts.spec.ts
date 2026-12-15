@@ -28,3 +28,23 @@ test("a few bars each carry their value as text", async ({ page }) => {
   await expect(labels.first()).toBeVisible();
   await expect(labels.first()).toHaveText(/^[+−]\d+\.\d{2}R$/);
 });
+
+test("value labels that are shown never overlap one another", async ({ page }) => {
+  for (const path of ["/trades", "/tca", "/drift"]) {
+    await page.goto(path);
+    const boxes = await page.locator("[data-value-label]").evaluateAll((els) =>
+      els.filter((e) => getComputedStyle(e).display !== "none").map((e) => {
+        const r = e.getBoundingClientRect();
+        return { l: r.left, r: r.right, t: r.top, b: r.bottom, chart: e.closest("[role=img]")?.getAttribute("aria-label") ?? "" };
+      }),
+    );
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (a.chart !== b.chart) continue;
+        const overlap = a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+        expect(overlap, `${path} labels ${i} and ${j}`).toBe(false);
+      }
+  }
+});

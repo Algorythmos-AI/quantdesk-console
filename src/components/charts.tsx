@@ -51,8 +51,13 @@ export function valueText(v: number, step: number, unit = ""): string {
 
 const stepOf = (ticks: number[]): number => (ticks.length > 1 ? ticks[1]! - ticks[0]! : 1);
 
-/** Value labels sit on bars only when there is room: always up to 8 bars, from a tablet width up to 20, never past that. */
-export const valueLabelClass = (bars: number): string | null => (bars <= 8 ? "" : bars <= 20 ? "hidden sm:block" : null);
+/**
+ * Value labels sit on bars only when each bar's slot is wider than a label such as "+1.23R" (about 45 px at 12 px).
+ * The plot is about 270 px wide on a phone, 520 px from a tablet width (sm) and 900 px from a desk width (lg), so:
+ * up to 6 bars always, up to 11 from sm, up to 20 from lg, and never past 20.
+ */
+export const valueLabelClass = (bars: number): string | null =>
+  bars <= 6 ? "" : bars <= 11 ? "hidden sm:block" : bars <= 20 ? "hidden lg:block" : null;
 
 interface Frame {
   testId?: string;

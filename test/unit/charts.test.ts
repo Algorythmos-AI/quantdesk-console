@@ -45,8 +45,11 @@ describe("chart ticks", () => {
   });
 
   it("put value labels on bars only when they fit", () => {
-    expect(valueLabelClass(8)).toBe("");
-    expect(valueLabelClass(20)).toBe("hidden sm:block");
+    expect(valueLabelClass(6)).toBe("");
+    expect(valueLabelClass(7)).toBe("hidden sm:block");
+    expect(valueLabelClass(11)).toBe("hidden sm:block");
+    expect(valueLabelClass(12)).toBe("hidden lg:block");
+    expect(valueLabelClass(20)).toBe("hidden lg:block");
     expect(valueLabelClass(21)).toBeNull();
   });
 });
