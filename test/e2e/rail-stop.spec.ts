@@ -1,0 +1,75 @@
+import { expect, mockLog, scan, test } from "./fixtures";
+
+// Stop sits in the strip at the top of every page: the kills only, drawn before any read answers, and needing none.
+test.describe("Stop, from the strip on every page", () => {
+  test("is on every page, opens with no level picked, and sends nothing until one is", async ({ page }) => {
+    for (const path of ["/", "/trades", "/calendar"]) {
+      await page.goto(path);
+      await expect(page.getByTestId("rail-stop")).toBeVisible();
+    }
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await expect(dlg.getByRole("heading", { name: "Stop trading" })).toBeVisible();
+    for (const n of [1, 2, 3]) await expect(dlg.getByRole("radio", { name: new RegExp(`^Kill ${n}`) })).not.toBeChecked();
+    await expect(dlg.getByRole("combobox", { name: "Applies to" })).toHaveValue("root");
+    await dlg.getByRole("button", { name: "Send the kill" }).click();
+    // The form asks for a level: the dialog is still open and nothing went to the api.
+    await expect(dlg.getByRole("heading", { name: "Stop trading" })).toBeVisible();
+    expect((await mockLog()).filter((l) => l.method === "POST" && l.path.startsWith("/control/"))).toEqual([]);
+    expect(await scan(page)).toEqual([]);
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    await expect(dlg.getByRole("heading", { name: "Stop trading" })).toHaveCount(0);
+  });
+
+  test("a kill sent from a page with no controls of its own is answered in the strip, and the strip then says it", async ({ page }) => {
+    await page.goto("/trades");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await dlg.getByRole("radio", { name: /^Kill 1/ }).check();
+    await dlg.getByRole("button", { name: "Send kill 1" }).click();
+    const result = page.getByTestId("rail-result");
+    await expect(result).toContainText("Kill 1, every engine");
+    await expect(result).toContainText("Done and audited");
+    const kills = (await mockLog()).filter((l) => l.method === "POST" && l.path === "/control/kill");
+    expect(kills).toHaveLength(1);
+    expect(JSON.parse(kills[0]!.body)).toMatchObject({ scope: "root", state: 1, reason_code: "OWNER" });
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "kill", { timeout: 15_000 });
+  });
+
+  test("on a page with its own controls, a kill sent from the strip is answered once, in the page's controls", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await dlg.getByRole("radio", { name: /^Kill 2/ }).check();
+    await dlg.getByRole("combobox", { name: "Applies to" }).selectOption("gap_hunter");
+    await dlg.getByRole("button", { name: "Send kill 2" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Kill 2, gap hunter only");
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
+    await expect(page.getByTestId("rail-result")).toHaveCount(0);
+  });
+
+  test("works while every read fails: drawn at once, sent, and its answer said", async ({ page, scenario }) => {
+    await scenario("down");
+    await page.goto("/trades");
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "unknown");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await dlg.getByRole("radio", { name: /^Kill 3/ }).check();
+    await dlg.getByRole("button", { name: "Send kill 3" }).click();
+    const line = page.getByTestId("rail-result").locator('[data-call="kill:3:root"]');
+    await expect(line).toContainText("Done and audited");
+  });
+
+  test("a kill with no answer is said as not known, never left blank", async ({ page }) => {
+    await page.route("**/api/control/kill", (r) => r.abort());
+    await page.goto("/trades");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await dlg.getByRole("radio", { name: /^Kill 1/ }).check();
+    await dlg.getByRole("button", { name: "Send kill 1" }).click();
+    const line = page.getByTestId("rail-result").locator('[data-call="kill:1:root"]');
+    await expect(line).not.toContainText("Sending", { timeout: 25_000 });
+    await expect(line).not.toContainText("Done");
+    await expect(line.getByRole("button", { name: /^Dismiss/ })).toBeVisible();
+  });
+});

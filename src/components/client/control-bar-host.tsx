@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore, type ComponentProps } from "react";
 import { describeAge } from "@/lib/freshness";
 import { KNOWN_ENGINES } from "@/lib/engines";
 import { ControlBar } from "./control-bar";
+import { controlBarShown } from "./control-outcome";
 import { NOT_CURRENT_AFTER_S, useAgeS, useOlderThan } from "./currency";
 
 type Lists = Required<Pick<ComponentProps<typeof ControlBar>, "accounts" | "engines" | "deliveries">>;
@@ -59,6 +60,8 @@ function ListsAge({ stamp }: { stamp: number }) {
 export function ControlBarHost() {
   const h = useSyncExternalStore(subscribe, controlListsNow, () => EMPTY);
   const late = useOlderThan(h.stamp, NOT_CURRENT_AFTER_S);
+  // While this bar is on the page it says the answers to the control calls, and the strip at the top does not.
+  useEffect(() => controlBarShown(), []);
   return <ControlBar accounts={h.lists.accounts} engines={h.lists.engines} deliveries={h.lists.deliveries} listsLate={late} listsAge={late && h.stamp !== null ? <ListsAge stamp={h.stamp} /> : null} />;
 }
 
