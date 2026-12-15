@@ -1,5 +1,6 @@
 import { failureWords } from "@/lib/failure-words";
 import { isNoneYet, sourceWords, type Source } from "@/lib/sources";
+import { Badge } from "@/components/ui/badge";
 
 // The three ways a panel says it has nothing to draw. Used by the server's panels and by the browser's alike, so this
 // file reads nothing and imports nothing that only the server has.
@@ -34,6 +35,21 @@ export function Skipped({ n }: { n: number }) {
   return n > 0 ? (
     <p data-testid="skipped" className="text-warn text-xs">
       {n} unreadable {n === 1 ? "row was" : "rows were"} skipped and not drawn.
+    </p>
+  ) : null;
+}
+
+/**
+ * Account rows of an engine's snapshot that could not be read. Each may be an account holding a position, with a kill
+ * or a latch on: said as "Not known" with its count, never left out and never read as "none".
+ */
+export function AccountsSkipped({ engine, n }: { engine: string; n: number }) {
+  return n > 0 ? (
+    <p data-testid={`accounts-skipped-${engine}`} className="border-warn/70 bg-warn-bg/30 rounded-card flex flex-wrap items-center gap-2 border border-dashed p-3 text-sm">
+      <Badge tone="warn" unknown>Not known</Badge>
+      <span>
+        {n === 1 ? "1 account row" : `${n} account rows`} of this engine&apos;s snapshot could not be read: whether {n === 1 ? "that account holds" : "those accounts hold"} a position, and whether a kill or a latch is on there, is not known.
+      </span>
     </p>
   ) : null;
 }

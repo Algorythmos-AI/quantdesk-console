@@ -4,6 +4,8 @@ import { Sourced, SourcedBlock } from "@/components/client/ages";
 import { controlLists, Controls, headStart, Late, Pane, Safety, When } from "@/components/pane";
 import { Age, FreshBadge, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ReadinessSource } from "@/components/readiness-source";
+import { AccountHeroes } from "@/components/account-heroes";
+import { accountRows } from "@/lib/snapshot-rows";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Cpu } from "lucide-react";
@@ -11,7 +13,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
-import { hero, protectionOf } from "@/lib/now-state";
+import { protectionOf } from "@/lib/now-state";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
@@ -58,22 +60,11 @@ export default async function TodayPage() {
 }
 
 function FirstEngine({ d }: { d: Desk }) {
-  const r = d.snapshots[FIRST];
-  const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
-  const h = hero({ snapshot: snap, kill: killFileOf(d.control.ok ? d.control.data : null, FIRST), market: d.market });
-  const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+  // One line per account: a second account's position or kill is said, never only the first row's.
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">
       <CardTitle id="clone-h">Options Clone, the first live engine</CardTitle>
-      <p className="mt-2 flex flex-wrap items-center gap-2">
-        <Sourced f={f} stamp={stampNow()}>
-          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
-        </Sourced>
-        <FreshBadge f={f} />
-        <Sourced f={f} stamp={stampNow()}>
-          <span className="text-sm">{h.line}</span>
-        </Sourced>
-      </p>
+      <AccountHeroes engine={FIRST} acc={accountRows(d.snapshots[FIRST])} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />
       <p className="mt-2 text-sm">
         <Link href="/options" className="text-primary underline">Open the Options desk<PendingMark /></Link>
       </p>

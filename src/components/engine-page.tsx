@@ -2,18 +2,17 @@ import Link from "next/link";
 import { PendingMark } from "@/components/client/pending-mark";
 import { LiveLadders, LiveToday } from "@/components/client/live-panels";
 import { ProtectionRecord } from "@/components/desk-parts";
-import { Sourced } from "@/components/client/ages";
+import { AccountHeroes } from "@/components/account-heroes";
 import { headStart, Late, Pane, Safety, When } from "@/components/pane";
-import { FreshBadge, PageTitle, ReadFailed, Skipped } from "@/components/panels";
+import { FreshBadge, PageTitle, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
-import { freshnessOf } from "@/lib/freshness";
 import { startOrders, type StartedOrders } from "@/lib/live-read";
 import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
-import { hero } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
 import { readSnapshot } from "@/lib/reads";
+import { accountRows, rowsFreshness } from "@/lib/snapshot-rows";
 import { killFileOf, label } from "@/lib/safety";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
@@ -27,9 +26,10 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
   // Each read is placed by when it was itself begun (lib/live-store.ts): the desk's snapshots, or this one.
   const snapStartedAt = listed ? d.snapshotsStartedAt : Date.now();
   const r = listed ?? (await readSnapshot(engine));
-  const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
-  const h = hero({ snapshot: snap, kill: killFileOf(d.control.ok ? d.control.data : null, engine), market: d.market });
-  const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+  // Every account's row: a second account's position or kill is said too (lib/snapshot-rows.ts).
+  const acc = accountRows(r);
+  const kill = killFileOf(d.control.ok ? d.control.data : null, engine);
+  const f = rowsFreshness(acc.rows);
   // What the panels that are kept current between two draws start from (client/live-panels.tsx): one object, so the
   // page carries it once however many panels read it.
   const nowMs = d.now.getTime();
@@ -42,7 +42,7 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
     orders.ok &&
     orders.data.rows.length === 0 &&
     orders.data.skipped === 0;
-  return { orders, r, snap, h, f, seed, dormant };
+  return { orders, r, acc, kill, market: d.market, f, seed, dormant };
 }
 
 /**
@@ -72,7 +72,7 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
       </PageTitle>
       <Pane name="Now">
         <When p={view}>
-          {({ dormant, h, f, r }) =>
+          {({ dormant, acc, kill, market, r }) =>
             dormant ? (
               <Card aria-labelledby="next-h" data-testid="next-phase">
                 <CardTitle id="next-h">Not deployed in this phase</CardTitle>
@@ -85,14 +85,8 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
             ) : (
               <Card aria-labelledby="now-h" data-testid="now-state">
                 <CardTitle id="now-h">Now</CardTitle>
-                <p className="mt-2 flex flex-wrap items-center gap-2">
-                  <Sourced f={f} stamp={stampNow()}>
-                    <Badge tone={h.tone} unknown={h.word === "No snapshot yet"}>{h.word}</Badge>
-                    <span className="text-sm">{h.line}</span>
-                  </Sourced>
-                </p>
+                <AccountHeroes engine={engine} acc={acc} kill={kill} market={market} />
                 {r && !r.ok ? <div className="mt-2"><ReadFailed what="Snapshot" r={r} source={src} /></div> : null}
-                {r && r.ok ? <Skipped n={r.data.skipped} /> : null}
               </Card>
             )
           }

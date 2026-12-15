@@ -1,9 +1,8 @@
 import { Countdown, Sourced } from "@/components/client/ages";
 import { LivePositionRows } from "@/components/client/live-panels";
-import type { Seed } from "@/components/client/live-store";
 import { ArmLimits } from "@/components/desk-parts";
 import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
-import { FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
+import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -15,6 +14,7 @@ import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
+import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { stampNow } from "@/lib/stamp";
 import type { SnapshotRow } from "@/lib/types";
 import { NyTime } from "@/components/ny-time";
@@ -131,16 +131,31 @@ function Limits({ d }: { d: Desk }) {
 
 function EngineCard({ d, e }: { d: Desk; e: string }) {
   const r = d.snapshots[e];
-  const snap = r && r.ok ? r.data.rows[0] : undefined;
+  // Every account's row, each in its own block named by its account; the positions of them all in one list.
+  const acc = accountRows(r);
   return (
     <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
       <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
       {!r || !r.ok ? (
         <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
-      ) : !snap ? (
+      ) : acc.rows.length === 0 && acc.skipped === 0 ? (
         <div className="mt-2"><NotReported what={`${label(e)} snapshot`} why="The api holds no snapshot for it." source={snapshotSource(e)} last={null} /></div>
       ) : (
-        <EnginePanel snap={snap} seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} />
+        <>
+          {acc.rows.map((snap) => (
+            <div key={snap.account_ref} data-account={snap.account_ref} className={acc.rows.length > 1 ? "border-border mt-3 rounded-md border p-3" : undefined}>
+              {acc.rows.length > 1 ? <h3 className="font-semibold">{accountLine(e, snap, acc.rows)}</h3> : null}
+              <EnginePanel snap={snap} />
+            </div>
+          ))}
+          {acc.skipped > 0 ? <div className="mt-2"><AccountsSkipped engine={e} n={acc.skipped} /></div> : null}
+          {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
+          {acc.rows.length > 0 ? (
+            <div className="mt-4">
+              <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} />
+            </div>
+          ) : null}
+        </>
       )}
     </Card>
   );
@@ -165,7 +180,8 @@ function Reconcile({ d }: { d: Desk }) {
   );
 }
 
-function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
+/** One account's row of an engine's snapshot: freshness, health, budget, latches, working orders and service levels. */
+function EnginePanel({ snap }: { snap: SnapshotRow }) {
   const s = snap.state;
   const f = freshnessOf({ ageS: snap.age_s, stale: snap.stale });
   const stale = isStale(f);
@@ -180,9 +196,6 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
       <p className="text-sm">
         Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
       </p>
-
-      {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
-      <LivePositionRows seed={seed} name={label(s.engine)} />
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>

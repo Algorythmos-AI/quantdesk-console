@@ -1,7 +1,7 @@
 import { ArmLimits, TileBadge } from "@/components/desk-parts";
 import { Countdown, Sourced } from "@/components/client/ages";
 import { headStart, Pane, When } from "@/components/pane";
-import { FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
+import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -10,7 +10,8 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
-import { label } from "@/lib/safety";
+import { ACCOUNT_SEP, label, tilesOf } from "@/lib/safety";
+import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
@@ -24,16 +25,22 @@ function riskOf(d: Desk) {
   const nowMs = d.now.getTime();
   const arm = d.control.ok ? d.control.data.arms : [];
   const live = arm.find((a) => a.armed && a.record && Date.parse(a.record.expires_at) > nowMs);
+  // Every account's row of every engine, never only the first: a second account's position is counted too.
   const snaps = d.engines.map((e) => {
     const r = d.snapshots[e];
-    return { e, r, snap: r && r.ok ? (r.data.rows[0] ?? null) : null };
+    return { e, r, ...accountRows(r) };
   });
-  const known = snaps.filter((x) => x.snap !== null);
-  const openPositions = known.reduce((a, x) => a + x.snap!.state.positions.length, 0);
-  const usedGross = known.reduce((a, x) => a + x.snap!.state.used_usd, 0);
-  const allKnown = known.length === snaps.length && snaps.length > 0;
-  // Gross and the broker's position count are account-wide: the newest snapshot that carries them speaks for the account.
-  const acct = known.map((x) => x.snap!).sort((a, b) => a.age_s - b.age_s).map((s) => s.account).find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);
+  const rows = snaps.flatMap((x) => x.rows);
+  const openPositions = rows.reduce((a, x) => a + x.state.positions.length, 0);
+  const usedGross = rows.reduce((a, x) => a + x.state.used_usd, 0);
+  // A total is shown only when every engine has a row and no row was skipped: one left out would read as more room.
+  const allKnown = snaps.length > 0 && snaps.every((x) => x.rows.length > 0 && x.skipped === 0);
+  // Gross and the broker's position count are account-wide: the armed account's newest row that carries them speaks for it.
+  const acct = rows
+    .filter((x) => !live || x.account_ref === live.account_ref)
+    .sort((a, b) => a.age_s - b.age_s)
+    .map((s) => s.account)
+    .find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);
   return { d, view, live, snaps, openPositions, usedGross, allKnown, acct };
 }
 
@@ -74,7 +81,7 @@ export default async function RiskPage() {
                 {acct?.brokerPositionCount != null ? <>, over <strong className="tabular-nums">{acct.brokerPositionCount}</strong> position{acct.brokerPositionCount === 1 ? "" : "s"} at the broker</> : null}.
               </li>
             </ul>
-            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing: a total over some engines would read as more room than there is.</p> : null}
+            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
           </div>
         ) : (
           <div className="mt-2">
@@ -97,25 +104,33 @@ export default async function RiskPage() {
           <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Engine</th><th scope="col" className="p-2">Snapshot</th><th scope="col" className="p-2">Budget used / left</th><th scope="col" className="p-2">Latches</th><th scope="col" className="p-2">Kill</th></tr></thead>
             <tbody>
-              {snaps.map(({ e, snap }) => {
+              {snaps.flatMap(({ e, rows }) => {
+                // One row per account, named by its account when there is more than one; none: the engine's one row.
+                const kills = tilesOf(view, "kill", e);
+                return (rows.length > 0 ? rows : [null]).map((snap) => {
                 const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+                const kill = kills.length > 1 && snap ? kills.find((t) => t.key === `kill-${e}${ACCOUNT_SEP}${snap.account_ref}`) : kills[0];
                 return (
-                  <tr key={e} className="border-border border-t" data-testid={`risk-${e}`}>
-                    <th scope="row" className="p-2 font-medium">{label(e)}</th>
+                  <tr key={`${e}-${snap?.account_ref ?? ""}`} className="border-border border-t" data-testid={`risk-${e}`} data-account={snap?.account_ref}>
+                    <th scope="row" className="p-2 font-medium">{snap ? accountLine(e, snap, rows) : label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
                     <td className="p-2 tabular-nums">{snap ? `${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}` : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
-                    <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={view.tiles.find((t) => t.key === `kill-${e}`)} missing="Unknown" /></Sourced></span></td>
+                    <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={kill} missing="Unknown" /></Sourced></span></td>
                   </tr>
                 );
+                });
               })}
             </tbody>
           </table>
         </ScrollBox>
-        {snaps.filter((x) => !x.snap).map(({ e, r }) => (
+        {snaps.filter((x) => x.rows.length === 0 && x.skipped === 0).map(({ e, r }) => (
           <div key={e} className="mt-2">
             {r && !r.ok && !isNoneYet(r) ? <ReadFailed what={`${label(e)} snapshot`} r={r} /> : <NotReported what={`${label(e)} snapshot`} why="Budget and latches are not known without it." source={snapshotSource(e)} />}
           </div>
+        ))}
+        {snaps.filter((x) => x.skipped > 0).map(({ e, skipped }) => (
+          <div key={`skipped-${e}`} className="mt-2"><AccountsSkipped engine={e} n={skipped} /></div>
         ))}
       </Card>
             );
