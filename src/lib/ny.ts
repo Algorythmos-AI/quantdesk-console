@@ -31,6 +31,15 @@ export function nyStamp(iso: string): string {
   return Number.isFinite(t) ? `${stampFmt.format(new Date(t))} New York` : "time not readable";
 }
 
+/**
+ * The New York calendar day `days` whole days before the New York day of `nowMs`, YYYY-MM-DD. Counted on the calendar,
+ * never as 24-hour blocks, so a day that is 23 or 25 hours long (a clock change) never moves the answer by a day.
+ */
+export function nyDayBefore(nowMs: number, days: number): string {
+  const [y, m, d] = nyDate(nowMs).split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! - days, 12)).toISOString().slice(0, 10);
+}
+
 /** Whole days from a YYYY-MM-DD (or an ISO instant's New York day) to the New York day of `nowMs`; null when unreadable. */
 export function nyDaysSince(dayOrIso: string, nowMs: number): number | null {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(dayOrIso) ? dayOrIso : Number.isFinite(Date.parse(dayOrIso)) ? nyDate(Date.parse(dayOrIso)) : null;
