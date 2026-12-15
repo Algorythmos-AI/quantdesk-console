@@ -10,6 +10,22 @@ import { SOURCES } from "@/lib/sources";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations" };
 
+function AppTile({ id, status, heard, version, failing }: { id: string; status: React.ReactNode; heard: React.ReactNode; version: string; failing: React.ReactNode }) {
+  return (
+    <li data-testid={`app-${id}`} className="bg-inset border-border rounded-card min-w-0 border p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold">{id}</span>
+        {status}
+      </div>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">Last heard</dt><dd>{heard}</dd>
+        <dt className="text-muted-foreground">Version</dt><dd className="font-mono [overflow-wrap:anywhere]">{version}</dd>
+        <dt className="text-muted-foreground">Failing check</dt><dd>{failing}</dd>
+      </dl>
+    </li>
+  );
+}
+
 export default async function OperationsPage() {
   const [h, audit, ready] = await Promise.all([readHealth(), readAudit(30), readReadiness()]);
   return (
@@ -25,23 +41,20 @@ export default async function OperationsPage() {
         ) : (
           <>
             <p className="mt-1 text-sm">Overall: <StatusBadge s={h.data.status} /></p>
-            <ScrollBox label="Health per app and deploy versions">
-              <table className="w-full min-w-[40rem] text-left text-sm">
-                <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">App</th><th scope="col" className="p-2">State</th><th scope="col" className="p-2">Last heard</th><th scope="col" className="p-2">Deployed version</th><th scope="col" className="p-2">Failing check</th></tr></thead>
-                <tbody>
-                  <tr className="border-border border-t" data-testid="app-api"><th scope="row" className="p-2 font-normal">api</th><td className="p-2"><StatusBadge s={h.data.api.status} /></td><td className="p-2">now</td><td className="p-2 font-mono text-xs">contracts {h.data.api.contracts_sha256.slice(0, 12)}</td><td className="p-2">{apiFailingCodes(h.data.api).join(", ") || "—"}</td></tr>
-                  {h.data.services.map((s) => (
-                    <tr key={s.service} className="border-border border-t" data-testid={`app-${s.service}`}>
-                      <th scope="row" className="p-2 font-normal">{s.service}</th>
-                      <td className="p-2"><StatusBadge s={s.status} /></td>
-                      <td className="p-2">{s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}</td>
-                      <td className="p-2 font-mono text-xs">{s.version ?? "—"}</td>
-                      <td className="p-2">{s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || "—")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollBox>
+            {/* One tile per app: its state in word and icon first, then when it was last heard, its version and any failing check. */}
+            <ul aria-label="Health per app and deploy versions" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <AppTile id="api" status={<StatusBadge s={h.data.api.status} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
+              {h.data.services.map((s) => (
+                <AppTile
+                  key={s.service}
+                  id={s.service}
+                  status={<StatusBadge s={s.status} />}
+                  heard={s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}
+                  version={s.version ?? "—"}
+                  failing={s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || "—")}
+                />
+              ))}
+            </ul>
             <p className="text-muted-foreground mt-2 text-xs">Image digests are not in the api&apos;s health read: the version each app reports is shown, and the host&apos;s release notice carries the digest.</p>
           </>
         )}
