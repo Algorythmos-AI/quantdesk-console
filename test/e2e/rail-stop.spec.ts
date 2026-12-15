@@ -129,7 +129,7 @@ test.describe("Stop, from the strip on every page", () => {
   test("a list carried over from an earlier page offers engines only while it is current", async ({ page }) => {
     test.slow();
     await page.goto("/live");
-    await page.getByRole("link", { name: "Trades" }).first().click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Review", exact: true }).click();
     await expect(page).toHaveURL(/\/trades$/);
     await page.getByTestId("rail-stop").click();
     const dlg = page.getByTestId("rail-stop-dialog");
