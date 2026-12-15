@@ -15,7 +15,7 @@ const read = (c: ControlState) => deskStateOf({ ok: true, data: c }, now);
 
 describe("what one read of the control state says for the top line", () => {
   it("armed accounts, no kill, and the age of the document", () => {
-    expect(read(control())).toEqual({ kills: [], armed: ["live-main"], ageS: 3 });
+    expect(read(control())).toEqual({ kills: [], armed: ["live-main"], endsInS: { "live-main": 14_400 }, ageS: 3 });
   });
   it("an arming whose window has ended, or that is off, is not armed", () => {
     expect(read(control({ arms: [{ account_ref: "live-main", armed: true, record: record("2026-01-05T14:00:00Z"), seq: 4 }] }))!.armed).toEqual([]);
@@ -41,9 +41,9 @@ describe("what one read of the control state says for the top line", () => {
 });
 
 describe("the armed and kill line at the top of every page", () => {
-  const idle: DeskStateRead = { kills: [], armed: [], ageS: 2 };
-  const armed: DeskStateRead = { kills: [], armed: ["live-main"], ageS: 2 };
-  const killed: DeskStateRead = { kills: [{ where: "root", level: 3 }], armed: ["live-main"], ageS: 2 };
+  const idle: DeskStateRead = { kills: [], armed: [], endsInS: {}, ageS: 2 };
+  const armed: DeskStateRead = { kills: [], armed: ["live-main"], endsInS: { "live-main": 3600 }, ageS: 2 };
+  const killed: DeskStateRead = { kills: [{ where: "root", level: 3 }], armed: ["live-main"], endsInS: { "live-main": 3600 }, ageS: 2 };
 
   it("armed, with its age", () => {
     expect(deskBanner(armed, 4)).toMatchObject({ state: "armed", word: "Armed: live-main", age: "read 6 s ago" });
@@ -54,7 +54,7 @@ describe("the armed and kill line at the top of every page", () => {
   });
   it("a kill is the headline, in the tone of a switch that is on, and says whether trading is armed", () => {
     expect(deskBanner(killed, 1)).toMatchObject({ state: "kill", tone: "bad", word: "Kill 3 on every engine", line: "Trading is armed on live-main." });
-    expect(deskBanner({ kills: [{ where: "root", level: 1 }, { where: "options_clone", level: null }], armed: [], ageS: 0 }, 0).word).toBe("Kill 1 on every engine; Kill file unreadable (counts as kill 1) on options clone");
+    expect(deskBanner({ kills: [{ where: "root", level: 1 }, { where: "options_clone", level: null }], armed: [], endsInS: {}, ageS: 0 }, 0).word).toBe("Kill 1 on every engine; Kill file unreadable (counts as kill 1) on options clone");
   });
   it("a kill stays shown however old the read is, and says the rest may have changed", () => {
     const v = deskBanner(killed, 600);
@@ -72,7 +72,7 @@ describe("the armed and kill line at the top of every page", () => {
     expect(deskBanner(armed, 600).line).toContain("showed trading armed on live-main and no kill");
   });
   it("a read with no usable time is not known now either", () => {
-    expect(deskBanner({ kills: [], armed: [], ageS: null }, 0)).toMatchObject({ state: "unknown", age: "read, age not known" });
+    expect(deskBanner({ kills: [], armed: [], endsInS: {}, ageS: null }, 0)).toMatchObject({ state: "unknown", age: "read, age not known" });
   });
   it("speaks for the control state alone: no kill is never said of the whole desk", () => {
     for (const r of [idle, armed]) expect(deskBanner(r, 0).line).not.toMatch(/No kill is on/);
@@ -89,8 +89,8 @@ describe("the armed and kill line at the top of every page", () => {
 });
 
 describe("what the top line holds from one draw to the next", () => {
-  const idle: DeskStateRead = { kills: [], armed: [], ageS: 1 };
-  const killed: DeskStateRead = { kills: [{ where: "root", level: 2 }], armed: [], ageS: 1 };
+  const idle: DeskStateRead = { kills: [], armed: [], endsInS: {}, ageS: 1 };
+  const killed: DeskStateRead = { kills: [{ where: "root", level: 2 }], armed: [], endsInS: {}, ageS: 1 };
 
   it("the newest read replaces the one held, and an answer from an older draw is left out", () => {
     const first = heldAfter(null, idle, 100);
@@ -110,5 +110,27 @@ describe("what the top line holds from one draw to the next", () => {
     expect(v.line).toMatch(/newest read of the control state failed.*shown until a new read says otherwise/);
     // The next read that succeeds says what is so now.
     expect(heldAfter(h, idle, 300)).toEqual({ read: idle, stamp: 300, failedSince: false });
+  });
+});
+
+describe("the arming window, counted down in the strip", () => {
+  const armed: DeskStateRead = { kills: [], armed: ["live-main"], endsInS: { "live-main": 3600 }, ageS: 2 };
+  it("counts down from the read, by the time since the draw", () => {
+    expect(deskBanner(armed, 0).armEnds).toBe("arming ends in 1 h 00 min");
+    expect(deskBanner(armed, 20).armEnds).toBe("arming ends in 59 min");
+  });
+  it("an arming whose window ends while the page is open is no longer armed", () => {
+    // The read is not late yet: the window simply ended.
+    const short: DeskStateRead = { ...armed, endsInS: { "live-main": 5 } };
+    expect(deskBanner(short, 6)).toMatchObject({ state: "idle", word: "Not armed", armEnds: null });
+  });
+  it("with two accounts armed, names the one whose window ends first", () => {
+    const two: DeskStateRead = { kills: [], armed: ["live-a", "live-b"], endsInS: { "live-a": 7200, "live-b": 1200 }, ageS: 0 };
+    expect(deskBanner(two, 0).armEnds).toBe("arming of live-b ends in 20 min");
+  });
+  it("says no end when the read is late, or not known", () => {
+    expect(deskBanner(armed, 120).armEnds).toBeNull();
+    expect(deskBanner(null, 0).armEnds).toBeNull();
+    expect(deskBanner("reading", 0).armEnds).toBeNull();
   });
 });
