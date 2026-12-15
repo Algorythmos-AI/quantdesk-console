@@ -6,6 +6,7 @@ import { NavTabs } from "@/components/client/nav-tabs";
 import { deskStateOf, type DeskStateRead } from "@/lib/desk-state";
 import { readControlState } from "@/lib/reads";
 import { stampNow } from "@/lib/stamp";
+import { mono, sans } from "./fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -40,7 +41,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const stamp = stampNow();
   const desk = deskRead();
   return (
-    <html lang="en">
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body className="min-h-screen">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-2">
           Skip to the page
