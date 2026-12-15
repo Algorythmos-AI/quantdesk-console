@@ -381,6 +381,8 @@ export function LiveLink() {
     <div className="text-xs">
       <p data-testid="live-link" data-refreshing={refreshing ? "" : undefined} data-stalled={stalled ? "" : undefined} data-stream={state}>
         <Badge tone={state === "live" ? "good" : state === "connecting" ? "neutral" : state === "offline" || state === "unreachable" || state === "signed_out" ? "bad" : "warn"} unknown={state === "connecting"}>
+          {/* The dot breathes only while updates really arrive: it is the stream's own state, never decoration. */}
+          {state === "live" ? <span aria-hidden data-live-dot className="live-dot bg-good mr-0.5 inline-block size-1.5 rounded-full" /> : null}
           {LINK_WORDS[state]}
         </Badge>
       </p>

@@ -3,7 +3,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLElement>) {
-  return <section className={cn("bg-card border-border rounded-card border p-4", className)} {...props} />;
+  return <section className={cn("surface border-border rounded-card border p-4", className)} {...props} />;
 }
 /** A card's heading. An icon, when given, is decoration beside the words: it is hidden from a screen reader. */
 export function CardTitle({ className, icon: Icon, children, ...props }: React.HTMLAttributes<HTMLHeadingElement> & { icon?: LucideIcon }) {
