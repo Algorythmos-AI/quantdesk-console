@@ -20,7 +20,7 @@ export async function OptionsDesk() {
   const edition = focus.ok ? await readEdition(focus.data.session) : null;
   return (
     <Card aria-labelledby="focus-h" data-testid="focus">
-      <CardTitle id="focus-h">Focus names and the edition behind them</CardTitle>
+      <CardTitle id="focus-h">Focus names and their edition</CardTitle>
       {!focus.ok ? (
         isNoneYet(focus) ? (
           <div className="mt-2"><NotReported what="Focus names" why="No options edition has been sent to the api yet." source={SOURCES.focus} last={null} /></div>

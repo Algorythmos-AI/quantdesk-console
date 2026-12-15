@@ -12,7 +12,7 @@ import { freshnessOf, isStale, MARK_OLD_AFTER_S, staleReason } from "@/lib/fresh
 import { num, price, rMult, usd, words } from "@/lib/format";
 import type { EngineLive } from "@/lib/live-store";
 import { timeline } from "@/lib/now-state";
-import { EXPIRY_RULES, fillsToday, funnel } from "@/lib/options-day";
+import { fillsToday, funnel } from "@/lib/options-day";
 import { snapshotSource, SOURCES } from "@/lib/sources";
 import type { Counted, DecisionsView, Report } from "@/lib/types";
 import { LiveAge, LiveDuration, MarkFigure, Sourced } from "./ages";
@@ -214,9 +214,13 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
             </dl>
           </Rows>
           <p className="text-muted-foreground mt-1 text-xs" data-testid="decisions-source">
-            Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal.
-            {dec ? ` The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : " The api's day count could not be read."}
+            {dec ? `The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : "The api's day count could not be read."}
           </p>
+          <Explain className="mt-1" summary="Where these counts come from">
+            <p className="text-muted-foreground text-xs">
+              Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal. The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).
+            </p>
+          </Explain>
           {fun.refusals.length > 0 ? (
             <ul className="mt-3 space-y-2" data-testid="refusals">
               {fun.refusals.map((x) => (
@@ -226,7 +230,17 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
                     <Badge tone="bad">Refused{x.leg ? `, ${x.leg}` : ""}</Badge>
                     {x.code ? <code className="text-xs">{x.code}</code> : null}
                   </span>
-                  <span className="mt-0.5 block">{x.words}</span>
+                  {/* The reason in a few words; how it was worked out is behind Explain. */}
+                  {x.words.includes(": ") ? (
+                    <>
+                      <span className="mt-0.5 block">{x.words.slice(0, x.words.indexOf(": "))}.</span>
+                      <Explain summary="Why it was refused">
+                        <span className="text-muted-foreground block text-xs">{x.words}</span>
+                      </Explain>
+                    </>
+                  ) : (
+                    <span className="mt-0.5 block">{x.words}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -293,9 +307,11 @@ export function LivePositions({ seed }: { seed: Seed }) {
           </ScrollBox>
         </Rows>
       )}
-      <p className="text-muted-foreground mt-2 text-xs">
-        Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, one older than {MARK_OLD_AFTER_S} s, or one shown while live updates are not arriving, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
-      </p>
+      <Explain className="mt-2" summary="How mark, P&amp;L and R are read">
+        <p className="text-muted-foreground text-xs">
+          Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, one older than {MARK_OLD_AFTER_S} s, or one shown while live updates are not arriving, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures.
+        </p>
+      </Explain>
       {snap ? <LiveNote stamp={s.stamp} late={late} quiet={quiet} what="Positions" /> : null}
     </Card>
   );
@@ -347,10 +363,9 @@ export function LiveFills({ seed, tca }: { seed: Seed; tca: ApiResult<Counted<Re
             ))}
           </ul>
         ) : (
-          <NotReported what="Execution quality for today" why="Slippage against arrival and decision, fill rate, time to fill and spread paid come from the session's report." source={SOURCES.tca} last={tcaLast} />
+          <NotReported what="Execution quality for today" why="Slippage against arrival and decision, fill rate, time to fill and spread paid come from the session's report." source={SOURCES.tca} last={tcaLast} brief />
         )}
       </div>
-      <p className="text-muted-foreground mt-2 text-xs">The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).</p>
     </Card>
   );
 }

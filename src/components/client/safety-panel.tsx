@@ -3,6 +3,7 @@
 import { CircleHelp, OctagonX, ShieldCheck, ShieldMinus, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { describeAge } from "@/lib/freshness";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
@@ -62,7 +63,7 @@ export function SafetySync({ view, stamp }: Held) {
  * `stamp` is the stamp of the draw this card belongs to. While the view it holds is from an earlier draw (a page
  * just opened whose own read is not in yet), an "all clear" is not repeated: the card says it is being read again.
  */
-export function SafetyPanelHost({ stamp }: { stamp: number }) {
+export function SafetyPanelHost({ stamp, compact = false }: { stamp: number; compact?: boolean }) {
   const h = useSyncExternalStore(subscribe, () => held, () => null);
   if (h === null) {
     return (
@@ -84,7 +85,7 @@ export function SafetyPanelHost({ stamp }: { stamp: number }) {
       </p>
     );
   }
-  return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} />;
+  return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} compact={compact} />;
 }
 
 /**
@@ -92,7 +93,7 @@ export function SafetyPanelHost({ stamp }: { stamp: number }) {
  * dispute (#707), nor once the page itself has stopped being redrawn. The sources' ages count on in the browser. A "switch is on" stays shown: a stopped page
  * never hides a kill, it only stops claiming that nothing is wrong.
  */
-export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: SafetyView; stamp: number; earlier?: boolean }) {
+export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = false }: { view: SafetyView; stamp: number; earlier?: boolean; compact?: boolean }) {
   const age = useAgeS(stamp);
   // Every source is as old as the server found it plus the time since: one that passes its limit here turns late here.
   const view = ageSafetyView(drawn, age);
@@ -136,7 +137,14 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
           ))}
         </ul>
       ) : null}
-      {calm.length > 0 ? (
+      {/* Compact (an engine's own page): the quiet switches are a count, and the card's full list and its sources are
+          on Today. Anything on, late, unknown or with a reason keeps its tile above, as everywhere. */}
+      {compact ? (
+        <p data-testid="safety-compact" className={cn("text-muted-foreground mt-3 text-sm", dim)}>
+          {calm.length > 0 ? `${calm.length} other ${calm.length === 1 ? "switch" : "switches"} off, from fresh sources. ` : null}
+          <Link href="/" className="text-primary underline">All switches on Today</Link>
+        </p>
+      ) : calm.length > 0 ? (
         <ul aria-label="Switches that read off" className={cn("mt-3 flex flex-wrap gap-1.5", dim)}>
           {calm.map((t) => (
             <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border bg-inset rounded-chip inline-flex items-center gap-1.5 border py-0.5 pr-0.5 pl-2 text-xs">
@@ -146,6 +154,7 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
           ))}
         </ul>
       ) : null}
+      {compact ? null : (
       <p className="text-muted-foreground mt-3 text-xs">
         Sources:{" "}
         {view.sources.map((s, i) => (
@@ -156,6 +165,7 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
           </span>
         ))}
       </p>
+      )}
     </div>
   );
 }

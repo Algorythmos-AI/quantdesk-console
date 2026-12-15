@@ -1,6 +1,7 @@
 import { NotReported, ReadFailed } from "@/components/notices";
 import { ProtectedWord, TimelineList } from "@/components/order-parts";
 import { Badge } from "@/components/ui/badge";
+import { Explain } from "@/components/ui/explain";
 import { Card, CardTitle } from "@/components/ui/card";
 import type { ApiResult } from "@/lib/api";
 import { num, usd } from "@/lib/format";
@@ -41,9 +42,11 @@ export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEv
           <p className="mt-1 text-sm">
             <strong>{progress.clean}</strong> of {progress.needed} clean sessions in a row.
           </p>
-          <p className="text-muted-foreground text-xs">
-            Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip.
-          </p>
+          <Explain summary="What counts as clean">
+            <p className="text-muted-foreground text-xs">
+              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip.
+            </p>
+          </Explain>
           {orders.ok && orders.data.older ? (
             <p data-testid="older-not-shown" className="text-warn mt-1 text-xs">
               Only the newest {num(orders.data.rows.length + orders.data.skipped)} order events were read: sessions older than those are not shown or counted here.
