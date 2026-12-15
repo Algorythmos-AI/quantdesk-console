@@ -51,4 +51,11 @@ test.describe("Today's line for each other engine", () => {
     await expect(row.locator('[data-account="live-second"]')).toContainText("1 position not protected at broker");
     await expect(row.locator("[data-account]")).toHaveCount(2);
   });
+  test("an account row that could not be read is said as not known, never left out", async ({ page, scenario }) => {
+    await scenario("bad_account_row");
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row).toContainText("1 position, protected at broker");
+    await expect(page.getByTestId("today-engine-skipped-gap_hunter")).toContainText("1 more account row of Gap Hunter could not be read");
+  });
 });

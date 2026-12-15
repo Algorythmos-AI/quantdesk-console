@@ -102,6 +102,15 @@ function OtherEngines({ d }: { d: Desk }) {
               {rows.map((snap, i) => (
                 <EngineLine key={snap?.account_ref ?? i} name={rows.length > 1 && snap ? `${label(e)} · ${snap.account_ref}` : label(e)} snap={snap} />
               ))}
+              {/* A row that could not be read may be an account holding a position: said as not known, never left out. */}
+              {r && r.ok && r.data.skipped > 0 && r.data.rows.length > 0 ? (
+                <p data-testid={`today-engine-skipped-${e}`} className="border-warn/70 bg-warn-bg/30 rounded-card flex flex-wrap items-center gap-2 border border-dashed p-3 text-sm">
+                  <Badge tone="warn" unknown>Not known</Badge>
+                  <span>
+                    {r.data.skipped === 1 ? "1 more account row" : `${r.data.skipped} more account rows`} of {label(e)} could not be read: whether {r.data.skipped === 1 ? "it holds" : "they hold"} a position, and whether it is protected, is not known.
+                  </span>
+                </p>
+              ) : null}
             </li>
           );
         })}
