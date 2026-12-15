@@ -39,6 +39,13 @@ test.describe("every account's row of a snapshot", () => {
     await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toBeVisible();
   });
 
+  test("Live names the readable account's positions when another account's row was skipped", async ({ page, scenario }) => {
+    await scenario("bad_account_row");
+    await page.goto("/live");
+    await expect(page.locator('[data-testid="engine-gap_hunter"] [data-testid="position-row"][data-position-account="live-main"]')).toContainText("live-main");
+    await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toBeVisible();
+  });
+
   test("Live names no account when an engine reports only one", async ({ page }) => {
     await page.goto("/live");
     await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toHaveCount(0);
