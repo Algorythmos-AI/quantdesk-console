@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row" | "zero_budget";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -149,6 +149,8 @@ function view(): Fixtures {
     row.stale = scenario === "stale";
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
+    // "zero_budget": every engine armed with an explicit budget of US$0, which the arm form and the schema accept.
+    if (scenario === "zero_budget") Object.assign(st, { budget_usd: 0, used_usd: 0, left_usd: 0 });
     if (scenario === "flag_no_stop_id" && e === "gap_hunter") {
       (st.positions as Record<string, unknown>[])[0]!.stop_order_ids = [];
       st.working_orders = [];
