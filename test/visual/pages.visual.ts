@@ -36,8 +36,9 @@ async function open(page: Page, path: string): Promise<void> {
   // The console drew the page at the frozen instant, not at today's date: a run whose server clock was not frozen
   // would pass on the day its pictures were made and fail on every day after.
   const days = await page.locator("time[datetime]").evaluateAll((els) => els.map((e) => e.getAttribute("datetime") ?? ""));
+  // On the frozen day itself the real today and the frozen one are the same date, and the check can tell nothing apart.
   const today = nyDay(Date.now());
-  expect(days.filter((d) => d.startsWith(today)), "a time drawn at the real today, not at the frozen instant").toEqual([]);
+  if (today !== nyDay(AT)) expect(days.filter((d) => d.startsWith(today)), "a time drawn at the real today, not at the frozen instant").toEqual([]);
 }
 
 async function shot(page: Page, name: string): Promise<void> {
