@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, sendRefusal } from "@/lib/control-form";
+import { CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, type ControlCall, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, sendRefusal } from "@/lib/control-form";
 import { controlListsNow, subscribeControlLists } from "./control-bar-host";
 import { beginControlPost, controlBarOnPage, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { askConsole } from "./reach";
@@ -65,7 +65,7 @@ export function StopControl() {
 
   return (
     <>
-      <Button variant="danger" className="min-h-9 shrink-0 px-3" aria-haspopup="dialog" data-testid="rail-stop" onClick={show}>
+      <Button variant="danger" className="shrink-0 px-3" aria-haspopup="dialog" data-testid="rail-stop" onClick={show}>
         <OctagonX aria-hidden className="size-4" strokeWidth={2.5} />
         Stop…
       </Button>
@@ -139,42 +139,70 @@ export function StopControl() {
   );
 }
 
+/** A call the owner must still see: on its way, or answered with anything but done (`isKept`). */
+const open_ = (c: ControlCall): boolean => c.sending || isKept(c);
+
+function CallLine({ c, dismiss }: { c: ControlCall; dismiss: boolean }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-sm" data-call={c.key}>
+      {c.outcome ? (
+        <>
+          <Badge tone={c.outcome.tone}>{c.outcome.headline}</Badge>
+          <span>
+            {c.label}: {c.outcome.detail}
+          </span>
+        </>
+      ) : (
+        <>
+          <Badge tone="warn" unknown>
+            Sending: {c.label}
+          </Badge>
+          <span>Sent, no answer yet. Every kill can still be sent.</span>
+        </>
+      )}
+      {c.clearRace ? <span className="text-warn basis-full font-semibold">{CLEAR_RACE_WORDS}</span> : null}
+      {dismiss && isKept(c) ? (
+        <Button variant="outline" onClick={() => dismissControlCall(c.key)} aria-label={`Dismiss: ${c.label}`}>
+          Dismiss
+        </Button>
+      ) : null}
+    </p>
+  );
+}
+
 /**
- * The answers to the owner's control calls, said under the strip on every page that has no owner controls of its own:
- * most pages have none, and a kill sent from the strip is answered where it was sent. Where the page's controls are
- * drawn, they say the same lines, and these step aside so an answer is said once.
+ * The calls the owner must still see, inside the sticky strip on every page: a kill on its way, or one answered with
+ * anything but done (not confirmed, refused, outcome unknown), stays in view wherever the page is scrolled and wherever
+ * it was sent from. On a page with its own owner controls those say the same lines and carry Dismiss, and announce
+ * them; here they are shown, not announced again.
  */
-export function StopOutcome() {
+export function StopOutcomeOpen() {
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
   const barShown = useSyncExternalStore(subscribeControlOutcome, controlBarOnPage, () => false);
-  if (barShown) return null;
+  const open = calls.filter(open_);
   return (
-    <div role="status" aria-live="polite" data-testid="rail-result" className={calls.length === 0 ? "" : "border-border bg-card border-b"}>
-      <div className={calls.length === 0 ? "hidden" : "mx-auto max-w-6xl space-y-1 px-4 py-2"}>
-        {calls.map((c) => (
-          <p key={c.key} className="flex flex-wrap items-center gap-2 text-sm" data-call={c.key}>
-            {c.outcome ? (
-              <>
-                <Badge tone={c.outcome.tone}>{c.outcome.headline}</Badge>
-                <span>
-                  {c.label}: {c.outcome.detail}
-                </span>
-              </>
-            ) : (
-              <>
-                <Badge tone="warn" unknown>
-                  Sending: {c.label}
-                </Badge>
-                <span>Sent, no answer yet. Every kill can still be sent.</span>
-              </>
-            )}
-            {c.clearRace ? <span className="text-warn basis-full font-semibold">{CLEAR_RACE_WORDS}</span> : null}
-            {isKept(c) ? (
-              <Button variant="outline" className="min-h-9" onClick={() => dismissControlCall(c.key)} aria-label={`Dismiss: ${c.label}`}>
-                Dismiss
-              </Button>
-            ) : null}
-          </p>
+    <div role={barShown ? undefined : "status"} aria-live={barShown ? undefined : "polite"} data-testid="rail-open" className={open.length === 0 ? "hidden" : "mx-auto max-w-6xl space-y-1 px-4 pb-2"}>
+      {open.map((c) => (
+        <CallLine key={c.key} c={c} dismiss={!barShown} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A call answered done, said under the strip where it scrolls away with the page, so a done kill does not keep a
+ * phone's screen. Only on a page with no owner controls of its own: where they are drawn, they say it.
+ */
+export function StopOutcomeDone() {
+  const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
+  const barShown = useSyncExternalStore(subscribeControlOutcome, controlBarOnPage, () => false);
+  const done = calls.filter((c) => !open_(c));
+  if (barShown || done.length === 0) return null;
+  return (
+    <div role="status" aria-live="polite" data-testid="rail-done" className="border-border bg-card border-b">
+      <div className="mx-auto max-w-6xl space-y-1 px-4 py-2">
+        {done.map((c) => (
+          <CallLine key={c.key} c={c} dismiss={false} />
         ))}
       </div>
     </div>

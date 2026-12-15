@@ -7,7 +7,7 @@ import type { Tone } from "@/lib/safety";
 import { deskBanner, heldAfter, type DeskHeld, type DeskStateRead } from "@/lib/desk-state";
 import { useAgeS } from "./currency";
 import { NyClock } from "./ny-clock";
-import { StopControl, StopOutcome } from "./stop-control";
+import { StopControl, StopOutcomeDone, StopOutcomeOpen } from "./stop-control";
 
 const STRIP: Record<Tone, string> = { good: "bg-good", warn: "bg-warn", bad: "bg-bad", info: "bg-info", neutral: "bg-muted-foreground" };
 
@@ -52,17 +52,17 @@ export function DeskBanner({ read, stamp }: { read: Promise<DeskStateRead | null
   }, [read, stamp]);
   const since = useAgeS(h?.stamp ?? 0);
   const v = h === null ? deskBanner("reading", 0) : deskBanner(h.read, since, h.failedSince);
+  const calm = v.state === "armed" || v.state === "idle";
   return (
     <>
       <aside aria-label="Armed and kill state" data-testid="desk-banner" data-state={v.state} className="border-border bg-card/90 sticky top-0 z-40 border-b backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-x-3 px-4 py-2">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
           <span aria-hidden className={cn("w-1 self-stretch rounded-full", STRIP[v.tone])} />
           <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <Badge tone={v.tone} unknown={v.state === "unknown"} size="md">
               {v.word}
             </Badge>
-            {/* The line is said in full whenever it carries a warning; a calm line folds away on a phone, its badge says it. */}
-            <span className={cn("text-muted-foreground", v.state === "armed" || v.state === "idle" ? "hidden md:inline" : "")}>{v.line}</span>
+            <span className={cn("hidden md:inline", calm && "text-muted-foreground")}>{v.line}</span>
           </p>
           <span className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-3">
             <NyClock />
@@ -70,11 +70,15 @@ export function DeskBanner({ read, stamp }: { read: Promise<DeskStateRead | null
           </span>
           {/* Stop is drawn with the strip, before any read answers, and needs none. */}
           <StopControl />
+          {/* On a phone the line takes its own row, at full width, whenever it carries a warning; a calm line ("not
+              armed", "armed") folds away there, its badge says it. */}
+          {calm ? null : <p className="basis-full text-sm md:hidden">{v.line}</p>}
         </div>
+        {/* A kill on its way, or not answered done, stays in view here wherever the page is scrolled. */}
+        <StopOutcomeOpen />
       </aside>
-      {/* The answers to control calls sit under the strip, not in it: they scroll away with the page, so a done kill does
-          not keep a phone's screen. */}
-      <StopOutcome />
+      {/* A call answered done sits under the strip, not in it: it scrolls away with the page. */}
+      <StopOutcomeDone />
     </>
   );
 }
