@@ -138,6 +138,7 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
   // The oldest row speaks for the view's age, and one late row makes it late: a figure is never newer than its source.
   const ageS = Math.max(...rows.map((x) => x.age_s));
   const stale = rows.some((x) => x.stale);
-  const rest = rows.length === 1 ? restMark(rows[0]!) : createHash("sha256").update(rows.map(restMark).join(",")).digest("hex").slice(0, 16);
+  // A row that turns unreadable changes what the page says (its "Not known" line), so the count is in the mark too.
+  const rest = rows.length === 1 && r.data.skipped === 0 ? restMark(rows[0]!) : createHash("sha256").update(`${rows.map(restMark).join(",")}|${r.data.skipped}`).digest("hex").slice(0, 16);
   return { view: { ageS, stale, positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
 }

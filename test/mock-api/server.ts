@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -280,6 +280,8 @@ function view(): Fixtures {
   }
   // "bad_account_row": gap_hunter's read carries a second account row that cannot be read.
   if (scenario === "bad_account_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots.push({ engine: "gap_hunter", broken: true });
+  // "no_readable_row": every row of gap_hunter's read is one that cannot be read.
+  if (scenario === "no_readable_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots = [{ engine: "gap_hunter", broken: true }];
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
     (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });

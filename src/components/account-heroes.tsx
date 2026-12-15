@@ -13,7 +13,8 @@ import { stampNow } from "@/lib/stamp";
  * `fresh`: each line carries its own row's freshness badge.
  */
 export function AccountHeroes({ engine, acc, kill, market, fresh = false }: { engine: string; acc: AccountRows; kill: KillFile | null; market: "open" | "closed" | null; fresh?: boolean }) {
-  const each: (SnapshotRow | null)[] = acc.rows.length > 0 ? acc.rows : [null];
+  // No row at all: the one line that says so. Every row skipped is not "no snapshot": the skipped line below says it.
+  const each: (SnapshotRow | null)[] = acc.rows.length > 0 ? acc.rows : acc.skipped > 0 ? [] : [null];
   return (
     <>
       {each.map((snap, i) => {

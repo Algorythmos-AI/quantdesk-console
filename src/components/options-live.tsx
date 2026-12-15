@@ -146,7 +146,8 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   const r = d.snapshots[ENGINE];
   const src = snapshotSource(ENGINE);
   // One block per account: a second account's position, kill or latch is said, never only the first row's.
-  const each: (SnapshotRow | null)[] = acc.rows.length > 0 ? acc.rows : [null];
+  // Every row skipped is not "no snapshot": the skipped line below says it, so no block claims there is none.
+  const each: (SnapshotRow | null)[] = acc.rows.length > 0 ? acc.rows : acc.skipped > 0 ? [] : [null];
   return (
     <Card aria-labelledby="now-h" data-testid="now-state">
       <CardTitle id="now-h">Now</CardTitle>

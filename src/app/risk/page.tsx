@@ -31,13 +31,15 @@ function riskOf(d: Desk) {
     return { e, r, ...accountRows(r) };
   });
   const rows = snaps.flatMap((x) => x.rows);
-  const openPositions = rows.reduce((a, x) => a + x.state.positions.length, 0);
-  const usedGross = rows.reduce((a, x) => a + x.state.used_usd, 0);
+  // The limits are the armed account's: its rows are counted against them, on every engine, not only the first row.
+  const armedRows = rows.filter((x) => !live || x.account_ref === live.account_ref);
+  const openPositions = armedRows.reduce((a, x) => a + x.state.positions.length, 0);
+  const usedGross = armedRows.reduce((a, x) => a + x.state.used_usd, 0);
   // A total is shown only when every engine has a row and no row was skipped: one left out would read as more room.
   const allKnown = snaps.length > 0 && snaps.every((x) => x.rows.length > 0 && x.skipped === 0);
   // Gross and the broker's position count are account-wide: the armed account's newest row that carries them speaks for it.
-  const acct = rows
-    .filter((x) => !live || x.account_ref === live.account_ref)
+  const acct = armedRows
+    .slice()
     .sort((a, b) => a.age_s - b.age_s)
     .map((s) => s.account)
     .find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);

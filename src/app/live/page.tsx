@@ -133,6 +133,8 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
   const r = d.snapshots[e];
   // Every account's row, each in its own block named by its account; the positions of them all in one list.
   const acc = accountRows(r);
+  // Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx).
+  const positions = r && r.ok && acc.rows.length > 0 ? <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} /> : null;
   return (
     <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
       <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
@@ -145,16 +147,12 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
           {acc.rows.map((snap) => (
             <div key={snap.account_ref} data-account={snap.account_ref} className={acc.rows.length > 1 ? "border-border mt-3 rounded-md border p-3" : undefined}>
               {acc.rows.length > 1 ? <h3 className="font-semibold">{accountLine(e, snap, acc.rows)}</h3> : null}
-              <EnginePanel snap={snap} />
+              {/* One account: its positions where they always were. More: one list for them all, below the accounts. */}
+              <EnginePanel snap={snap} positions={acc.rows.length === 1 ? positions : null} />
             </div>
           ))}
           {acc.skipped > 0 ? <div className="mt-2"><AccountsSkipped engine={e} n={acc.skipped} /></div> : null}
-          {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
-          {acc.rows.length > 0 ? (
-            <div className="mt-4">
-              <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} />
-            </div>
-          ) : null}
+          {acc.rows.length > 1 ? <div className="mt-4">{positions}</div> : null}
         </>
       )}
     </Card>
@@ -181,7 +179,7 @@ function Reconcile({ d }: { d: Desk }) {
 }
 
 /** One account's row of an engine's snapshot: freshness, health, budget, latches, working orders and service levels. */
-function EnginePanel({ snap }: { snap: SnapshotRow }) {
+function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.ReactNode }) {
   const s = snap.state;
   const f = freshnessOf({ ageS: snap.age_s, stale: snap.stale });
   const stale = isStale(f);
@@ -196,6 +194,8 @@ function EnginePanel({ snap }: { snap: SnapshotRow }) {
       <p className="text-sm">
         Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
       </p>
+
+      {positions}
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Working orders</h3>

@@ -46,6 +46,16 @@ test.describe("every account's row of a snapshot", () => {
     await expect(page.getByTestId("tile-latch-gap_hunter@unread")).toContainText("Not known");
   });
 
+  test("a read whose every row could not be read is never said as \"no snapshot yet\"", async ({ page, scenario }) => {
+    await scenario("no_readable_row");
+    await page.goto("/gap-hunter");
+    const now = page.getByTestId("now-state");
+    await expect(now.getByTestId("accounts-skipped-gap_hunter")).toContainText("1 account row");
+    await expect(now).not.toContainText("No snapshot yet");
+    await expect(page.getByTestId("tile-latch-gap_hunter")).toContainText("Unknown");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
+  });
+
   test("Live, Risk and Calendar say an unreadable account row, never leave it out", async ({ page, scenario }) => {
     await scenario("bad_account_row");
     await page.goto("/live");

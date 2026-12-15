@@ -215,3 +215,12 @@ describe("a snapshot with more than one account's row", () => {
     expect((await answer(twoAccounts(undefined, 1))).skipped).toBe(1);
   });
 });
+
+describe("the mark of a snapshot with rows that could not be read", () => {
+  it("changes when a row turns unreadable while the readable ones stay the same", async () => {
+    const markOf = async (snapshot: SnapshotRead) => (await liveAnswer({ orders: null, snapshot: async () => snapshot }, TODAY, () => NOW)).snapshot.rest;
+    const one = structuredClone(held);
+    if (one.ok) one.data.skipped = 1;
+    expect(await markOf(one)).not.toBe(await markOf(held));
+  });
+});
