@@ -3,8 +3,11 @@ import { ReadinessSource } from "@/components/readiness-source";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Stat } from "@/components/ui/stat";
+import { cn } from "@/lib/utils";
+import { ListChecks } from "lucide-react";
 import { usd } from "@/lib/format";
-import { summarise, type PhaseStatus } from "@/lib/readiness";
+import { summarise, type PhaseStatus, type ReadinessDoc } from "@/lib/readiness";
 import { readReadinessDoc } from "@/lib/reads";
 import { label, type Tone } from "@/lib/safety";
 
@@ -17,6 +20,27 @@ const PHASE: Record<PhaseStatus, { word: string; tone: Tone }> = {
   not_started: { word: "Not started", tone: "neutral" },
   next_phase: { word: "Next phase", tone: "neutral" },
 };
+
+/**
+ * The phases as a stepper, in order: each with its word and icon (never colour alone), the current one marked as the
+ * step the desk is on. Wraps on a phone; the table below keeps every phase's owner, next action and evidence.
+ */
+function PhaseStepper({ phases, current }: { phases: ReadinessDoc["phases"]; current: string | null }) {
+  return (
+    <ol aria-label="Phases, in order" data-testid="phase-stepper" className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+      {phases.map((p) => {
+        const on = p.id === current;
+        return (
+          <li key={p.id} aria-current={on ? "step" : undefined} className={cn("bg-inset border-border rounded-card min-w-0 border p-2", on && "border-info ring-info/40 ring-2")}>
+            <p className="font-mono text-sm font-semibold">{p.id}</p>
+            <p className="truncate text-xs" title={p.name}>{p.name}</p>
+            <Badge className="mt-1" tone={PHASE[p.status].tone}>{PHASE[p.status].word}</Badge>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 export default async function ReadinessPage() {
   const { doc, source, apiReason, readAtMs } = await readReadinessDoc();
@@ -41,11 +65,14 @@ export default async function ReadinessPage() {
             const s = summarise(doc);
             return (
               <Card aria-labelledby="sum-h" data-testid="readiness-summary">
-                <CardTitle id="sum-h">Where the desk stands</CardTitle>
-                <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                  <Badge tone={s.done === s.total ? "good" : "warn"}>{s.done} of {s.total} items done</Badge>
-                  {s.current ? <span>Current phase: <strong>{s.current.id} {s.current.name}</strong>. Next: {s.current.next}</span> : <span>Every phase before go-live is done.</span>}
-                </p>
+                <CardTitle id="sum-h" icon={ListChecks}>Where the desk stands</CardTitle>
+                <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-start">
+                  <Stat label="Checklist" value={`${s.done} of ${s.total}`} meter={{ value: s.done, max: s.total, text: `${s.done} of ${s.total} items done`, tone: s.done === s.total ? "good" : "warn" }} />
+                  <p className="text-sm">
+                    {s.current ? <span>Current phase: <strong>{s.current.id} {s.current.name}</strong>. Next: {s.current.next}</span> : <span>Every phase before go-live is done.</span>}
+                  </p>
+                </div>
+                <PhaseStepper phases={doc.phases} current={s.current?.id ?? null} />
                 <p className="text-muted-foreground mt-1 text-xs">
                   {doc.firstEngine ? `First live engine: ${label(doc.firstEngine)}. ` : ""}
                   {doc.capitalUsd !== null ? `Starting capital: ${usd(doc.capitalUsd)}. ` : ""}Not armed until every item is done.
