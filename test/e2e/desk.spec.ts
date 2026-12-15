@@ -63,7 +63,8 @@ test.describe("engine pages: #642 now-state, #631 progress strip", () => {
   test("#727 skip and count rows that do not fit their contract", async ({ page, scenario }) => {
     await scenario("bad_rows");
     await page.goto("/options");
-    await expect(page.getByTestId("skipped").first()).toContainText("skipped");
+    // The broken snapshot row is an account of the engine: counted and said as not known on the Now card, never dropped.
+    await expect(page.getByTestId("now-state").getByTestId("accounts-skipped-options_clone")).toContainText("1 account row");
   });
 });
 
