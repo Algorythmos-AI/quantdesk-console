@@ -32,15 +32,15 @@ export function meterPercent(value: number, min: number, max: number): number {
  * A figure with its label, and when given its limit as a meter. The figure is text the caller has already formatted
  * (its unit, its sign, "not known"), so this never invents a number.
  */
-export function Stat({ label, value, sub, meter, size = "md", className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; meter?: StatMeter; size?: "md" | "lg"; className?: string }) {
+export function Stat({ label, value, sub, meter, size = "md", className, testId }: { label: string; value: React.ReactNode; sub?: React.ReactNode; meter?: StatMeter; size?: "md" | "lg"; className?: string; testId?: string }) {
   const min = meter?.min ?? 0;
   const known = meter != null && meter.value != null && Number.isFinite(meter.value) && meter.max > min;
   // The meter's own value stays inside its range, like the bar; the real figure, past a limit or not, is in its text.
   const now = known ? Math.min(meter.max, Math.max(min, meter.value!)) : 0;
   return (
-    <div data-slot="stat" className={cn("bg-card border-border rounded-card min-w-0 border p-3", className)}>
-      <p className="text-muted-foreground text-xs font-medium">{label}</p>
-      <p className={cn("mt-1 tabular-nums", size === "lg" ? "text-figure-lg" : "text-figure")}>{value}</p>
+    <div data-slot="stat" data-testid={testId} className={cn("bg-inset border-border rounded-card min-w-0 border p-3", className)}>
+      <p className="eyebrow">{label}</p>
+      <p className={cn("mt-1 font-mono tracking-tight tabular-nums", size === "lg" ? "text-figure-lg" : "text-figure")}>{value}</p>
       {sub ? <p className="text-muted-foreground mt-0.5 text-xs">{sub}</p> : null}
       {meter ? (
         <div className="mt-2">
