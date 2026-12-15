@@ -8,6 +8,8 @@ import { headStart, Late, Pane, Safety, When } from "@/components/pane";
 import { FreshBadge, NotReported, PageTitle, ReadFailed, Skipped } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
+import { Activity } from "lucide-react";
 import type { Seed } from "@/components/client/live-store";
 import { STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
@@ -33,8 +35,8 @@ const HEARTBEAT_MAX_S = EXEC_LIMITS.heartbeatMaxS;
 
 function Fact({ term, children, testId }: { term: string; children: React.ReactNode; testId?: string }) {
   return (
-    <div className="border-border rounded-md border p-3" data-testid={testId}>
-      <dt className="text-muted-foreground text-xs">{term}</dt>
+    <div className="border-border bg-inset rounded-card border p-3" data-testid={testId}>
+      <dt className="text-muted-foreground text-xs font-medium">{term}</dt>
       <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm">{children}</dd>
     </div>
   );
@@ -152,11 +154,11 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   const stamp = stampNow();
   return (
     <Card aria-labelledby="now-h" data-testid="now-state">
-      <CardTitle id="now-h">Now</CardTitle>
-      <p className="mt-2 flex flex-wrap items-center gap-2">
+      <CardTitle id="now-h" icon={Activity}>Now</CardTitle>
+      <p className="mt-3 flex flex-wrap items-center gap-2">
         <Sourced f={f} stamp={stamp}>
-          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
-          <span className="text-sm">{h.line}</span>
+          <Badge tone={h.tone} unknown={!snap} size="md">{h.word}</Badge>
+          <span className="text-base">{h.line}</span>
         </Sourced>
       </p>
       <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -178,7 +180,9 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
           {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : snap.state.slo.heartbeat_age_s === null ? <Sourced f={f} stamp={stamp}><Badge tone="warn">None since execution started</Badge></Sourced> : <LiveHeartbeat atSnapshotS={snap.state.slo.heartbeat_age_s} maxS={HEARTBEAT_MAX_S} snapshot={f} stamp={stamp} />}
         </Fact>
       </dl>
-      <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
+      <Explain className="mt-2" summary="What counts as entries off">
+        <p className="text-muted-foreground text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
+      </Explain>
       {!snap ? <div className="mt-2">{r && !r.ok && !isNoneYet(r) ? <ReadFailed what="Snapshot" r={r} /> : <NotReported what="Snapshot" why={`Nothing has arrived for ${src.what}.`} source={src} last={null} />}</div> : null}
       {r && r.ok ? <Skipped n={r.data.skipped} /> : null}
     </Card>

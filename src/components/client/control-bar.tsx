@@ -190,18 +190,33 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             : "Arm trading";
 
   return (
-    <section aria-labelledby="controls-h" className="border-border bg-card space-y-3 rounded-lg border p-4">
+    <section aria-labelledby="controls-h" className="border-border bg-card rounded-card space-y-3 border p-4">
       <h2 id="controls-h" className="text-base font-semibold">
         Owner controls
       </h2>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries</Button>
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders</Button>
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
-        <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
-        <Button onClick={() => open({ kind: "arm" })}>Arm…</Button>
-        <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
-        <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
+      {/* Grouped by what they do, stopping first. Arm is a plain outline button: the control that starts risk is never
+          the one the eye lands on. */}
+      <div className="grid gap-3 lg:grid-cols-[2fr_1fr_1fr]">
+        <div role="group" aria-labelledby="ctl-stop-h" className="border-bad/40 bg-bad-bg/40 rounded-card border p-3">
+          <p id="ctl-stop-h" className="text-bad mb-2 text-xs font-semibold">Stop trading</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
+            <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="ctl-start-h" className="border-border rounded-card border p-3">
+          <p id="ctl-start-h" className="text-muted-foreground mb-2 text-xs font-semibold">Allow trading</p>
+          <Button variant="outline" onClick={() => open({ kind: "arm" })}>Arm…</Button>
+        </div>
+        <div role="group" aria-labelledby="ctl-after-h" className="border-border rounded-card border p-3">
+          <p id="ctl-after-h" className="text-muted-foreground mb-2 text-xs font-semibold">After a stop</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
+            <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
+          </div>
+        </div>
       </div>
       {listsLate ? (
         <p role="status" data-testid="lists-late" className="border-warn bg-warn-bg text-warn rounded-md border p-2 text-sm">

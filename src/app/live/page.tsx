@@ -7,6 +7,9 @@ import { FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/c
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
+import { Stat } from "@/components/ui/stat";
+import { Cpu, Info, Scale, ShieldCheck } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { snapshotAnswer } from "@/lib/live-view";
@@ -22,18 +25,16 @@ import { NyTime } from "@/components/ny-time";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
 
+/** The engine's budget as a figure and a meter. A budget of zero is no budget: it draws no bar rather than an empty one. */
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
-  const used = b.budget_usd > 0 ? Math.min(100, Math.max(0, (b.used_usd / b.budget_usd) * 100)) : 0;
   return (
-    <div>
-      <p className="text-sm">
-        Used {usd(b.used_usd)} of {usd(b.budget_usd)}; {usd(b.left_usd)} left
-      </p>
-      <div className="bg-muted mt-1 h-2 rounded" role="presentation">
-        <div className="bg-primary h-2 rounded" style={{ width: `${used}%` }} />
-      </div>
-    </div>
+    <Stat
+      label="Budget used"
+      value={usd(b.used_usd)}
+      sub={`${usd(b.left_usd)} left`}
+      meter={{ value: b.budget_usd > 0 ? b.used_usd : null, max: b.budget_usd, text: `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left` }}
+    />
   );
 }
 
@@ -55,13 +56,15 @@ export default async function LivePage() {
       </Pane>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
-        <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+        <CardTitle id="cap-h" icon={Info}>What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
+        <Explain className="mt-2" summary="How the starting capital limits a trade">
+        <ul className="list-disc space-y-1 pl-5 text-sm">
           <li>Day one is {DAY_ONE_CONTRACTS} contract, armed for one session.</li>
           <li>One entry may commit at most {Math.round(EQUITY_FRACTION * 100)}% of equity: {usd(MAX_ENTRY_USD)}. One contract is 100 × its ask, so the gateway sizes a contract only when its ask is <strong>{usd(MAX_ASK_USD)} or less</strong>; a dearer one is refused with SIZE_ZERO.</li>
           <li>Under US$2,000 of equity the broker gives 1x buying power and no shorting.</li>
         </ul>
         <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
+        </Explain>
       </Card>
 
       {/* Which engines there are is itself read; then each engine is a pane of its own. */}
@@ -102,7 +105,7 @@ function Limits({ d }: { d: Desk }) {
   const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
   return (
     <Card aria-labelledby="limits-h">
-      <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
+      <CardTitle id="limits-h" icon={ShieldCheck}>Arming and dollar limits</CardTitle>
       {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
       {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
       {arm.map((a) => {
@@ -134,7 +137,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
   const snap = r && r.ok ? r.data.rows[0] : undefined;
   return (
     <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
-      <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
+      <CardTitle id={`eng-${e}`} icon={Cpu}>{label(e)}</CardTitle>
       {!r || !r.ok ? (
         <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
       ) : !snap ? (
@@ -151,7 +154,7 @@ function Reconcile({ d }: { d: Desk }) {
   const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
   return (
     <Card aria-labelledby="rec-h">
-      <CardTitle id="rec-h">Reconcile</CardTitle>
+      <CardTitle id="rec-h" icon={Scale}>Reconcile</CardTitle>
       {!d.health.ok ? (
         <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
       ) : !exec ? (
@@ -176,10 +179,15 @@ function EnginePanel({ snap, seed }: { snap: SnapshotRow; seed: Seed }) {
         <StatusBadge s={s.health.status} />
         {s.health.codes.length ? <span className="text-muted-foreground">Codes: {s.health.codes.join(", ")}</span> : null}
       </p>
-      <Budget s={snap} />
-      <p className="text-sm">
-        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
-      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Budget s={snap} />
+        <div className="bg-card border-border rounded-card border p-3">
+          <p className="text-muted-foreground text-xs font-medium">Latches</p>
+          <p className="mt-2 text-sm">
+            {s.latches.length ? <Badge tone="bad" size="md">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"} size="md">{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
+          </p>
+        </div>
+      </div>
 
       {/* Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx). */}
       <LivePositionRows seed={seed} name={label(s.engine)} />

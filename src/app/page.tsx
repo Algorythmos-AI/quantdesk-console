@@ -6,6 +6,8 @@ import { Age, FreshBadge, PageTitle, ReadFailed, StatusBadge } from "@/component
 import { ReadinessSource } from "@/components/readiness-source";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Stat } from "@/components/ui/stat";
+import { Activity, HeartPulse, ListChecks } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { freshnessOf } from "@/lib/freshness";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
@@ -59,14 +61,16 @@ function FirstEngine({ d }: { d: Desk }) {
   const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">
-      <CardTitle id="clone-h">Options Clone, the first live engine</CardTitle>
-      <p className="mt-2 flex flex-wrap items-center gap-2">
+      <CardTitle id="clone-h" icon={Activity}>Options Clone, the first live engine</CardTitle>
+      <p className="mt-3 flex flex-wrap items-center gap-2">
         <Sourced f={f} stamp={stampNow()}>
-          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
+          <Badge tone={h.tone} unknown={!snap} size="md">{h.word}</Badge>
         </Sourced>
         <FreshBadge f={f} />
+      </p>
+      <p className="mt-2 text-base">
         <Sourced f={f} stamp={stampNow()}>
-          <span className="text-sm">{h.line}</span>
+          <span>{h.line}</span>
         </Sourced>
       </p>
       <p className="mt-2 text-sm">
@@ -81,7 +85,7 @@ function DeskHealth({ d }: { d: Desk }) {
   const apiBad = d.health.ok ? apiFailingCodes(d.health.data.api) : [];
   return (
     <Card aria-labelledby="health-h">
-      <CardTitle id="health-h">Desk health</CardTitle>
+      <CardTitle id="health-h" icon={HeartPulse}>Desk health</CardTitle>
       {d.health.ok ? (
         <>
           <p className="mt-2 text-sm">
@@ -120,14 +124,20 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
   const sum = ready.doc ? summarise(ready.doc) : null;
   return (
     <Card aria-labelledby="ready-h" data-testid="today-readiness">
-      <CardTitle id="ready-h">Readiness for the first arming</CardTitle>
+      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first arming</CardTitle>
       {ready.doc && sum ? (
         <>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            <Badge tone={sum.done === sum.total ? "good" : "warn"}>{sum.done} of {sum.total} items done</Badge>
-            {sum.current ? <span>Current phase: {sum.current.id} {sum.current.name}.</span> : null}
-            <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
-          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-start">
+            <Stat
+              label="Checklist"
+              value={`${sum.done} of ${sum.total}`}
+              meter={{ value: sum.done, max: sum.total, text: `${sum.done} of ${sum.total} items done`, tone: sum.done === sum.total ? "good" : "warn" }}
+            />
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              {sum.current ? <span>Current phase: <strong>{sum.current.id} {sum.current.name}</strong>.</span> : null}
+              <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
+            </p>
+          </div>
           {/* The count above is the api's only when this line says so: the committed copy is named as such. */}
           <ReadinessSource doc={ready.doc} source={ready.source} apiReason={ready.apiReason} readAtMs={ready.readAtMs} testId="today-readiness-source" className="text-muted-foreground mt-1 text-xs" />
         </>
