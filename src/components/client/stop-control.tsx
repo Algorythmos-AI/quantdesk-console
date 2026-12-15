@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl } from "@/lib/control-form";
-import { controlListsNow } from "./control-bar-host";
+import { CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, sendRefusal } from "@/lib/control-form";
+import { controlListsNow, subscribeControlLists } from "./control-bar-host";
 import { beginControlPost, controlBarOnPage, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { askConsole } from "./reach";
 
@@ -31,15 +31,16 @@ export function StopControl() {
   const [scope, setScope] = useState("root");
   const [reason, setReason] = useState("OWNER");
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
-  // The engines as last listed for the owner controls, taken when the dialog opens; before any read, the desk's own.
-  const [engines, setEngines] = useState<readonly string[]>([]);
+  // The engines as listed for the owner controls now, the same list and the same rule as theirs: what is sent is what
+  // the dialog shows, so an engine that leaves the list while the dialog is open is no longer sent (`sendRefusal`).
+  const engines = useSyncExternalStore(subscribeControlLists, () => controlListsNow().lists.engines, () => controlListsNow().lists.engines);
+  const goneScope = sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines, deliveries: null, listsLate: false }) === "gone_scope";
   const out = level !== null && isSending(calls, controlKey("kill", level, scope));
 
   const show = () => {
     setLevel(null);
     setScope("root");
     setReason("OWNER");
-    setEngines(controlListsNow().lists.engines);
     setOpen(true);
     dialog.current?.showModal();
   };
@@ -50,6 +51,8 @@ export function StopControl() {
 
   const send = async () => {
     if (level === null) return;
+    // Asked again here, against the list as it is now.
+    if (sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines: controlListsNow().lists.engines, deliveries: null, listsLate: false }) === "gone_scope") return;
     const key = controlKey("kill", level, scope);
     // At once, not at the next draw: two confirms in one moment are one kill. A kill waits for nothing else.
     if (!beginControlPost(key, controlLabel("kill", level, scope), { kind: "kill", scope })) return;
@@ -100,8 +103,18 @@ export function StopControl() {
                     {e.replaceAll("_", " ")} only
                   </option>
                 ))}
+                {goneScope ? (
+                  <option value={scope} disabled>
+                    {scope.replaceAll("_", " ")} (no longer listed)
+                  </option>
+                ) : null}
               </select>
             </label>
+            {goneScope ? (
+              <p className="text-bad text-sm" data-testid="rail-gone-scope">
+                {scope.replaceAll("_", " ")} is no longer in the list of engines, so nothing is sent for it from here. Pick where this applies again; &quot;Every engine&quot; can always be picked.
+              </p>
+            ) : null}
             <label className="block text-sm">
               Reason code
               <input className={field} value={reason} onChange={(e) => setReason(e.target.value)} pattern="[A-Z0-9_]{2,32}" required />
@@ -115,7 +128,7 @@ export function StopControl() {
               <Button type="button" variant="outline" onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" variant="danger" disabled={out}>
+              <Button type="submit" variant="danger" disabled={out || goneScope}>
                 {level === null ? "Send the kill" : `Send kill ${level}`}
               </Button>
             </div>

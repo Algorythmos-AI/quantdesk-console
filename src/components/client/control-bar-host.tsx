@@ -26,7 +26,8 @@ let held: Held = EMPTY;
 let listsKey = JSON.stringify(EMPTY.lists);
 const listeners = new Set<() => void>();
 
-function subscribe(fn: () => void): () => void {
+/** Listens to the lists: told whenever a completed draw replaces or confirms them. */
+export function subscribeControlLists(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -58,7 +59,7 @@ function ListsAge({ stamp }: { stamp: number }) {
  * failed read and no pane that could not be drawn takes them off the page. The lists arrive after (`ControlListsSync`).
  */
 export function ControlBarHost() {
-  const h = useSyncExternalStore(subscribe, controlListsNow, () => EMPTY);
+  const h = useSyncExternalStore(subscribeControlLists, controlListsNow, () => EMPTY);
   const late = useOlderThan(h.stamp, NOT_CURRENT_AFTER_S);
   // While this bar is on the page it says the answers to the control calls, and the strip at the top does not.
   useEffect(() => controlBarShown(), []);

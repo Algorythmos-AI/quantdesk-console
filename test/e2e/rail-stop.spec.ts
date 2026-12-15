@@ -72,4 +72,23 @@ test.describe("Stop, from the strip on every page", () => {
     await expect(line).not.toContainText("Done");
     await expect(line.getByRole("button", { name: /^Dismiss/ })).toBeVisible();
   });
+  test("an engine that leaves the list while the dialog is open is not sent, as in the owner controls", async ({ page, scenario }) => {
+    await page.goto("/live");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await dlg.getByRole("radio", { name: /^Kill 3/ }).check();
+    await dlg.getByLabel("Applies to").selectOption("gap_hunter");
+    await scenario("first_live");
+    await expect(page.getByTestId("rail-gone-scope")).toBeVisible({ timeout: 20_000 });
+    await expect(dlg.getByLabel("Applies to")).toHaveValue("gap_hunter");
+    await expect(dlg.getByRole("button", { name: "Send kill 3" })).toBeDisabled();
+    expect((await mockLog()).filter((l) => l.path === "/control/kill")).toHaveLength(0);
+    await dlg.getByLabel("Applies to").selectOption("root");
+    await expect(page.getByTestId("rail-gone-scope")).toHaveCount(0);
+    await dlg.getByRole("button", { name: "Send kill 3" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Kill 3, every engine");
+    const kills = (await mockLog()).filter((l) => l.path === "/control/kill");
+    expect(kills).toHaveLength(1);
+    expect(JSON.parse(kills[0]!.body)).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
+  });
 });
