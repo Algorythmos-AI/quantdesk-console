@@ -103,6 +103,11 @@ function restMark(row: SnapshotRow): string {
   return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
 }
 
+/** Every account an engine's rows are of, sorted: a position says its account by its place in this list. */
+export function accountsOf(rows: readonly { account_ref: string }[]): string[] {
+  return [...new Set(rows.map((x) => x.account_ref))].sort();
+}
+
 /** `events`: the engine's order events as read (they tie a position to the intent that entered it); `nowMs`: the console's clock. */
 export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly OrderEvent[], nowMs: number, startedAt: number, stamp: number): SnapshotAnswer {
   if (r === undefined) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: null };
@@ -111,16 +116,19 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
   const rows = r.data.rows;
   if (rows.length === 0) return { view: null, rest: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
   const used = new Map<string, number>();
+  const accounts = accountsOf(rows);
   const positions: PositionView[] = rows.flatMap((row) => row.state.positions.map((p, i) => {
     const facts = positionFacts(row.state, i, events, nowMs);
     // Two trades can hold the same contract: the intent that owns the position's stop tells them apart, and stays the
     // same when another position comes or goes. One that cannot be tied to an intent is told apart by its turn.
     const intent = events.find((e) => e.broker_order_id !== null && p.stop_order_ids.includes(e.broker_order_id))?.intent_id ?? "";
-    const base = `${p.symbol}-${p.occ ?? ""}-${intent}`;
+    const account = accounts.indexOf(row.account_ref);
+    const base = `${account}-${p.symbol}-${p.occ ?? ""}-${intent}`;
     const turn = used.get(base) ?? 0;
     used.set(base, turn + 1);
     return {
       key: turn === 0 ? base : `${base}#${turn}`,
+      account,
       symbol: p.symbol,
       occ: p.occ ?? null,
       assetClass: p.asset_class,
@@ -139,6 +147,6 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
   const ageS = Math.max(...rows.map((x) => x.age_s));
   const stale = rows.some((x) => x.stale);
   // A row that turns unreadable changes what the page says (its "Not known" line), so the count is in the mark too.
-  const rest = rows.length === 1 && r.data.skipped === 0 ? restMark(rows[0]!) : createHash("sha256").update(`${rows.map(restMark).join(",")}|${r.data.skipped}`).digest("hex").slice(0, 16);
-  return { view: { ageS, stale, positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  const rest = rows.length === 1 && r.data.skipped === 0 ? restMark(rows[0]!) : createHash("sha256").update(`${rows.map(restMark).join(",")}|${r.data.skipped}|${accounts.join(",")}`).digest("hex").slice(0, 16);
+  return { view: { ageS, stale, accounts: accounts.length, positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
 }

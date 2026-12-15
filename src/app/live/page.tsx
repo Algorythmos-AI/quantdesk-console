@@ -11,7 +11,7 @@ import { Stat } from "@/components/ui/stat";
 import { Cpu, Info, Scale, ShieldCheck } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
-import { snapshotAnswer } from "@/lib/live-view";
+import { accountsOf, snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
 import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
@@ -134,7 +134,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
   // Every account's row, each in its own block named by its account; the positions of them all in one list.
   const acc = accountRows(r);
   // Kept current between two draws: read again when the stream says the snapshot changed (client/live-panels.tsx).
-  const positions = r && r.ok && acc.rows.length > 0 ? <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} /> : null;
+  const positions = r && r.ok && acc.rows.length > 0 ? <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} accounts={accountsOf(acc.rows)} /> : null;
   return (
     <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
       <CardTitle id={`eng-${e}`} icon={Cpu}>{label(e)}</CardTitle>

@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -164,6 +164,8 @@ function view(): Fixtures {
       first.stop_order_ids = [];
       st.working_orders = [];
     }
+    // "other_account_only": gap_hunter reports a row for another account and none for the armed one (live-main).
+    if (scenario === "other_account_only" && e === "gap_hunter") row.account_ref = "live-second";
     // "two_accounts": a second account's row for gap_hunter, holding a position with no protection at the broker.
     if (scenario === "two_accounts" && e === "gap_hunter") {
       const second = structuredClone(row);

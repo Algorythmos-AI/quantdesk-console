@@ -57,6 +57,11 @@ export interface OrdersAnswer {
 /** One position as the panels draw it: figures worked out by the console's server, with no broker id. */
 export interface PositionView {
   key: string;
+  /**
+   * Which account's row holds it: its place in the engine's accounts, sorted (`accountsOf`). Two accounts can hold
+   * the same contract. A place and not the label: what the browser is handed for the live layer names no account.
+   */
+  account: number;
   symbol: string;
   occ: string | null;
   assetClass: string;
@@ -75,7 +80,8 @@ export interface PositionView {
 /** An engine's snapshot as one server read gave it. */
 export interface SnapshotAnswer {
   /** Null when the api holds no snapshot, or the read failed. */
-  view: { ageS: number; stale: boolean; positions: PositionView[] } | null;
+  /** `accounts`: how many accounts the engine's rows are of; a page names each position's when there is more than one. */
+  view: { ageS: number; stale: boolean; accounts: number; positions: PositionView[] } | null;
   /**
    * A mark of what the snapshot says of the engine outside its positions (arming, kill state, budgets, latches, codes,
    * working orders, whether it is stale): two answers whose marks differ say something different there. Null when

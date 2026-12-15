@@ -30,6 +30,29 @@ test.describe("every account's row of a snapshot", () => {
     await expect(card.locator('[data-account="live-second"]')).toContainText("Gap Hunter · live-second");
   });
 
+  test("Live names each position's account when an engine reports more than one", async ({ page, scenario }) => {
+    await scenario("two_accounts");
+    await page.goto("/live");
+    const row = (account: string) => page.locator(`[data-testid="engine-gap_hunter"] [data-testid="position-row"][data-position-account="${account}"]`);
+    await expect(row("live-main")).toHaveCount(1);
+    await expect(row("live-second")).toContainText("live-second");
+    await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toBeVisible();
+  });
+
+  test("Live names no account when an engine reports only one", async ({ page }) => {
+    await page.goto("/live");
+    await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toHaveCount(0);
+  });
+
+  test("Risk shows no total when an engine reports only another account than the armed one", async ({ page, scenario }) => {
+    await scenario("other_account_only");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room).toContainText("Positions held");
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(2);
+    await expect(page.getByText(/has no row for the armed account/)).toBeVisible();
+  });
+
   test("Risk has a line for each account", async ({ page, scenario }) => {
     await scenario("two_accounts");
     await page.goto("/risk");

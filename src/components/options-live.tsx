@@ -18,7 +18,7 @@ import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { butStale, freshnessOf, isStale, type Freshness } from "@/lib/freshness";
 import { usd } from "@/lib/format";
 import { startOrders, type StartedOrders } from "@/lib/live-read";
-import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
+import { accountsOf, ordersAnswer, snapshotAnswer } from "@/lib/live-view";
 import { hero } from "@/lib/now-state";
 import { nyDate } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
@@ -61,6 +61,8 @@ interface Day {
   today: string;
   /** What the panels kept current between two draws start from (client/live-panels.tsx): one object for all of them. */
   seed: Seed;
+  /** The engine's accounts, sorted: a position is named by its place in them (live-view.ts `accountsOf`). */
+  accounts: string[];
 }
 
 
@@ -73,7 +75,7 @@ async function dayOf(desk: Promise<Desk>, ordersRead: Promise<StartedOrders>): P
   const nowMs = d.now.getTime();
   const today = nyDate(nowMs);
   const seed = { engine: ENGINE, orders: ordersAnswer(orders, startedAt, stampNow(), today), snapshot: snapshotAnswer(r, orders.ok ? orders.data.rows : [], nowMs, d.snapshotsStartedAt, stampNow()) };
-  return { d, orders, acc, f, stale: isStale(f), nowMs, today, seed };
+  return { d, orders, acc, f, stale: isStale(f), nowMs, today, seed, accounts: accountsOf(acc.rows) };
 }
 
 /**
@@ -127,7 +129,7 @@ export async function OptionsLive() {
         <When p={decided}>{([x, dec]) => <LiveDecisions seed={x.seed} decisions={dec} />}</When>
       </Pane>
       <Pane name="Positions">
-        <When p={day}>{(x) => <LivePositions seed={x.seed} />}</When>
+        <When p={day}>{(x) => <LivePositions seed={x.seed} accounts={x.accounts} />}</When>
       </Pane>
       <Pane name="Fills and execution quality">
         <When p={fills}>{([x, t]) => <LiveFills seed={x.seed} tca={t} />}</When>

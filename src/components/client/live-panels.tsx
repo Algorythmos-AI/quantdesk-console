@@ -90,7 +90,15 @@ export function LiveToday({ seed }: { seed: Seed }) {
 }
 
 /** An engine's page: each position's levels in R. */
-export function LiveLadders({ seed }: { seed: Seed }) {
+/**
+ * The account a position is of, by its place in the engine's sorted accounts. `names` are the page's, from its own
+ * draw; if the live read counts a different number of accounts, the place is said instead (the page is drawn again).
+ */
+function accountName(names: readonly string[], count: number, place: number): string {
+  return names.length === count && names[place] !== undefined ? names[place]! : `account ${place + 1} of ${count}`;
+}
+
+export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: readonly string[] }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -110,7 +118,7 @@ export function LiveLadders({ seed }: { seed: Seed }) {
             const l = isStale(f) ? null : p.ladder;
             return (
               <div key={p.key} className="mt-3" data-testid="ladder">
-                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}</p>
+                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}{snap.accounts > 1 ? ` · ${accountName(accounts, snap.accounts, p.account)}` : ""}</p>
                 {l ? (
                   <ScrollBox label={`${p.symbol} levels in R`}>
                     <table className="w-full text-left text-sm">
@@ -136,7 +144,7 @@ export function LiveLadders({ seed }: { seed: Seed }) {
 }
 
 /** The Live page: one engine's positions, inside its card. */
-export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
+export function LivePositionRows({ seed, name, accounts }: { seed: Seed; name: string; accounts: readonly string[] }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -155,12 +163,13 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
           <ScrollBox label={`${name} positions`}>
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead className="bg-muted text-xs">
-                <tr><th scope="col" className="p-2">Position</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
+                <tr><th scope="col" className="p-2">Position</th>{snap.accounts > 1 ? <th scope="col" className="p-2">Account</th> : null}<th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
               </thead>
               <tbody>
                 {snap.positions.map((p) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="position-row">
+                  <tr key={p.key} className="border-border border-t" data-testid="position-row" data-position-account={accountName(accounts, snap.accounts, p.account)}>
                     <td className="p-2">{p.symbol}{p.occ ? ` ${p.occ}` : ""}</td>
+                    {snap.accounts > 1 ? <td className="p-2 font-mono text-xs">{accountName(accounts, snap.accounts, p.account)}</td> : null}
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2">
@@ -262,7 +271,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
 }
 
 /** The Options Clone: the contracts held, with their stops, marks and R. */
-export function LivePositions({ seed }: { seed: Seed }) {
+export function LivePositions({ seed, accounts }: { seed: Seed; accounts: readonly string[] }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -287,8 +296,8 @@ export function LivePositions({ seed }: { seed: Seed }) {
               </thead>
               <tbody>
                 {snap.positions.map(({ facts, markAgeS, ...p }) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row">
-                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}</th>
+                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row" data-position-account={accountName(accounts, snap.accounts, p.account)}>
+                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}{snap.accounts > 1 ? <span className="text-muted-foreground block font-mono text-xs">{accountName(accounts, snap.accounts, p.account)}</span> : null}</th>
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2"><Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} ageUnknown={f.state === "unknown"} /></Sourced></td>
