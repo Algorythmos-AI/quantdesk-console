@@ -1,5 +1,6 @@
 import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Stat } from "@/components/ui/stat";
 import { words } from "@/lib/format";
 import { readHealth } from "@/lib/reads";
 import { serviceSource, sourceWords, SOURCES } from "@/lib/sources";
@@ -44,11 +45,12 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
         {spec.service} has never reported, so none of its checks is known. {sourceWords(src)}
       </p>
     ) : null}
-    <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+    <ChecksSummary svc={svc} spec={spec} />
+    <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {spec.checks.map((c) => {
         const found = svc.checks?.find((x) => x.name === c.name);
         return (
-          <li key={c.name} className="border-border flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm" data-testid={`check-${spec.service}-${c.name}`}>
+          <li key={c.name} className="bg-inset border-border rounded-card flex flex-wrap items-center justify-between gap-2 border p-2 text-sm" data-testid={`check-${spec.service}-${c.name}`}>
             <span>{c.label}</span>
             {found ? (
               <span className="flex items-center gap-2">
@@ -63,6 +65,27 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
       })}
     </ul>
     </>
+  );
+}
+
+/**
+ * How many of a service's checks read OK, as a figure with a meter. A check the service does not send counts against
+ * it (it is not known to be OK), and its count is said in words beside the figure.
+ */
+function ChecksSummary({ svc, spec }: { svc: HealthService; spec: (typeof WANTED)[number] }) {
+  const found = spec.checks.map((c) => svc.checks?.find((x) => x.name === c.name));
+  const ok = found.filter((f) => f?.status === "ok").length;
+  const missing = found.filter((f) => !f).length;
+  const total = spec.checks.length;
+  return (
+    <Stat
+      className="mt-2 sm:max-w-sm"
+      testId={`checks-${spec.service}`}
+      label="Checks that read OK"
+      value={`${ok} of ${total}`}
+      sub={missing > 0 ? `${missing} not reported, so not known to be OK.` : undefined}
+      meter={{ value: ok, max: total, text: `${ok} of ${total} checks read OK`, tone: ok === total ? "good" : "warn" }}
+    />
   );
 }
 

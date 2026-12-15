@@ -101,12 +101,13 @@ function safetyOf(d: Desk) {
  * The safety card. The card is drawn at once, outside every part of the page that waits or can fail, and is never
  * replaced; what it shows is handed to it when the desk has been read (client/safety-panel.tsx).
  */
-export function Safety({ desk }: { desk: Promise<Desk> }) {
+/** `compact`: on an engine's own page, the quiet switches are a count and a link to Today, where the full card is. */
+export function Safety({ desk, compact = false }: { desk: Promise<Desk>; compact?: boolean }) {
   return (
     <Card aria-labelledby="safety-h" data-testid="safety-card">
       <CardTitle id="safety-h">Safety switches</CardTitle>
       <div className="mt-2">
-        <SafetyPanelHost stamp={stampNow()} />
+        <SafetyPanelHost stamp={stampNow()} compact={compact} />
       </div>
       <Late name="Safety switches">
         <When p={desk}>{(d) => <SafetySync view={safetyOf(d)} stamp={stampNow()} />}</When>

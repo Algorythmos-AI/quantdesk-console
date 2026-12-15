@@ -162,7 +162,7 @@ test.describe("a page whose frame could not be drawn", () => {
       const w = window as unknown as { __fault?: boolean };
       const replace = String.prototype.replace;
       String.prototype.replace = function (this: string, ...args: unknown[]) {
-        if (w.__fault === true && args[0] instanceof RegExp && args[0].source === "^latch-") throw new Error("e2e synthetic page fault 3b7d");
+        if (w.__fault === true && args[0] instanceof RegExp && args[0].source === "^(latch|kill)-") throw new Error("e2e synthetic page fault 3b7d");
         return (replace as (...a: unknown[]) => string).apply(this, args);
       } as typeof String.prototype.replace;
     });

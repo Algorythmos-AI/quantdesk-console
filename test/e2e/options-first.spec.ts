@@ -5,10 +5,10 @@ import { expect, mockLog, PAGES, scan, test } from "./fixtures";
 
 test("the nav puts Options straight after Today, and labels Gap Hunter as next phase", async ({ page }) => {
   await page.goto("/");
-  const links = page.getByRole("navigation", { name: "Sections" }).getByRole("link");
-  await expect(links.nth(0)).toHaveText("Today");
-  await expect(links.nth(1)).toHaveText("Options");
-  await expect(links.last()).toHaveText("Gap Hunter (next phase)");
+  const nav = page.getByRole("navigation", { name: "Sections" });
+  await expect(nav.getByTestId("nav-sections").getByRole("link")).toHaveText(["Desk", "Risk", "Review", "System", "Gap Hunternext phase"]);
+  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Today", "Options", "Live"]);
+  await expect(nav.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "page");
 });
 
 test.describe("first live day: nothing sent yet", () => {

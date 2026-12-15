@@ -181,3 +181,46 @@ describe("the desk's reads", () => {
     }
   });
 });
+
+describe("a snapshot with more than one account's row", () => {
+  type Row = SnapshotRow & { state: { latches: string[] } };
+  /** `held`'s row, then a second account's row holding the same contract; `skipped` rows could not be read. */
+  const twoAccounts = (change: (second: Row) => void = () => undefined, skipped = 0): SnapshotRead => {
+    const copy = structuredClone(held);
+    if (!copy.ok) return copy;
+    const other = structuredClone(copy.data.rows[0]!) as Row;
+    other.account_ref = "live-second";
+    change(other);
+    copy.data.rows.push(other);
+    copy.data.skipped = skipped;
+    return copy;
+  };
+  const answer = async (snapshot: SnapshotRead) => (await liveAnswer({ orders: null, snapshot: async () => snapshot }, TODAY, () => NOW)).snapshot;
+  it("draws the positions of every account, each under its own key", async () => {
+    const a = await answer(twoAccounts());
+    expect(a.view?.positions).toHaveLength(2);
+    const keys = a.view!.positions.map((p) => p.key);
+    expect(new Set(keys).size).toBe(2);
+  });
+  it("is as old as its oldest row, and late when any row is", async () => {
+    const a = await answer(twoAccounts((r) => ((r.age_s = 90), (r.stale = true))));
+    expect(a.view).toMatchObject({ ageS: 90, stale: true });
+  });
+  it("marks a change on the second account's row outside its positions", async () => {
+    const before = (await answer(twoAccounts())).rest;
+    const after = (await answer(twoAccounts((r) => (r.state.latches = ["DAY_LOSS"])))).rest;
+    expect(after).not.toBe(before);
+  });
+  it("carries the count of rows that could not be read", async () => {
+    expect((await answer(twoAccounts(undefined, 1))).skipped).toBe(1);
+  });
+});
+
+describe("the mark of a snapshot with rows that could not be read", () => {
+  it("changes when a row turns unreadable while the readable ones stay the same", async () => {
+    const markOf = async (snapshot: SnapshotRead) => (await liveAnswer({ orders: null, snapshot: async () => snapshot }, TODAY, () => NOW)).snapshot.rest;
+    const one = structuredClone(held);
+    if (one.ok) one.data.skipped = 1;
+    expect(await markOf(one)).not.toBe(await markOf(held));
+  });
+});

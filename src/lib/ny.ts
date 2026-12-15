@@ -13,6 +13,43 @@ export function nyTime(iso: string): string {
   return Number.isFinite(t) ? timeFmt.format(new Date(t)) : "—";
 }
 
+const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+const stampFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/**
+ * An ISO instant as the desk reads it: New York day and time to the minute, "Mon, Dec 15, 14:51 New York". The ISO
+ * string itself goes in the element's title and dateTime; a time that cannot be read is said so, never guessed.
+ */
+export function nyStamp(iso: string): string {
+  // A date with no time is a day, not midnight UTC: shown as that day, never moved to the evening before in New York.
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (day) {
+    const noonUtc = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 12);
+    return Number.isFinite(noonUtc) ? dayFmt.format(new Date(noonUtc)) : "time not readable";
+  }
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? `${stampFmt.format(new Date(t))} New York` : "time not readable";
+}
+
+/**
+ * The New York calendar day `days` whole days before the New York day of `nowMs`, YYYY-MM-DD. Counted on the calendar,
+ * never as 24-hour blocks, so a day that is 23 or 25 hours long (a clock change) never moves the answer by a day.
+ */
+export function nyDayBefore(nowMs: number, days: number): string {
+  const [y, m, d] = nyDate(nowMs).split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! - days, 12)).toISOString().slice(0, 10);
+}
+
+/** Whole days from a YYYY-MM-DD (or an ISO instant's New York day) to the New York day of `nowMs`; null when unreadable. */
+export function nyDaysSince(dayOrIso: string, nowMs: number): number | null {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dayOrIso) ? dayOrIso : Number.isFinite(Date.parse(dayOrIso)) ? nyDate(Date.parse(dayOrIso)) : null;
+  if (day === null) return null;
+  const d = Date.parse(`${day}T12:00:00Z`);
+  const today = Date.parse(`${nyDate(nowMs)}T12:00:00Z`);
+  if (!Number.isFinite(d)) return null;
+  return Math.round((today - d) / 86_400_000);
+}
+
 /** The session day inside an intent id (`qd-<engine>-YYYYMMDD-<hash>`), as YYYY-MM-DD, or null. */
 export function intentDay(intentId: string): string | null {
   const m = /^qd-[a-z][a-z0-9_]{1,23}-(\d{4})(\d{2})(\d{2})-[0-9a-f]{16}$/.exec(intentId);

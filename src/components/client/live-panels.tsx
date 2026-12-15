@@ -10,14 +10,15 @@ import type { ApiResult } from "@/lib/api";
 import { MAX_ASK_USD } from "@/lib/capital";
 import { freshnessOf, isStale, MARK_OLD_AFTER_S, staleReason } from "@/lib/freshness";
 import { num, price, rMult, usd, words } from "@/lib/format";
-import type { EngineLive } from "@/lib/live-store";
+import type { AccountLabels, EngineLive } from "@/lib/live-store";
 import { timeline } from "@/lib/now-state";
-import { EXPIRY_RULES, fillsToday, funnel } from "@/lib/options-day";
+import { fillsToday, funnel } from "@/lib/options-day";
 import { snapshotSource, SOURCES } from "@/lib/sources";
 import type { Counted, DecisionsView, Report } from "@/lib/types";
 import { LiveAge, LiveDuration, MarkFigure, Sourced } from "./ages";
 import { NOT_CURRENT_AFTER_S, useOlderThan } from "./currency";
 import { useEngineLive, type Seed } from "./live-store";
+import { Explain } from "@/components/ui/explain";
 
 // The panels that are kept current between two draws: an engine's order events of today and its positions. Each is
 // drawn by the server with its page, from what that draw read (`seed`), and from then on from the page's live store
@@ -89,7 +90,18 @@ export function LiveToday({ seed }: { seed: Seed }) {
 }
 
 /** An engine's page: each position's levels in R. */
-export function LiveLadders({ seed }: { seed: Seed }) {
+/**
+ * The account a position is of, by its place in the engine's sorted accounts. The labels are the page's, from its own
+ * draw, and are used only while the live snapshot is of the same accounts (the same mark); otherwise the place is said
+ * ("account 2 of 2"), until the page is drawn again (a change of accounts changes the snapshot's mark).
+ */
+// Accounts are named when an engine reports more than one, or when a row was skipped: a position is then never left
+// without its account beside an account that is "Not known".
+function accountName(labels: AccountLabels, view: { accounts: number; accountsMark: string }, place: number): string {
+  return labels.mark === view.accountsMark && labels.names[place] !== undefined ? labels.names[place]! : `account ${place + 1} of ${view.accounts}`;
+}
+
+export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -109,7 +121,7 @@ export function LiveLadders({ seed }: { seed: Seed }) {
             const l = isStale(f) ? null : p.ladder;
             return (
               <div key={p.key} className="mt-3" data-testid="ladder">
-                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}</p>
+                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}{(snap.accounts > 1 || s.skipped > 0) ? ` · ${accountName(accounts, snap, p.account)}` : ""}</p>
                 {l ? (
                   <ScrollBox label={`${p.symbol} levels in R`}>
                     <table className="w-full text-left text-sm">
@@ -135,7 +147,7 @@ export function LiveLadders({ seed }: { seed: Seed }) {
 }
 
 /** The Live page: one engine's positions, inside its card. */
-export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
+export function LivePositionRows({ seed, name, accounts }: { seed: Seed; name: string; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -154,12 +166,13 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
           <ScrollBox label={`${name} positions`}>
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead className="bg-muted text-xs">
-                <tr><th scope="col" className="p-2">Position</th><th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
+                <tr><th scope="col" className="p-2">Position</th>{(snap.accounts > 1 || s.skipped > 0) ? <th scope="col" className="p-2">Account</th> : null}<th scope="col" className="p-2">Qty</th><th scope="col" className="p-2">Avg price</th><th scope="col" className="p-2">Protected at broker</th></tr>
               </thead>
               <tbody>
                 {snap.positions.map((p) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="position-row">
+                  <tr key={p.key} className="border-border border-t" data-testid="position-row" data-position-account={accountName(accounts, snap, p.account)}>
                     <td className="p-2">{p.symbol}{p.occ ? ` ${p.occ}` : ""}</td>
+                    {(snap.accounts > 1 || s.skipped > 0) ? <td className="p-2 font-mono text-xs">{accountName(accounts, snap, p.account)}</td> : null}
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2">
@@ -179,9 +192,10 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
 
 function Fact({ term, children, testId }: { term: string; children: ReactNode; testId?: string }) {
   return (
-    <div className="border-border rounded-md border p-3" data-testid={testId}>
-      <dt className="text-muted-foreground text-xs">{term}</dt>
-      <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm">{children}</dd>
+    <div className="border-border bg-inset rounded-card min-w-0 border p-3" data-testid={testId}>
+      <dt className="eyebrow">{term}</dt>
+      {/* A count is drawn as a figure; words (not in snapshot) stay at reading size, never a zero. */}
+      <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm [&>strong]:font-mono [&>strong]:text-2xl [&>strong]:leading-8 [&>strong]:tracking-tight">{children}</dd>
     </div>
   );
 }
@@ -212,9 +226,13 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
             </dl>
           </Rows>
           <p className="text-muted-foreground mt-1 text-xs" data-testid="decisions-source">
-            Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal.
-            {dec ? ` The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : " The api's day count could not be read."}
+            {dec ? `The api counts ${dec.intents} intent${dec.intents === 1 ? "" : "s"}, ${dec.accepted} sent to the broker and ${dec.refused} refused today.` : decisions.ok ? null : "The api's day count could not be read."}
           </p>
+          <Explain className="mt-1" summary="Where these counts come from">
+            <p className="text-muted-foreground text-xs">
+              Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal. The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).
+            </p>
+          </Explain>
           {fun.refusals.length > 0 ? (
             <ul className="mt-3 space-y-2" data-testid="refusals">
               {fun.refusals.map((x) => (
@@ -224,7 +242,17 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
                     <Badge tone="bad">Refused{x.leg ? `, ${x.leg}` : ""}</Badge>
                     {x.code ? <code className="text-xs">{x.code}</code> : null}
                   </span>
-                  <span className="mt-0.5 block">{x.words}</span>
+                  {/* The reason in a few words; how it was worked out is behind Explain. */}
+                  {x.words.includes(": ") ? (
+                    <>
+                      <span className="mt-0.5 block">{x.words.slice(0, x.words.indexOf(": "))}.</span>
+                      <Explain summary="Why it was refused">
+                        <span className="text-muted-foreground block text-xs">{x.words}</span>
+                      </Explain>
+                    </>
+                  ) : (
+                    <span className="mt-0.5 block">{x.words}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -232,10 +260,9 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
           {rows.length === 0 ? (
             <div className="mt-3"><NotReported what="Order events today" why="No intent has been sent today." source={SOURCES.orders} last={o.lastTs} /></div>
           ) : (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm font-medium">Every order event today ({rows.length})</summary>
+            <Explain className="mt-3" summary={`Every order event today (${rows.length})`}>
               <Rows late={late}><TimelineList rows={rows} /></Rows>
-            </details>
+            </Explain>
           )}
           <Skipped n={o.skipped} />
           {o.older ? <Older n={o.read} /> : null}
@@ -247,7 +274,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
 }
 
 /** The Options Clone: the contracts held, with their stops, marks and R. */
-export function LivePositions({ seed }: { seed: Seed }) {
+export function LivePositions({ seed, accounts }: { seed: Seed; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -272,8 +299,8 @@ export function LivePositions({ seed }: { seed: Seed }) {
               </thead>
               <tbody>
                 {snap.positions.map(({ facts, markAgeS, ...p }) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row">
-                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}</th>
+                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row" data-position-account={accountName(accounts, snap, p.account)}>
+                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}{(snap.accounts > 1 || s.skipped > 0) ? <span className="text-muted-foreground block font-mono text-xs">{accountName(accounts, snap, p.account)}</span> : null}</th>
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2"><Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} ageUnknown={f.state === "unknown"} /></Sourced></td>
@@ -281,10 +308,10 @@ export function LivePositions({ seed }: { seed: Seed }) {
                     <td className="p-2 tabular-nums">{facts.inTradeS === null ? <span className="text-muted-foreground">entry fill not found</span> : <LiveDuration s={facts.inTradeS} stamp={s.stamp} />}</td>
                     <td className="p-2 tabular-nums">{facts.riskUsd === null ? "—" : `${usd(facts.riskUsd)} (1R)`}</td>
                     <td className="p-2 tabular-nums" data-testid="mark">
-                      {!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} showAge stamp={s.stamp}>{price(facts.mark)}</MarkFigure>}
+                      {!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : facts.mark === null ? <span className="text-muted-foreground">no quote used yet</span> : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} showAge stamp={s.stamp}>{price(facts.mark)}</MarkFigure>}
                     </td>
-                    <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={s.stamp}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
-                    <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} stamp={s.stamp}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
+                    <td className="p-2 tabular-nums" data-testid="open-pnl">{facts.openPnlUsd === null ? "—" : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} stamp={s.stamp}>{`${facts.openPnlUsd < 0 ? "−" : "+"}${usd(Math.abs(facts.openPnlUsd))}`}</MarkFigure>}</td>
+                    <td className="p-2 tabular-nums" data-testid="r-now">{facts.rNow === null ? (!p.hasMark ? <span className="text-muted-foreground">{NOT_IN_SNAPSHOT}</span> : "—") : <MarkFigure markAgeS={markAgeS} snapshot={f} rowsLate={late} stamp={s.stamp}>{`${facts.rNow < 0 ? "−" : "+"}${Math.abs(facts.rNow).toFixed(2)} R`}</MarkFigure>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -292,9 +319,11 @@ export function LivePositions({ seed }: { seed: Seed }) {
           </ScrollBox>
         </Rows>
       )}
-      <p className="text-muted-foreground mt-2 text-xs">
-        Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, or one older than {MARK_OLD_AFTER_S} s, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures. Expiry-day rules for any contract expiring today: {EXPIRY_RULES.map((x) => `${x.at} ${x.words.toLowerCase().replace(/\.$/, "")}`).join("; ")}.
-      </p>
+      <Explain className="mt-2" summary="How mark, P&amp;L and R are read">
+        <p className="text-muted-foreground text-xs">
+          Mark is execution&apos;s last quote for the contract (its mid, with the quote&apos;s age); R now is the open P&amp;L at that mark over the risk to the current stop. A mark from a late snapshot, one older than {MARK_OLD_AFTER_S} s, or one shown while live updates are not arriving, is dimmed and labelled &quot;old mark&quot;, and so are the open P&amp;L and R worked out from it: they are not current figures.
+        </p>
+      </Explain>
       {snap ? <LiveNote stamp={s.stamp} late={late} quiet={quiet} what="Positions" /> : null}
     </Card>
   );
@@ -346,10 +375,9 @@ export function LiveFills({ seed, tca }: { seed: Seed; tca: ApiResult<Counted<Re
             ))}
           </ul>
         ) : (
-          <NotReported what="Execution quality for today" why="Slippage against arrival and decision, fill rate, time to fill and spread paid come from the session's report." source={SOURCES.tca} last={tcaLast} />
+          <NotReported what="Execution quality for today" why="Slippage against arrival and decision, fill rate, time to fill and spread paid come from the session's report." source={SOURCES.tca} last={tcaLast} brief />
         )}
       </div>
-      <p className="text-muted-foreground mt-2 text-xs">The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).</p>
     </Card>
   );
 }

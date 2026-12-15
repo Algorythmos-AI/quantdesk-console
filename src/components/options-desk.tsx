@@ -7,6 +7,7 @@ import { nyDate } from "@/lib/ny";
 import { stampNow } from "@/lib/stamp";
 import { readEdition, readFocus } from "@/lib/reads";
 import { isNoneYet, SOURCES } from "@/lib/sources";
+import { NyTime } from "@/components/ny-time";
 
 /**
  * The options clone's names for the session and, beside each, the numbers of the after-close edition they come from.
@@ -19,7 +20,7 @@ export async function OptionsDesk() {
   const edition = focus.ok ? await readEdition(focus.data.session) : null;
   return (
     <Card aria-labelledby="focus-h" data-testid="focus">
-      <CardTitle id="focus-h">Focus names and the edition behind them</CardTitle>
+      <CardTitle id="focus-h">Focus names and their edition</CardTitle>
       {!focus.ok ? (
         isNoneYet(focus) ? (
           <div className="mt-2"><NotReported what="Focus names" why="No options edition has been sent to the api yet." source={SOURCES.focus} last={null} /></div>
@@ -31,7 +32,7 @@ export async function OptionsDesk() {
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
             Session {focus.data.session}
             <Badge tone={focus.data.session === today ? "good" : "warn"}>{focus.data.session === today ? "Today's session" : "From another session"}</Badge>
-            <span className="text-muted-foreground text-xs">edition as of {focus.data.asOf}</span>
+            <span className="text-muted-foreground text-xs">edition as of <NyTime iso={focus.data.asOf} /></span>
           </p>
           {focus.data.items.length === 0 ? (
             <p className="text-muted-foreground mt-2 text-sm">The edition names no focus.</p>

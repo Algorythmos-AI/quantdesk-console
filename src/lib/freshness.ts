@@ -10,16 +10,22 @@ export interface Freshness {
 }
 
 /**
- * A snapshot arrives about every 10 s while an engine runs. The console calls one late after 30 s, three missed
- * rhythms. The api's own `stale` flag is set later (its `snapshot_stale_s` defaults to 90 s) and also counts as late here.
+ * Execution publishes a snapshot every 60 s (quantdesk-execution `__main__.py`). The console calls one late after 75 s:
+ * one cycle and its slack, so a healthy feed never reads late between two snapshots. The api's own `stale` flag (its
+ * `snapshot_stale_s`, 90 s by default) also counts as late here, whatever its figure on the host.
  */
-export const SNAPSHOT_LATE_AFTER_S = 30;
+export const SNAPSHOT_LATE_AFTER_S = 75;
+/** A snapshot this old has stopped: two missed cycles and more, the api's own limit for execution's health (150 s). */
+export const SNAPSHOT_STOPPED_AFTER_S = 150;
+
+/** When a source with this late limit has stopped: the snapshot's own figure, three late limits for any other source. */
+const stoppedAfter = (late: number) => (late === SNAPSHOT_LATE_AFTER_S ? SNAPSHOT_STOPPED_AFTER_S : late * 3);
 
 export function freshnessOf(src: { ageS: number | null; stale?: boolean | null; lateAfterS?: number }): Freshness {
   const late = src.lateAfterS ?? SNAPSHOT_LATE_AFTER_S;
   const age = src.ageS;
   if (age === null || !Number.isFinite(age) || age < 0) return { state: "unknown", ageS: null };
-  if (age > late * 3) return { state: "stopped", ageS: age };
+  if (age > stoppedAfter(late)) return { state: "stopped", ageS: age };
   if (src.stale === true || age > late) return { state: "late", ageS: age };
   return { state: "fresh", ageS: age };
 }
@@ -100,8 +106,12 @@ export function duration(s: number | null): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
-/** A mark older than this is not a current price: the same limit as a snapshot's. */
-export const MARK_OLD_AFTER_S = SNAPSHOT_LATE_AFTER_S;
+/**
+ * A mark older than this, against the clock now, is not a current price. Its own limit: a quote a few seconds old when
+ * execution sent it is up to one snapshot cycle older by the time the next one arrives, so a limit tied to the
+ * snapshot's would dim a healthy price half of every minute. The mark's real age is always printed beside it.
+ */
+export const MARK_OLD_AFTER_S = 90;
 
 export type MarkAge = "current" | "old" | "undated";
 

@@ -22,4 +22,13 @@ describe("the browser tests in CI", () => {
     for (const project of ["phone", "desktop"]) expect(runner).toContain(`project: "${project}"`);
     expect(ci).toMatch(/timeout-minutes: 20/);
   });
+  it("compare every page with its picture, never write one in the run that is checked, and offer the new ones", () => {
+    const runner = read("test/e2e/run-projects.mjs");
+    expect(runner).toContain('"playwright.visual.config.ts"');
+    const visual = read("playwright.visual.config.ts");
+    expect(visual).toMatch(/updateSnapshots: process\.env\.CI \? "none"/);
+    expect(visual).toMatch(/retries: 0/);
+    expect(ci).toMatch(/if: failure\(\) && steps\.e2e\.outcome == 'failure'\n\s+run: pnpm test:visual --update-snapshots=all/);
+    expect(ci).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40} /);
+  });
 });

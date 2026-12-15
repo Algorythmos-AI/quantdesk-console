@@ -7,6 +7,7 @@ import { label } from "@/lib/safety";
 import { readReports, type ReportKind } from "@/lib/reads";
 import { SOURCES } from "@/lib/sources";
 import type { Report } from "@/lib/types";
+import { NyTime } from "@/components/ny-time";
 
 /** The newest report of each engine. */
 export function newestByEngine(reports: readonly Report[]): [string, Report][] {
@@ -37,7 +38,7 @@ export function ReportCard({ engine, report, title }: { engine: string; report: 
         {newest ? ` · day ${newest.day}` : ""}
       </CardTitle>
       <p className="text-muted-foreground text-xs">
-        {days.length} {days.length === 1 ? "day" : "days"}, report made {report.asOf}
+        {days.length} {days.length === 1 ? "day" : "days"}, report made <NyTime iso={report.asOf} />
       </p>
       {names.length + summaryNames.length === 0 ? (
         <p className="mt-2 text-sm">The report carries no figures.</p>

@@ -135,9 +135,9 @@ export function occExpiry(occ: string | null): string | null {
  * 14:30, 14:45 and 14:55 New York time; a 13:00 half day moves each by three hours.
  */
 export const EXPIRY_RULES = [
-  { at: beforeClose("16:00", L.optionNoOpenBeforeCloseMin), minutesBeforeClose: L.optionNoOpenBeforeCloseMin, words: "No new openings in a contract that expires today." },
-  { at: beforeClose("16:00", L.optionFlatBeforeCloseMin), minutesBeforeClose: L.optionFlatBeforeCloseMin, words: "Every contract expiring today is flattened from then on." },
-  { at: beforeClose("16:00", L.optionDneBeforeCloseMin), minutesBeforeClose: L.optionDneBeforeCloseMin, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00)." },
+  { at: beforeClose("16:00", L.optionNoOpenBeforeCloseMin), minutesBeforeClose: L.optionNoOpenBeforeCloseMin, words: "No new openings in a contract that expires today.", short: "No new openings" },
+  { at: beforeClose("16:00", L.optionFlatBeforeCloseMin), minutesBeforeClose: L.optionFlatBeforeCloseMin, words: "Every contract expiring today is flattened from then on.", short: "Flattened" },
+  { at: beforeClose("16:00", L.optionDneBeforeCloseMin), minutesBeforeClose: L.optionDneBeforeCloseMin, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00).", short: "Do-not-exercise sent" },
 ] as const;
 
 export interface PositionFacts {

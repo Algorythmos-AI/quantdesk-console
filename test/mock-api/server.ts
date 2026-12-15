@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -143,15 +143,39 @@ function view(): Fixtures {
     const row = (v as { snapshots: Record<string, unknown>[] }).snapshots[0]!;
     // "aging": a snapshot three seconds short of its 30 s limit and not flagged stale, the same on every read, so
     // only the browser's own count can take it past the limit.
-    const age = scenario === "stale" ? 200 : scenario === "aging" ? 27 : 3;
+    const age = scenario === "stale" ? 200 : scenario === "aging" ? 72 : 3;
     row.as_of = iso(now - age * 1000);
     row.age_s = age;
     row.stale = scenario === "stale";
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
+    // "zero_budget": every engine armed with an explicit budget of US$0, which the arm form and the schema accept.
+    if (scenario === "zero_budget") Object.assign(st, { budget_usd: 0, used_usd: 0, left_usd: 0 });
     if (scenario === "flag_no_stop_id" && e === "gap_hunter") {
       (st.positions as Record<string, unknown>[])[0]!.stop_order_ids = [];
       st.working_orders = [];
+    }
+    // "mixed_protection": one position with no protection at all and one flagged protected with no stop id.
+    if (scenario === "mixed_protection" && e === "gap_hunter") {
+      const ps = st.positions as Record<string, unknown>[];
+      const first = ps[0]!;
+      ps.push({ ...first, symbol: "BBB", protected_at_broker: true, stop_order_ids: [] });
+      first.protected_at_broker = false;
+      first.stop_order_ids = [];
+      st.working_orders = [];
+    }
+    // "other_account_only": gap_hunter reports a row for another account and none for the armed one (live-main).
+    if (scenario === "other_account_only" && e === "gap_hunter") row.account_ref = "live-second";
+    // "two_accounts": a second account's row for gap_hunter, holding a position with no protection at the broker.
+    if (scenario === "two_accounts" && e === "gap_hunter") {
+      const second = structuredClone(row);
+      second.account_ref = "live-second";
+      const ss = second.state as Record<string, unknown>;
+      const p = (ss.positions as Record<string, unknown>[])[0]!;
+      p.protected_at_broker = false;
+      p.stop_order_ids = [];
+      ss.working_orders = [];
+      (v as { snapshots: Record<string, unknown>[] }).snapshots.push(second);
     }
     if (scenario === "unprotected" && e === "gap_hunter") {
       const p = (st.positions as Record<string, unknown>[])[0]!;
@@ -171,6 +195,10 @@ function view(): Fixtures {
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.
+  // "huge_limits": every dollar limit at the largest figure the control schema allows.
+  // "zero_caps": the arming record allows no position and no gross exposure (both valid), with positions still held.
+  if (scenario === "zero_caps") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { max_positions: 0, max_gross_usd: 0 });
+  if (scenario === "huge_limits") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { per_trade_max_loss_usd: 100_000_000, per_day_max_loss_usd: 100_000_000, per_week_max_loss_usd: 100_000_000, max_gross_usd: 100_000_000 });
   if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
   // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
   // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.
@@ -185,6 +213,14 @@ function view(): Fixtures {
       row.state.kill_state = merged ?? 0;
       row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed; // execution follows the arming it reads
     }
+  }
+  // "held": execution's own hold on the clone, with no kill file. The clone is parked, so it has never sent a
+  // heartbeat, and execution reports kill state 1 for it by itself. Set after the kill mirroring above, which would
+  // otherwise put the snapshot back to the control state's 0.
+  if (scenario === "held") {
+    const st = (f.snapshots.options_clone as { snapshots: { state: { kill_state: number; slo: { heartbeat_age_s: number | null } } }[] }).snapshots[0]!.state;
+    st.kill_state = 1;
+    st.slo.heartbeat_age_s = null;
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
@@ -250,6 +286,10 @@ function view(): Fixtures {
     for (let i = 0; i < 1700; i++) f.orders.push({ id: -1, event: orderEvent("gap_hunter", at - Math.floor(i / 500) * 86_400_000, 20_000 - i, 0x55, {}) });
     f.orders.forEach((o, i) => (o.id = f.orders.length - i));
   }
+  // "bad_account_row": gap_hunter's read carries a second account row that cannot be read.
+  if (scenario === "bad_account_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots.push({ engine: "gap_hunter", broken: true });
+  // "no_readable_row": every row of gap_hunter's read is one that cannot be read.
+  if (scenario === "no_readable_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots = [{ engine: "gap_hunter", broken: true }];
   if (scenario === "bad_rows") {
     f.orders.unshift({ id: 999, event: { schema: "quantdesk/order_event@1", event: "nonsense" } });
     (f.snapshots.options_clone as { snapshots: unknown[] }).snapshots.push({ engine: "options_clone", broken: true });

@@ -2,6 +2,7 @@ import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/pa
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
 import { loadDesk } from "@/lib/desk-data";
 import { beforeClose, EXEC_LIMITS } from "@/lib/exec-limits";
 import { words } from "@/lib/format";
@@ -9,8 +10,10 @@ import { nyDate } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
 import { readCalendar } from "@/lib/reads";
-import { SOURCES } from "@/lib/sources";
+import { isNoneYet, SOURCES } from "@/lib/sources";
+import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { stampNow } from "@/lib/stamp";
+import { NyTime } from "@/components/ny-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Calendar" };
@@ -24,6 +27,9 @@ const CLOSES = [
 /** The session's open or close as New York HH:MM: the calendar's times carry their New York offset. */
 const hhmm = (ts: string | null): string | null => (ts && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ts) ? ts.slice(11, 16) : null);
 const DAYS_AHEAD = 14;
+const weekdayShort = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
+/** A calendar date's weekday: the date is a New York date, read at noon UTC so no zone moves it to another day. */
+const dayName = (date: string) => weekdayShort.format(new Date(`${date}T12:00:00Z`));
 
 /**
  * Session days, half days and expiry days. The session calendar is market-data's, relayed by the api's `GET /calendar`;
@@ -40,10 +46,15 @@ export default async function CalendarPage() {
   const todayClose = hhmm(todayRow?.close ?? null);
   const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;
   const cal = md?.checks?.find((c) => c.name === "calendar");
+  // Every account's row of every engine, never only the first: a contract held on a second account expires too.
   const held = d.engines.flatMap((e) => {
+    const { rows } = accountRows(d.snapshots[e]);
+    return rows.flatMap((snap) => snap.state.positions.filter((p) => p.occ).map((p) => ({ engine: e, name: accountLine(e, snap, rows), account: snap.account_ref, occ: p.occ!, expiry: occExpiry(p.occ) })));
+  });
+  // Engines whose contracts are not known: a read that failed, or an account row that could not be read. Never "none held".
+  const notKnown = d.engines.filter((e) => {
     const r = d.snapshots[e];
-    const snap = r && r.ok ? r.data.rows[0] : undefined;
-    return snap ? snap.state.positions.filter((p) => p.occ).map((p) => ({ engine: e, occ: p.occ!, expiry: occExpiry(p.occ) })) : [];
+    return !r || (!r.ok && !isNoneYet(r)) || (r.ok && r.data.skipped > 0);
   });
   const rules = [
     { what: "No new openings in a contract that expires today", min: EXEC_LIMITS.optionNoOpenBeforeCloseMin },
@@ -105,6 +116,18 @@ export default async function CalendarPage() {
       {calendar.ok ? (
         <Card aria-labelledby="next-h" data-testid="calendar-days">
           <CardTitle id="next-h">The next {DAYS_AHEAD} days</CardTitle>
+          {/* The week ahead at a glance: today marked, a half day and a closed day said in words beside their colour. */}
+          <ol aria-label="The week ahead" data-testid="calendar-week" className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
+            {calendar.data.days.slice(0, 7).map((x) => (
+              <li key={x.date} aria-current={x.date === today ? "date" : undefined} className={`bg-inset border-border rounded-card min-w-0 border p-2 ${x.date === today ? "border-info ring-info/40 ring-2" : ""}`}>
+                <p className="eyebrow">{x.date === today ? "Today" : dayName(x.date)}</p>
+                <p className="font-mono text-sm tabular-nums">{x.date.slice(5)}</p>
+                <p className="mt-1">{x.open === null ? <Badge tone="neutral">Closed</Badge> : x.half_day ? <Badge tone="warn">Half day</Badge> : <Badge tone="info">Open</Badge>}</p>
+                {x.open !== null ? <p className="text-muted-foreground mt-1 font-mono text-xs tabular-nums">to {hhmm(x.close) ?? "—"}</p> : null}
+              </li>
+            ))}
+          </ol>
+          <Explain className="mt-3" summary={`All ${calendar.data.days.length} days as a table`}>
           <ScrollBox label="Session days">
             <table className="w-full text-left text-sm">
               <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Date</th><th scope="col" className="p-2">Session</th><th scope="col" className="p-2">Open</th><th scope="col" className="p-2">Close</th></tr></thead>
@@ -120,19 +143,26 @@ export default async function CalendarPage() {
               </tbody>
             </table>
           </ScrollBox>
-          <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <time dateTime={calendar.data.as_of}>{calendar.data.as_of}</time>.</p>
+          </Explain>
+          <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <NyTime iso={calendar.data.as_of} />.</p>
         </Card>
       ) : null}
 
       <Card aria-labelledby="exp-h" data-testid="calendar-expiry">
         <CardTitle id="exp-h">Expiry days</CardTitle>
+        {notKnown.length > 0 ? (
+          <p data-testid="calendar-held-unknown" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <Badge tone="warn" unknown>Not known</Badge>
+            <span>What {notKnown.map(label).join(" and ")} {notKnown.length === 1 ? "holds" : "hold"} is not known: its snapshot, or an account row of it, could not be read. An expiry there may not be listed.</span>
+          </p>
+        ) : null}
         {held.length === 0 ? (
-          <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out (its universe config), so a contract it holds often expires the same day.</p>
+          notKnown.length > 0 ? null : <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out (its universe config), so a contract it holds often expires the same day.</p>
         ) : (
           <ul className="mt-2 space-y-1 text-sm">
             {held.map((h) => (
-              <li key={`${h.engine}-${h.occ}`} className="flex flex-wrap items-center gap-2">
-                <span>{label(h.engine)} · {h.occ}</span>
+              <li key={`${h.engine}-${h.account}-${h.occ}`} className="flex flex-wrap items-center gap-2">
+                <span>{h.name} · {h.occ}</span>
                 {h.expiry === today ? <Badge tone="warn">Expires today</Badge> : <Badge tone="neutral">Expires {h.expiry ?? "unknown"}</Badge>}
               </li>
             ))}

@@ -1,8 +1,10 @@
 import "server-only";
 import { cache } from "react";
 import { apiGet, type ApiResult } from "./api";
+import { calendarKeepMs } from "./config";
 import { findDenied } from "./denylist";
-import { intentDay } from "./ny";
+import { intentDay, nyDate } from "./ny";
+import { stampNow } from "./stamp";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
 import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
@@ -137,7 +139,47 @@ export const readDecisions = (engine: string, day: string) => read("/decisions",
 
 /** `GET /calendar?from&to`: market-data's calendar through the api, as core's calendar@1. */
 export const parseCalendar = (b: unknown): Calendar | null => (isCalendarDoc(b) ? b : null);
-export const readCalendar = (from: string, to: string) => read("/calendar", { from, to }, parseCalendar);
+
+/**
+ * One good calendar answer per range, kept for `calendarKeepMs` (60 s) and shared by every draw of every tab; a read
+ * already under way is shared too. The strip and the desk read the calendar on every draw, and each read reaches the
+ * broker's clock through market-data and execution's relay, whose budget (40 fresh reads a minute) market-data needs
+ * for its own chain and asset reads: kept, the console asks about once a minute however many tabs are open.
+ *
+ * Only an answer that was read and fits is kept: the session hours are set days ahead, so an answer a minute old is
+ * still the hours. A failed read is never kept: the next draw reads again, and until it answers the hours are not known.
+ */
+const calendarKept = new Map<string, { atMs: number; answer: Promise<ApiResult<Calendar>> }>();
+const KEEP_AT_MOST = 16;
+
+export function readCalendar(from: string, to: string, nowMs: number = Date.now()): Promise<ApiResult<Calendar>> {
+  const keepMs = calendarKeepMs();
+  if (keepMs <= 0) return read("/calendar", { from, to }, parseCalendar);
+  const key = `${from}/${to}`;
+  const kept = calendarKept.get(key);
+  if (kept && nowMs - kept.atMs >= 0 && nowMs - kept.atMs < keepMs) return kept.answer;
+  const entry = { atMs: nowMs, answer: read("/calendar", { from, to }, parseCalendar) };
+  const forget = () => {
+    if (calendarKept.get(key) === entry) calendarKept.delete(key);
+  };
+  entry.answer.then((r) => (r.ok ? undefined : forget()), forget);
+  calendarKept.set(key, entry);
+  if (calendarKept.size > KEEP_AT_MOST) {
+    for (const [k, v] of calendarKept) if (nowMs - v.atMs >= keepMs || nowMs < v.atMs) calendarKept.delete(k);
+  }
+  return entry.answer;
+}
+
+/** Days after today the shared calendar read holds: enough to reach the next open over any holiday. */
+export const CALENDAR_AHEAD_DAYS = 10;
+/**
+ * Today and the next ten days of the calendar, asked once per draw: the strip's market phase and the desk's "open now"
+ * share it, so a page draw costs one calendar read. The days are taken from the draw's own time (`stampNow`).
+ */
+export const readCalendarAhead = cache(() => {
+  const s = stampNow();
+  return readCalendar(nyDate(s), nyDate(s + CALENDAR_AHEAD_DAYS * 86_400_000));
+});
 
 export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> & { next_before_id: number | null }) | null {
   if (!isObj(b) || !Array.isArray(b.events)) return null;
@@ -353,13 +395,16 @@ export interface ReadinessRead {
   source: "api" | "committed";
   /** Why the api's copy was not used, when that was a failure and not "the api holds no checklist yet". */
   apiReason: string | null;
+  /** The console's clock when the read answered: what the checklist's own date is measured against. */
+  readAtMs: number;
 }
 export async function readReadinessDoc(): Promise<ReadinessRead> {
   const r = await read("/readiness", undefined, parseReadiness);
-  if (r.ok) return { doc: r.data, source: "api", apiReason: null };
+  const readAtMs = Date.now();
+  if (r.ok) return { doc: r.data, source: "api", apiReason: null, readAtMs };
   if (r.reason === "not_found") {
-    if (r.code === NO_READINESS_CODE) return { doc: COMMITTED_READINESS, source: "committed", apiReason: null };
-    return { doc: null, source: "api", apiReason: r.reason };
+    if (r.code === NO_READINESS_CODE) return { doc: COMMITTED_READINESS, source: "committed", apiReason: null, readAtMs };
+    return { doc: null, source: "api", apiReason: r.reason, readAtMs };
   }
-  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason };
+  return { doc: COMMITTED_READINESS, source: "committed", apiReason: r.reason, readAtMs };
 }

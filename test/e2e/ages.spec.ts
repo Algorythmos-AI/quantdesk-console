@@ -31,7 +31,7 @@ test.describe("ages count in the browser", () => {
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await mark(page);
     await expect(badge).toHaveAttribute("data-fresh", "late", { timeout: 9000 });
-    await expect(badge).toContainText(/Late · 3\d s ago/);
+    await expect(badge).toContainText("Late · 1 min ago");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
     await expect(page.getByTestId("tile-latch-options_clone")).toContainText("Clear, but late");
     // The sentence beside the badge was true of the snapshot when it was drawn: it is dimmed and marked, not left as it was.
@@ -61,8 +61,9 @@ test.describe("ages count in the browser", () => {
     await page.goto("/");
     const badge = page.getByTestId("today-options").getByTestId("fresh-badge");
     await expect(badge).toContainText(/Fresh · [34] s ago/);
-    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Engineering", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Engineering" })).toBeVisible();
+    // The System section leads to its first page, Operations.
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "System", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Operations" })).toBeVisible();
     // Back before the first timed refresh (10 s after the load): the browser puts the draw it kept back on screen.
     await page.waitForTimeout(4500);
     await page.goBack();
@@ -425,7 +426,8 @@ test.describe("an api that does not answer", () => {
     await page.goto("/live");
     await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await scenario("hang");
-    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Operations", exact: true }).click();
+    // The System section leads to Operations, a page with no owner controls of its own.
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "System", exact: true }).click();
     // Operations waits for its reads; until it arrives the Live page stays, with its kill.
     await killOne(page);
     await scenario("default");

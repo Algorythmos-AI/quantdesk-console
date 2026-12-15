@@ -60,3 +60,23 @@ export function dismissControlCall(key: string): void {
   calls = dismissCall(calls, key);
   tell();
 }
+
+// How many owner-control bars are on the page now (control-bar-host.tsx). The strip at the top says the answers only
+// where no bar does, so an answer is said once on a page, wherever its call was sent from.
+let bars = 0;
+
+/** A control bar is on the page; the returned function says it has gone. */
+export function controlBarShown(): () => void {
+  bars += 1;
+  tell();
+  let gone = false;
+  return () => {
+    if (gone) return;
+    gone = true;
+    bars -= 1;
+    tell();
+  };
+}
+
+/** True while a control bar is on the page. */
+export const controlBarOnPage = (): boolean => bars > 0;

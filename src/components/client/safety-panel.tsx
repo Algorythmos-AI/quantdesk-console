@@ -1,19 +1,36 @@
 "use client";
 
+import { CircleHelp, OctagonX, ShieldCheck, ShieldMinus, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { describeAge } from "@/lib/freshness";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
 import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 
-const OVERALL: Record<SafetyView["overall"] | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
+const OVERALL: Record<SafetyView["overall"] | "held_idle" | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
   rereading: { tone: "warn", word: "Being read again", line: "What is shown is the last answer, from before this page was opened. It is not an all-clear until the new answer is in." },
   on: { tone: "bad", word: "A switch is on", line: "At least one kill or latch is in force." },
   unknown: { tone: "warn", word: "Not known", line: "At least one source is missing or in dispute. This is not an all-clear." },
-  stale: { tone: "warn", word: "A source is late", line: "Every switch reads off, but a source is late, so it may no longer hold." },
+  stale: { tone: "warn", word: "A source is late", line: "No switch reads on, but a source is late, so this may no longer hold." },
+  held: { tone: "warn", word: "Entries held", line: "Execution holds new entries on an armed account while the market is open, or not known to be closed. No kill is set: each held engine's tile says why." },
+  held_idle: { tone: "neutral", word: "Held, not trading", line: "Execution holds new entries, but the account is not armed or the market is closed, so no trade is missed. No kill is set." },
   clear: { tone: "good", word: "All clear", line: "Every switch reads off from a fresh source." },
   not_current: { tone: "warn", word: "Not current", line: "This page has stopped refreshing, so none of it can be trusted as the present state. Reload it." },
 };
+
+// The verdict's frame: its icon and tint repeat the word in it, never stand in for it. A verdict that is not known
+// carries the question mark, as every unknown badge does.
+const VERDICT_ICON: Record<Tone, LucideIcon> = { good: ShieldCheck, warn: TriangleAlert, bad: OctagonX, info: CircleHelp, neutral: ShieldMinus };
+const VERDICT_BOX: Record<Tone, string> = {
+  good: "border-good/40 bg-good-bg/50",
+  warn: "border-warn/50 bg-warn-bg/60",
+  bad: "border-bad/60 bg-bad-bg/70",
+  info: "border-info/40 bg-info-bg/50",
+  neutral: "border-border bg-inset",
+};
+const VERDICT_ICON_BOX: Record<Tone, string> = { good: "bg-good text-card", warn: "bg-warn text-card", bad: "bg-bad text-card", info: "bg-info text-card", neutral: "bg-muted text-muted-foreground" };
 
 // The safety view as last read, with the stamp of the draw it came with. It is kept outside any component, like the
 // control bar's lists: the card is on the page at once and is never replaced or taken off by a read that is slow, has
@@ -46,7 +63,7 @@ export function SafetySync({ view, stamp }: Held) {
  * `stamp` is the stamp of the draw this card belongs to. While the view it holds is from an earlier draw (a page
  * just opened whose own read is not in yet), an "all clear" is not repeated: the card says it is being read again.
  */
-export function SafetyPanelHost({ stamp }: { stamp: number }) {
+export function SafetyPanelHost({ stamp, compact = false }: { stamp: number; compact?: boolean }) {
   const h = useSyncExternalStore(subscribe, () => held, () => null);
   if (h === null) {
     return (
@@ -68,7 +85,7 @@ export function SafetyPanelHost({ stamp }: { stamp: number }) {
       </p>
     );
   }
-  return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} />;
+  return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} compact={compact} />;
 }
 
 /**
@@ -76,36 +93,68 @@ export function SafetyPanelHost({ stamp }: { stamp: number }) {
  * dispute (#707), nor once the page itself has stopped being redrawn. The sources' ages count on in the browser. A "switch is on" stays shown: a stopped page
  * never hides a kill, it only stops claiming that nothing is wrong.
  */
-export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: SafetyView; stamp: number; earlier?: boolean }) {
+export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = false }: { view: SafetyView; stamp: number; earlier?: boolean; compact?: boolean }) {
   const age = useAgeS(stamp);
   // Every source is as old as the server found it plus the time since: one that passes its limit here turns late here.
   const view = ageSafetyView(drawn, age);
   const stalled = age > NOT_CURRENT_AFTER_S;
   // A switch that is on, or a state already unknown, is shown as it is. Anything that vouches for the desk is not
   // repeated from an earlier draw or from a page that has stopped being redrawn.
-  const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : view.overall;
+  const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
+  const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
   const o = OVERALL[overall];
+  const unknown = overall === "unknown" || overall === "not_current" || overall === "rereading";
+  // A switch that reads plainly off from a fresh source folds into a chip; anything else keeps its whole tile, reason
+  // and all. On a page that is not current, or being read again, nothing folds: every switch keeps its tile.
+  const quiet = (t: SafetyView["tiles"][number]) => !unknown && t.tone === "good" && t.on === false && !t.detail;
+  const loud = view.tiles.filter((t) => !quiet(t));
+  const calm = view.tiles.filter(quiet);
+  const dim = stalled || overall === "rereading" ? "opacity-60" : "";
+  const Icon = unknown ? CircleHelp : VERDICT_ICON[o.tone];
   return (
     <div data-testid="safety-panel" data-overall={overall}>
-      <p className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge tone={o.tone} unknown={overall === "unknown" || overall === "not_current" || overall === "rereading"}>
-          {o.word}
-        </Badge>
-        <span className="text-muted-foreground">{o.line}</span>
-      </p>
-      <ul className={`mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 ${stalled || overall === "rereading" ? "opacity-60" : ""}`}>
-        {view.tiles.map((t) => (
-          <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border rounded-md border p-3">
-            <p className="text-muted-foreground text-xs">{t.label}</p>
-            <p className="mt-1">
-              <Badge tone={t.tone} unknown={t.on === null}>
-                {t.word}
-              </Badge>
-            </p>
-            {t.detail ? <p className="text-muted-foreground mt-1 text-xs">{t.detail}</p> : null}
-          </li>
-        ))}
-      </ul>
+      <div className={cn("rounded-card flex items-start gap-3 border p-3", VERDICT_BOX[o.tone])}>
+        <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-lg sm:size-11", VERDICT_ICON_BOX[o.tone])}>
+          <Icon className="size-5 sm:size-6" strokeWidth={2.5} />
+        </span>
+        <p className="min-w-0">
+          <span data-verdict className="block text-lg leading-6 font-semibold tracking-tight sm:text-xl sm:leading-7">{o.word}</span>
+          <span className="text-muted-foreground mt-0.5 block text-sm">{o.line}</span>
+        </p>
+      </div>
+      {loud.length > 0 ? (
+        <ul className={cn("mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3", dim)}>
+          {loud.map((t) => (
+            <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border bg-inset rounded-card border p-3">
+              <p className="eyebrow">{t.label}</p>
+              <p className="mt-1.5">
+                <Badge tone={t.tone} unknown={t.on === null} size="md">
+                  {t.word}
+                </Badge>
+              </p>
+              {t.detail ? <p className="text-muted-foreground mt-1.5 text-xs">{t.detail}</p> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {/* Compact (an engine's own page): the quiet switches are a count, and the card's full list and its sources are
+          on Today. Anything on, late, unknown or with a reason keeps its tile above, as everywhere. */}
+      {compact ? (
+        <p data-testid="safety-compact" className={cn("text-muted-foreground mt-3 text-sm", dim)}>
+          {calm.length > 0 ? `${calm.length} other ${calm.length === 1 ? "switch" : "switches"} off, from fresh sources. ` : null}
+          <Link href="/" className="text-primary underline">All switches on Today</Link>
+        </p>
+      ) : calm.length > 0 ? (
+        <ul aria-label="Switches that read off" className={cn("mt-3 flex flex-wrap gap-1.5", dim)}>
+          {calm.map((t) => (
+            <li key={t.key} data-testid={`tile-${t.key}`} data-on={String(t.on)} className="border-border bg-inset rounded-chip inline-flex items-center gap-1.5 border py-0.5 pr-0.5 pl-2 text-xs">
+              <span className="text-muted-foreground">{t.label}</span>
+              <Badge tone={t.tone}>{t.word}</Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {compact ? null : (
       <p className="text-muted-foreground mt-3 text-xs">
         Sources:{" "}
         {view.sources.map((s, i) => (
@@ -116,6 +165,7 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false }: { view: Saf
           </span>
         ))}
       </p>
+      )}
     </div>
   );
 }

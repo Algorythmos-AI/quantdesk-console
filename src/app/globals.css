@@ -1,12 +1,19 @@
 @import "tailwindcss";
 
+/*
+ * Two schemes, one rule: colour says state (good, warn, bad, info) and nothing else. Surfaces step from the page
+ * (background) to a card, a well inside it (inset) and what floats (raised); depth and density carry the look.
+ */
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #eef2f7;
+  --foreground: #0b1324;
   --card: #ffffff;
-  --border: #cbd5e1;
-  --muted: #e2e8f0;
-  --muted-foreground: #475569;
+  /* inset: a well inside a card (a table head, a quiet group); raised: what floats over the page (a dialog). */
+  --inset: #f3f6fa;
+  --raised: #ffffff;
+  --border: #cfd8e5;
+  --muted: #e4eaf2;
+  --muted-foreground: #46536a;
   --primary: #1d4ed8;
   --primary-foreground: #ffffff;
   --good: #166534;
@@ -17,25 +24,31 @@
   --bad-bg: #fee2e2;
   --info: #1e40af;
   --info-bg: #dbeafe;
+  --grid: rgb(15 23 42 / 0.035);
+  --glare: rgb(255 255 255 / 0.9);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0b1220;
-    --foreground: #e5e7eb;
-    --card: #111a2e;
-    --border: #334155;
-    --muted: #1e293b;
-    --muted-foreground: #a8b3c4;
-    --primary: #60a5fa;
-    --primary-foreground: #0b1220;
-    --good: #86efac;
-    --good-bg: #052e16;
-    --warn: #fcd34d;
-    --warn-bg: #422006;
-    --bad: #fca5a5;
-    --bad-bg: #450a0a;
-    --info: #93c5fd;
-    --info-bg: #172554;
+    --background: #060a13;
+    --foreground: #e7ecf5;
+    --card: #0c1322;
+    --inset: #09101d;
+    --raised: #121b2f;
+    --border: #1f2c44;
+    --muted: #172238;
+    --muted-foreground: #9aa7bf;
+    --primary: #6ea8ff;
+    --primary-foreground: #060a13;
+    --good: #5ee28f;
+    --good-bg: #06291a;
+    --warn: #fbc84a;
+    --warn-bg: #2b1d05;
+    --bad: #ff8a8a;
+    --bad-bg: #360b0e;
+    --info: #86c5ff;
+    --info-bg: #0a2240;
+    --grid: rgb(148 163 184 / 0.045);
+    --glare: rgb(255 255 255 / 0.035);
   }
 }
 
@@ -43,6 +56,8 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
+  --color-inset: var(--inset);
+  --color-raised: var(--raised);
   --color-border: var(--border);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
@@ -56,14 +71,63 @@
   --color-bad-bg: var(--bad-bg);
   --color-info: var(--info);
   --color-info-bg: var(--info-bg);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Figures: a step above the prose sizes, for the number a tile or a hero leads with. */
+  --text-figure: 1.5rem;
+  --text-figure--line-height: 2rem;
+  --text-figure--font-weight: 600;
+  --text-figure-lg: 2rem;
+  --text-figure-lg--line-height: 2.5rem;
+  --text-figure-lg--font-weight: 600;
+
+  /* Corners: a chip is tighter than the card it sits on. */
+  --radius-chip: 0.375rem;
+  --radius-card: 0.5rem;
+  --radius-panel: 0.75rem;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  /* A faint measuring grid behind the page: texture only, it says nothing. */
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 28px 28px;
   color: var(--foreground);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A label above a figure or a group: small capitals, spaced. */
+.eyebrow {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* A card's top edge catches a little light, so layered surfaces read as layers. */
+.surface {
+  background-color: var(--card);
+  box-shadow:
+    inset 0 1px 0 var(--glare),
+    0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+/* The live dot breathes only while the stream is live, and never for someone who asked for less motion. */
+@keyframes qd-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.live-dot {
+  animation: qd-breathe 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
 }
 :focus-visible {
   outline: 2px solid var(--primary);

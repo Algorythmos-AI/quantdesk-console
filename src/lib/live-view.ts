@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ApiResult } from "./api";
 import { markAgeAt } from "./freshness";
-import type { Fail, LiveOrder, OrdersAnswer, PositionView, SnapshotAnswer } from "./live-store";
+import type { AccountLabels, Fail, LiveOrder, OrdersAnswer, PositionView, SnapshotAnswer } from "./live-store";
 import { ladder } from "./now-state";
 import { intentDay } from "./ny";
 import { positionFacts } from "./options-day";
@@ -103,23 +103,43 @@ function restMark(row: SnapshotRow): string {
   return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
 }
 
+/** Every account an engine's rows are of, sorted: a position says its account by its place in this list. */
+export function accountsOf(rows: readonly { account_ref: string }[]): string[] {
+  return [...new Set(rows.map((x) => x.account_ref))].sort();
+}
+
+/** A short mark of a set of accounts (sorted labels), not the labels: two marks match only for the same accounts. */
+export function accountsMarkOf(accounts: readonly string[]): string {
+  return createHash("sha256").update(`accounts:${accounts.join("\n")}`).digest("hex").slice(0, 12);
+}
+
+/** What a page hands its live panels to name accounts by: its own draw's labels, and their mark to check them by. */
+export function accountLabels(rows: readonly { account_ref: string }[]): AccountLabels {
+  const names = accountsOf(rows);
+  return { names, mark: accountsMarkOf(names) };
+}
+
 /** `events`: the engine's order events as read (they tie a position to the intent that entered it); `nowMs`: the console's clock. */
 export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly OrderEvent[], nowMs: number, startedAt: number, stamp: number): SnapshotAnswer {
   if (r === undefined) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: null };
   if (!r.ok) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: failOf(r) };
-  const row = r.data.rows[0] ?? null;
-  if (row === null) return { view: null, rest: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  // Every account's row, never only the first: a position held on a second account is a position of this engine too.
+  const rows = r.data.rows;
+  if (rows.length === 0) return { view: null, rest: null, skipped: r.data.skipped, startedAt, stamp, fail: null };
   const used = new Map<string, number>();
-  const positions: PositionView[] = row.state.positions.map((p, i) => {
+  const accounts = accountsOf(rows);
+  const positions: PositionView[] = rows.flatMap((row) => row.state.positions.map((p, i) => {
     const facts = positionFacts(row.state, i, events, nowMs);
     // Two trades can hold the same contract: the intent that owns the position's stop tells them apart, and stays the
     // same when another position comes or goes. One that cannot be tied to an intent is told apart by its turn.
     const intent = events.find((e) => e.broker_order_id !== null && p.stop_order_ids.includes(e.broker_order_id))?.intent_id ?? "";
-    const base = `${p.symbol}-${p.occ ?? ""}-${intent}`;
+    const account = accounts.indexOf(row.account_ref);
+    const base = `${account}-${p.symbol}-${p.occ ?? ""}-${intent}`;
     const turn = used.get(base) ?? 0;
     used.set(base, turn + 1);
     return {
       key: turn === 0 ? base : `${base}#${turn}`,
+      account,
       symbol: p.symbol,
       occ: p.occ ?? null,
       assetClass: p.asset_class,
@@ -133,6 +153,11 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
       facts,
       ladder: ladder(row.state, i),
     };
-  });
-  return { view: { ageS: row.age_s, stale: row.stale, positions }, rest: restMark(row), skipped: r.data.skipped, startedAt, stamp, fail: null };
+  }));
+  // The oldest row speaks for the view's age, and one late row makes it late: a figure is never newer than its source.
+  const ageS = Math.max(...rows.map((x) => x.age_s));
+  const stale = rows.some((x) => x.stale);
+  // A row that turns unreadable changes what the page says (its "Not known" line), so the count is in the mark too.
+  const rest = rows.length === 1 && r.data.skipped === 0 ? restMark(rows[0]!) : createHash("sha256").update(`${rows.map(restMark).join(",")}|${r.data.skipped}|${accounts.join(",")}`).digest("hex").slice(0, 16);
+  return { view: { ageS, stale, accounts: accounts.length, accountsMark: accountsMarkOf(accounts), positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
 }

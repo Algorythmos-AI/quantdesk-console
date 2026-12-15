@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findDenied } from "@/lib/denylist";
 import { butStale, describeAge, freshnessOf, isStale, staleReason } from "@/lib/freshness";
-import { hero, ladder, timeline } from "@/lib/now-state";
+import { hero, ladder, timeline, protectionOf } from "@/lib/now-state";
 import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
 import { drawableCurve, MIN_TRADES, rCurve } from "@/lib/r-curve";
@@ -18,7 +18,8 @@ const snapRow = (engine: string, over: Partial<SnapshotRow> = {}): SnapshotRow =
 describe("freshness", () => {
   it("is judged from the api's age and stale flag against the feed's rhythm", () => {
     expect(freshnessOf({ ageS: 3, stale: false }).state).toBe("fresh");
-    expect(freshnessOf({ ageS: 45, stale: false }).state).toBe("late");
+    expect(freshnessOf({ ageS: 60, stale: false }).state).toBe("fresh");
+    expect(freshnessOf({ ageS: 80, stale: false }).state).toBe("late");
     expect(freshnessOf({ ageS: 5, stale: true }).state).toBe("late");
     expect(freshnessOf({ ageS: 200, stale: true }).state).toBe("stopped");
     expect(freshnessOf({ ageS: null }).state).toBe("unknown");
@@ -39,19 +40,19 @@ describe("freshness", () => {
 
 describe("now-state sentence", () => {
   it("says there is no snapshot yet, and a late snapshot first", () => {
-    expect(hero({ snapshot: null, killRoot: null, killEngine: null }).word).toBe("No snapshot yet");
-    expect(hero({ snapshot: snapRow("gap_hunter", { stale: true, age_s: 100 }), killRoot: false, killEngine: false }).word).toBe("Snapshot late");
+    expect(hero({ snapshot: null, kill: null }).word).toBe("No snapshot yet");
+    expect(hero({ snapshot: snapRow("gap_hunter", { stale: true, age_s: 100 }), kill: { state: null, unreadable: false } }).word).toBe("Snapshot late");
   });
   it("reads a kill, a latch, an unprotected position, a trade, flat", () => {
-    expect(hero({ snapshot: snapRow("gap_hunter"), killRoot: true, killEngine: false }).word).toBe("Kill switch on");
+    expect(hero({ snapshot: snapRow("gap_hunter"), kill: { state: 1, unreadable: false } }).word).toBe("Kill switch on");
     const latched = snapRow("gap_hunter");
     latched.state.latches = ["DAY_LOSS"];
-    expect(hero({ snapshot: latched, killRoot: false, killEngine: false }).word).toBe("Stopped by its limits");
+    expect(hero({ snapshot: latched, kill: { state: null, unreadable: false } }).word).toBe("Stopped by its limits");
     const bare = snapRow("gap_hunter");
     bare.state.positions[0]!.protected_at_broker = false;
-    expect(hero({ snapshot: bare, killRoot: false, killEngine: false }).word).toBe("Position without a stop");
-    expect(hero({ snapshot: snapRow("gap_hunter"), killRoot: false, killEngine: false }).word).toBe("In a trade");
-    expect(hero({ snapshot: snapRow("options_clone"), killRoot: false, killEngine: false }).word).toBe("Armed, flat");
+    expect(hero({ snapshot: bare, kill: { state: null, unreadable: false } }).word).toBe("Position without a stop");
+    expect(hero({ snapshot: snapRow("gap_hunter"), kill: { state: null, unreadable: false } }).word).toBe("In a trade");
+    expect(hero({ snapshot: snapRow("options_clone"), kill: { state: null, unreadable: false } }).word).toBe("Armed, flat");
   });
 });
 
@@ -174,7 +175,7 @@ describe("an age that is not known is never read as current (rule 7)", () => {
     const fx = buildFixtures(NOW);
     const row = (fx.snapshots.options_clone?.snapshots as SnapshotRow[])[0] as SnapshotRow;
     const snap: SnapshotRow = { ...row, age_s: Number.NaN, stale: false };
-    const h = hero({ snapshot: snap, killRoot: false, killEngine: false });
+    const h = hero({ snapshot: snap, kill: { state: null, unreadable: false } });
     expect(h.word).toBe("Snapshot age not known");
     expect(h.line).toContain("age is not known");
   });
@@ -186,5 +187,18 @@ describe("a stale source says why: late, or of an age not known", () => {
     expect(butStale(freshnessOf({ ageS: Number.NaN }))).toBe("but age not known");
     expect(staleReason(freshnessOf({ ageS: 45 }))).toBe("the snapshot is late");
     expect(butStale(freshnessOf({ ageS: 45 }))).toBe("but late");
+  });
+});
+
+describe("protectionOf", () => {
+  it("is protected only with the flag and a stop id", () => {
+    expect(protectionOf({ protected_at_broker: true, stop_order_ids: ["s1"] })).toBe("protected");
+  });
+  it("is not confirmed when flagged with no stop id", () => {
+    expect(protectionOf({ protected_at_broker: true, stop_order_ids: [] })).toBe("unconfirmed");
+  });
+  it("is bare without the flag, stop ids or not", () => {
+    expect(protectionOf({ protected_at_broker: false, stop_order_ids: [] })).toBe("bare");
+    expect(protectionOf({ protected_at_broker: false, stop_order_ids: ["s1"] })).toBe("bare");
   });
 });

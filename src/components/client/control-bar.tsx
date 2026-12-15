@@ -8,6 +8,7 @@ import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlL
 import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
+import { nyStamp } from "@/lib/ny";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -189,18 +190,33 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             : "Arm trading";
 
   return (
-    <section aria-labelledby="controls-h" className="border-border bg-card space-y-3 rounded-lg border p-4">
+    <section aria-labelledby="controls-h" className="border-border bg-card rounded-card space-y-3 border p-4">
       <h2 id="controls-h" className="text-base font-semibold">
         Owner controls
       </h2>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries</Button>
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders</Button>
-        <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
-        <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
-        <Button onClick={() => open({ kind: "arm" })}>Arm…</Button>
-        <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
-        <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
+      {/* Grouped by what they do, stopping first. Arm is a plain outline button: the control that starts risk is never
+          the one the eye lands on. */}
+      <div className="grid gap-3 lg:grid-cols-[2fr_1fr_1fr]">
+        <div role="group" aria-labelledby="ctl-stop-h" data-testid="controls-stop" className="border-bad/40 bg-bad-bg/40 rounded-card border p-3">
+          <p id="ctl-stop-h" className="text-bad mb-2 text-xs font-semibold">Stop trading</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
+            <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="ctl-start-h" data-testid="controls-start" className="border-border rounded-card border p-3">
+          <p id="ctl-start-h" className="text-muted-foreground mb-2 text-xs font-semibold">Allow trading</p>
+          <Button variant="outline" onClick={() => open({ kind: "arm" })}>Arm…</Button>
+        </div>
+        <div role="group" aria-labelledby="ctl-after-h" data-testid="controls-after" className="border-border rounded-card border p-3">
+          <p id="ctl-after-h" className="text-muted-foreground mb-2 text-xs font-semibold">After a stop</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => open({ kind: "kill_clear" })}>Clear kill…</Button>
+            <Button variant="outline" onClick={() => open({ kind: "close_delivery" })}>Close delivery…</Button>
+          </div>
+        </div>
       </div>
       {listsLate ? (
         <p role="status" data-testid="lists-late" className="border-warn bg-warn-bg text-warn rounded-md border p-2 text-sm">
@@ -313,6 +329,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                   <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.clearCode} onChange={set("clearCode")} required />
                 </label>
                 <p className="text-muted-foreground text-sm">Clearing a root kill lets every engine enter again while it is armed. A kill an engine set itself may be set again on its next poll if the cause remains.</p>
+                <p className="text-muted-foreground text-sm" data-testid="clear-held-note">An engine shown as &ldquo;Entries held&rdquo; has no kill to clear: execution holds it by itself, and clearing changes nothing. It lifts when the engine&apos;s heartbeats resume or the market halt ends.</p>
               </>
             ) : null}
             {pending.kind === "close_delivery" ? (
@@ -451,7 +468,7 @@ function ArmReview({ body }: { body: ArmBody }) {
         <li>Most lost in a week: {usd(body.per_week_max_loss_usd)}</li>
         <li>Most gross exposure: {usd(body.max_gross_usd)}</li>
         <li>Most positions: {body.max_positions}</li>
-        <li>Ends about {body.expires_at} (counted from the moment you confirm)</li>
+        <li>Ends about <time dateTime={body.expires_at} title={body.expires_at}>{nyStamp(body.expires_at)}</time> (counted from the moment you confirm)</li>
       </ul>
     </div>
   );

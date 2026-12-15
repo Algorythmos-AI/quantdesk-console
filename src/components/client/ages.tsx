@@ -1,6 +1,8 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { agedBy, describeAge, duration, heartbeatView, isStale, markAge, type Freshness } from "@/lib/freshness";
 import type { Tone } from "@/lib/safety";
@@ -40,14 +42,14 @@ export function LiveDuration({ s, stamp }: { s: number; stamp: number }) {
 }
 
 /** An engine's heartbeat: good only while it is within `maxS` and its snapshot is not late, judged on every tick. */
-export function LiveHeartbeat({ ageS, maxS, snapshot, stamp }: { ageS: number; maxS: number; snapshot: Freshness; stamp: number }) {
-  const more = useAgeS(stamp);
-  const age = ageS + more;
-  const aged = agedBy(snapshot, more);
-  const v = heartbeatView(age, maxS, isStale(aged), aged.state === "unknown");
+export function LiveHeartbeat({ atSnapshotS, maxS, snapshot, stamp }: { atSnapshotS: number; maxS: number; snapshot: Freshness; stamp: number }) {
+  // Judged as execution judged it when it made the snapshot; the time since is the snapshot's own age, and a late
+  // snapshot makes the heartbeat not current. Adding the two would call a healthy engine silent half of every cycle.
+  const aged = agedBy(snapshot, useAgeS(stamp));
+  const v = heartbeatView(atSnapshotS, maxS, isStale(aged), aged.state === "unknown");
   return (
     <Badge tone={v.ok ? "good" : "bad"}>
-      {describeAge(age)}
+      {Number.isFinite(atSnapshotS) && atSnapshotS >= 0 ? `${Math.round(atSnapshotS)} s old when the snapshot was made` : "age not known"}
       {v.note ? `, ${v.note}` : ""}
     </Badge>
   );
@@ -58,10 +60,12 @@ export function LiveHeartbeat({ ageS, maxS, snapshot, stamp }: { ageS: number; m
  * as it is. Once the snapshot is late or the quote behind the mark is older than the limit, it is dimmed and labelled
  * "old mark", so it is not read as a current number.
  */
-export function MarkFigure({ markAgeS, snapshot, showAge, stamp, children }: { markAgeS: number | null; snapshot: Freshness; showAge?: boolean; stamp: number; children: ReactNode }) {
+export function MarkFigure({ markAgeS, snapshot, rowsLate = false, showAge, stamp, children }: { markAgeS: number | null; snapshot: Freshness; rowsLate?: boolean; showAge?: boolean; stamp: number; children: ReactNode }) {
   const more = useAgeS(stamp);
   const age = markAgeS === null ? null : markAgeS + more;
-  const state = markAge({ markAgeS: age, snapshotLate: isStale(agedBy(snapshot, more)) });
+  // Rows that may be behind (the stream is silent, the browser offline, a read failed): a newer price could be waiting,
+  // so the mark is not drawn as current whatever its age.
+  const state = markAge({ markAgeS: age, snapshotLate: rowsLate || isStale(agedBy(snapshot, more)) });
   return (
     <span data-mark={state}>
       <span className={state === "current" ? undefined : "text-muted-foreground"}>{children}</span>
@@ -87,4 +91,39 @@ export function Sourced({ f, stamp, lateAfterS, children }: { f: Freshness | nul
       <span className="text-warn text-xs font-semibold">late: this may no longer hold</span>
     </span>
   );
+}
+
+/**
+ * A block of figures from one source (a tile, a row of tiles). Unlike `Sourced`, which marks a word that already says
+ * its own age, a figure cannot say it is late: so this marks the block whenever its source is late, already at the
+ * draw or later in the browser, and when the source's age is not known at all. The figures stay at full contrast, with
+ * the reason above them, in a frame; nothing is hidden or faded.
+ */
+export function SourcedBlock({ f, stamp, lateAfterS, children, className }: { f: Freshness | null; stamp: number; lateAfterS?: number; children: ReactNode; className?: string }) {
+  const more = useAgeS(stamp);
+  const unknown = f === null || f.state === "unknown";
+  const late = !unknown && isStale(agedBy(f, more, lateAfterS));
+  if (!late && !unknown) return <div className={className}>{children}</div>;
+  return (
+    // Framed, not faded: a dimmed figure would fail contrast, and the frame and its words say "late" plainly.
+    <div data-sourced-block={late ? "late" : "unknown"} className={cn("border-warn/70 bg-warn-bg/30 rounded-card border border-dashed p-2", className)}>
+      <p className="text-warn mb-1.5 flex items-center gap-1 text-xs font-semibold">
+        <TriangleAlert aria-hidden className="size-3.5" strokeWidth={2.5} />
+        {late ? "Late figures: these may no longer hold" : "Age not known: these may not be current"}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Time left until `iso`, counted down in the browser from the server's draw: "in 2 h 05 min", then "ended". `drawnAtMs`
+ * is the server's clock when it drew the page, so the two clocks are never compared with each other.
+ */
+export function Countdown({ iso, drawnAtMs, stamp }: { iso: string; drawnAtMs: number; stamp: number }) {
+  const t = Date.parse(iso);
+  const more = useAgeS(stamp);
+  if (!Number.isFinite(t)) return null;
+  const left = Math.floor((t - drawnAtMs) / 1000) - more;
+  return <span data-testid="countdown">{left > 0 ? `in ${duration(left)}` : "ended"}</span>;
 }
