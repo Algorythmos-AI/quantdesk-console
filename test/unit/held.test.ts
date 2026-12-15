@@ -185,3 +185,20 @@ describe("the market's state from the calendar", () => {
     expect(marketAt(cal(null, "2026-12-01T16:00:00-05:00"), NOW.getTime())).toBeNull();
   });
 });
+
+describe("times the desk reads in New York", () => {
+  it("draws an instant as New York day and minute, and says when it cannot be read", async () => {
+    const { nyStamp, nyDaysSince } = await import("@/lib/ny");
+    expect(nyStamp("2026-12-14T19:51:18Z")).toBe("Mon, Dec 14, 14:51 New York");
+    expect(nyStamp("nope")).toBe("time not readable");
+    // A date alone stays that date: not midnight UTC shown as the evening before in New York.
+    expect(nyStamp("2026-12-14")).toBe("Mon, Dec 14");
+    expect(nyDaysSince("2026-12-07", Date.parse("2026-12-15T15:00:00Z"))).toBe(8);
+    expect(nyDaysSince("2026-12-15T03:00:00Z", Date.parse("2026-12-15T15:00:00Z"))).toBe(1);
+    expect(nyDaysSince("not a day", Date.parse("2026-12-15T15:00:00Z"))).toBeNull();
+  });
+  it("puts no raw ISO string in the arming tile", () => {
+    const t = tile(view(row()), "arm-live-main");
+    expect(t.detail).toMatch(/^Until \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York$/);
+  });
+});

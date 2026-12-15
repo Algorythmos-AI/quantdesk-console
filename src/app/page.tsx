@@ -129,7 +129,7 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
             <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
           </p>
           {/* The count above is the api's only when this line says so: the committed copy is named as such. */}
-          <ReadinessSource doc={ready.doc} source={ready.source} apiReason={ready.apiReason} testId="today-readiness-source" className="text-muted-foreground mt-1 text-xs" />
+          <ReadinessSource doc={ready.doc} source={ready.source} apiReason={ready.apiReason} readAtMs={ready.readAtMs} testId="today-readiness-source" className="text-muted-foreground mt-1 text-xs" />
         </>
       ) : (
         <p className="mt-2 text-sm"><Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>: the checklist could not be read.</p>

@@ -1,5 +1,5 @@
 import { ArmLimits, TileBadge } from "@/components/desk-parts";
-import { Sourced } from "@/components/client/ages";
+import { Countdown, Sourced } from "@/components/client/ages";
 import { headStart, Pane, When } from "@/components/pane";
 import { FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -14,6 +14,7 @@ import { label } from "@/lib/safety";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
+import { NyTime } from "@/components/ny-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Risk" };
@@ -59,7 +60,7 @@ export default async function RiskPage() {
           <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div>
         ) : live && live.record ? (
           <div className="mt-2 text-sm">
-            <p className="flex flex-wrap items-center gap-2"><Badge tone="info">Armed</Badge> {live.account_ref}, until <time dateTime={live.record.expires_at}>{live.record.expires_at}</time></p>
+            <p className="flex flex-wrap items-center gap-2"><Badge tone="info">Armed</Badge> {live.account_ref}, until <NyTime iso={live.record.expires_at} />, <Countdown iso={live.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></p>
             <ArmLimits rec={live.record} />
             <ul className="mt-2 space-y-1" data-testid="room">
               <li>

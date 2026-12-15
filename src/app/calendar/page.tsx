@@ -11,6 +11,7 @@ import { label } from "@/lib/safety";
 import { readCalendar } from "@/lib/reads";
 import { SOURCES } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
+import { NyTime } from "@/components/ny-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Calendar" };
@@ -120,7 +121,7 @@ export default async function CalendarPage() {
               </tbody>
             </table>
           </ScrollBox>
-          <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <time dateTime={calendar.data.as_of}>{calendar.data.as_of}</time>.</p>
+          <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <NyTime iso={calendar.data.as_of} />.</p>
         </Card>
       ) : null}
 

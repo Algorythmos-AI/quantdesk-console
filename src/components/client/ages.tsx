@@ -90,3 +90,15 @@ export function Sourced({ f, stamp, lateAfterS, children }: { f: Freshness | nul
     </span>
   );
 }
+
+/**
+ * Time left until `iso`, counted down in the browser from the server's draw: "in 2 h 05 min", then "ended". `drawnAtMs`
+ * is the server's clock when it drew the page, so the two clocks are never compared with each other.
+ */
+export function Countdown({ iso, drawnAtMs, stamp }: { iso: string; drawnAtMs: number; stamp: number }) {
+  const t = Date.parse(iso);
+  const more = useAgeS(stamp);
+  if (!Number.isFinite(t)) return null;
+  const left = Math.floor((t - drawnAtMs) / 1000) - more;
+  return <span data-testid="countdown">{left > 0 ? `in ${duration(left)}` : "ended"}</span>;
+}
