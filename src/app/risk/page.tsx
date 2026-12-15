@@ -55,8 +55,9 @@ function riskOf(d: Desk) {
   const armedRows = rows.filter((x) => !live || x.account_ref === live.account_ref);
   const openPositions = armedRows.reduce((a, x) => a + x.state.positions.length, 0);
   const usedGross = armedRows.reduce((a, x) => a + x.state.used_usd, 0);
-  // A total is shown only when every engine has a row and no row was skipped: one left out would read as more room.
-  const allKnown = snaps.length > 0 && snaps.every((x) => x.rows.length > 0 && x.skipped === 0);
+  // A total is shown only when every engine has a row for the armed account itself and no row was skipped: a row of
+  // another account does not stand in for it, and one left out would read as more room than there is.
+  const allKnown = snaps.length > 0 && snaps.every((x) => x.skipped === 0 && x.rows.some((r) => !live || r.account_ref === live.account_ref));
   // Gross and the broker's position count are account-wide: the armed account's newest row that carries them speaks for it.
   const acct = armedRows
     .slice()
@@ -112,7 +113,7 @@ export default async function RiskPage() {
                 }}
               />
             </div>
-            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
+            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing, has no row for the armed account, or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
           </div>
         ) : (
           <div className="mt-2">

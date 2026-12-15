@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { startOrders, type StartedOrders } from "@/lib/live-read";
-import { ordersAnswer, snapshotAnswer } from "@/lib/live-view";
+import { accountLabels, ordersAnswer, snapshotAnswer } from "@/lib/live-view";
 import { nyDate } from "@/lib/ny";
 import { readSnapshot } from "@/lib/reads";
 import { accountRows, rowsFreshness } from "@/lib/snapshot-rows";
@@ -42,7 +42,7 @@ async function engineView(engine: string, nextPhase: string | undefined, desk: P
     orders.ok &&
     orders.data.rows.length === 0 &&
     orders.data.skipped === 0;
-  return { orders, r, acc, kill, market: d.market, f, seed, dormant };
+  return { orders, r, acc, kill, market: d.market, f, seed, dormant, accounts: accountLabels(acc.rows) };
 }
 
 /**
@@ -99,7 +99,7 @@ export async function EnginePage({ engine, extra, nextPhase }: { engine: string;
       </Pane>
 
       <Pane name="Positions in R">
-        <When p={view}>{({ dormant, seed }) => (dormant ? null : <LiveLadders seed={seed} />)}</When>
+        <When p={view}>{({ dormant, seed, accounts }) => (dormant ? null : <LiveLadders seed={seed} accounts={accounts} />)}</When>
       </Pane>
 
       <Pane name="Protection record">
