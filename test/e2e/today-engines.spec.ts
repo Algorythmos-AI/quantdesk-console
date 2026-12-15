@@ -34,4 +34,13 @@ test.describe("Today's line for each other engine", () => {
     await expect(row).toContainText("protection not confirmed: no stop id");
     await expect(row).not.toContainText("protected at broker");
   });
+  test("a bare position and an unconfirmed one are both said: one reading never hides the other", async ({ page, scenario }) => {
+    await scenario("mixed_protection");
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row).toContainText("1 position not protected at broker");
+    await expect(row).toContainText("1 position, protection not confirmed: no stop id");
+    await expect(row).not.toContainText("1 position, protected at broker");
+    await expect(row).not.toContainText("all protected at broker");
+  });
 });

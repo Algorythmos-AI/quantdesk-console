@@ -110,10 +110,12 @@ function OtherEngines({ d }: { d: Desk }) {
                     <Badge tone="warn" unknown>Not known</Badge>
                   ) : open === 0 ? (
                     <Badge tone="neutral">No position</Badge>
-                  ) : bare > 0 ? (
-                    <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge>
-                  ) : noStopId > 0 ? (
-                    <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge>
+                  ) : bare > 0 || noStopId > 0 ? (
+                    // Each reading that is not "protected" is said with its own count: one never hides the other.
+                    <>
+                      {bare > 0 ? <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge> : null}
+                      {noStopId > 0 ? <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge> : null}
+                    </>
                   ) : isStale(f) ? (
                     // Never "protected" from a snapshot that is late or of unknown age: the last known reading, said as that.
                     <Badge tone="warn" unknown>Last known: {protectedWords}</Badge>
