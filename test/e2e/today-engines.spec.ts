@@ -24,4 +24,11 @@ test.describe("Today's line for each other engine", () => {
     await expect(row.locator('[data-sourced-block="late"]')).toBeVisible();
     await expect(row).toContainText("Late figures");
   });
+  test("a position flagged protected with no stop order on file is not called protected", async ({ page, scenario }) => {
+    await scenario("flag_no_stop_id");
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row).toContainText("protection not confirmed: no stop id");
+    await expect(row).not.toContainText("protected at broker");
+  });
 });

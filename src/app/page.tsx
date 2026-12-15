@@ -99,6 +99,8 @@ function OtherEngines({ d }: { d: Desk }) {
           const st = snap?.state;
           const open = st ? st.positions.length : 0;
           const bare = st ? st.positions.filter((p) => !p.protected_at_broker).length : 0;
+          // Flagged protected with no stop order on file is not confirmed: the same reading as ProtectedWord and hero().
+          const noStopId = st ? st.positions.filter((p) => p.protected_at_broker && p.stop_order_ids.length === 0).length : 0;
           return (
             <li key={e} data-testid={`today-engine-${e}`}>
               <SourcedBlock f={snap ? f : null} stamp={stampNow()}>
@@ -108,10 +110,12 @@ function OtherEngines({ d }: { d: Desk }) {
                     <Badge tone="warn" unknown>Not known</Badge>
                   ) : open === 0 ? (
                     <Badge tone="neutral">No position</Badge>
-                  ) : bare === 0 ? (
-                    <Badge tone="good">{open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`}</Badge>
-                  ) : (
+                  ) : bare > 0 ? (
                     <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge>
+                  ) : noStopId > 0 ? (
+                    <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge>
+                  ) : (
+                    <Badge tone="good">{open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`}</Badge>
                   )}
                   {st && st.latches.length > 0 ? <Badge tone="bad">Latched: {st.latches.join(", ")}</Badge> : null}
                   {st && st.working_orders.length > 0 ? <span className="text-muted-foreground text-sm">{st.working_orders.length} working {st.working_orders.length === 1 ? "order" : "orders"}</span> : null}
