@@ -2,7 +2,7 @@ import { RBars, RCurveChart } from "@/components/charts";
 import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
-import { nyDate } from "@/lib/ny";
+import { nyDayBefore } from "@/lib/ny";
 import { stampNow } from "@/lib/stamp";
 import type { RTrade } from "@/lib/r-curve";
 import { rMult } from "@/lib/format";
@@ -22,7 +22,7 @@ const PERIODS = [7, 30, DAYS_BACK] as const;
  * said in the counts above, never taken as zero); a period with none says so in words instead of a "0.00R".
  */
 function Period({ days, trades, nowMs }: { days: number; trades: readonly RTrade[]; nowMs: number }) {
-  const from = nyDate(nowMs - (days - 1) * 86_400_000);
+  const from = nyDayBefore(nowMs, days - 1);
   const inside = trades.filter((t) => t.r !== null && t.day !== null && t.day >= from);
   const total = Math.round(inside.reduce((a, t) => a + (t.r ?? 0), 0) * 1e4) / 1e4;
   const wins = inside.filter((t) => (t.r ?? 0) > 0).length;
