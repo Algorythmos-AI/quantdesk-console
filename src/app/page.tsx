@@ -5,10 +5,12 @@ import { controlLists, Controls, headStart, Late, Pane, Safety, When } from "@/c
 import { Age, FreshBadge, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ReadinessSource } from "@/components/readiness-source";
 import { AccountHeroes } from "@/components/account-heroes";
-import { accountRows } from "@/lib/snapshot-rows";
+import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { Cpu } from "lucide-react";
+import { Stat } from "@/components/ui/stat";
+import { Activity, Cpu, HeartPulse, ListChecks } from "lucide-react";
+import { usd } from "@/lib/format";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
@@ -46,12 +48,14 @@ export default async function TodayPage() {
       <Pane name="Other engines">
         <When p={desk}>{(d) => <OtherEngines d={d} />}</When>
       </Pane>
-      <Pane name="Desk health">
-        <When p={desk}>{(d) => <DeskHealth d={d} />}</When>
-      </Pane>
-      <Pane name="Readiness">
-        <When p={ready}>{(r) => <ReadinessCard ready={r} />}</When>
-      </Pane>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Pane name="Desk health">
+          <When p={desk}>{(d) => <DeskHealth d={d} />}</When>
+        </Pane>
+        <Pane name="Readiness">
+          <When p={ready}>{(r) => <ReadinessCard ready={r} />}</When>
+        </Pane>
+      </div>
 
       {/* Always drawn, and at once: a kill must not depend on a read that is slow or has just failed. */}
       <Controls lists={lists} />
@@ -61,14 +65,61 @@ export default async function TodayPage() {
 
 function FirstEngine({ d }: { d: Desk }) {
   // One line per account: a second account's position or kill is said, never only the first row's.
+  const acc = accountRows(d.snapshots[FIRST]);
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">
-      <CardTitle id="clone-h">Options Clone, the first live engine</CardTitle>
-      <AccountHeroes engine={FIRST} acc={accountRows(d.snapshots[FIRST])} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />
-      <p className="mt-2 text-sm">
+      <CardTitle id="clone-h" icon={Activity}>Options Clone, the first live engine</CardTitle>
+      <AccountHeroes engine={FIRST} acc={acc} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />
+      {/* The figures of each account; with no row at all, one block of "Not known". Skipped rows are said above. */}
+      {acc.rows.length > 0 ? acc.rows.map((snap) => <EngineFigures key={snap.account_ref} name={acc.rows.length > 1 ? accountLine(FIRST, snap, acc.rows) : null} snap={snap} />) : acc.skipped > 0 ? null : <EngineFigures name={null} snap={null} />}
+      <p className="mt-3 text-sm">
         <Link href="/options" className="text-primary underline">Open the Options desk<PendingMark /></Link>
       </p>
     </Card>
+  );
+}
+
+/**
+ * One account's four figures, from its own newest snapshot row and nothing else: the budget used, its positions and
+ * whether each is protected at the broker, its working orders and its latches. They go late with the row
+ * (`SourcedBlock`), and a late row never says "all protected": it says the last known reading, as that. With no row
+ * they say "Not known", never a zero.
+ */
+function EngineFigures({ name, snap }: { name: string | null; snap: SnapshotRow | null }) {
+  const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+  const st = snap?.state;
+  const bare = st ? st.positions.filter((p) => protectionOf(p) === "bare").length : 0;
+  const noStopId = st ? st.positions.filter((p) => protectionOf(p) === "unconfirmed").length : 0;
+  const positionsSub = !st ? undefined : st.positions.length === 0 ? (
+    "None open"
+  ) : bare > 0 || noStopId > 0 ? (
+    <>
+      {bare > 0 ? <span className="text-bad block font-semibold">{bare} not protected at broker</span> : null}
+      {noStopId > 0 ? <span className="text-warn block font-semibold">{noStopId} not confirmed: no stop id</span> : null}
+    </>
+  ) : isStale(f) ? (
+    "Last known: all protected at broker"
+  ) : (
+    "All protected at broker"
+  );
+  return (
+    <SourcedBlock f={snap ? f : null} stamp={stampNow()} className="mt-3">
+      {name ? <p className="mb-1.5 text-sm font-semibold">{name}</p> : null}
+      <div data-testid="today-figures" data-account={snap?.account_ref} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Stat
+          label="Budget used"
+          value={st ? usd(st.used_usd) : "Not known"}
+          meter={st ? { value: st.budget_usd > 0 ? st.used_usd : null, max: st.budget_usd, text: st.budget_usd > 0 ? `${usd(st.used_usd)} of ${usd(st.budget_usd)}` : "No budget set" } : undefined}
+        />
+        <Stat label="Positions" value={st ? String(st.positions.length) : "Not known"} sub={positionsSub} />
+        <Stat label="Working orders" value={st ? String(st.working_orders.length) : "Not known"} sub={st ? (st.working_orders.length === 0 ? "None working" : "At the broker") : undefined} />
+        <Stat
+          label="Latches"
+          value={st ? String(st.latches.length) : "Not known"}
+          sub={!st ? undefined : st.latches.length === 0 ? "None set" : <span className="text-bad font-semibold">{st.latches.join(", ")}</span>}
+        />
+      </div>
+    </SourcedBlock>
   );
 }
 
@@ -156,12 +207,21 @@ function DeskHealth({ d }: { d: Desk }) {
   const apiBad = d.health.ok ? apiFailingCodes(d.health.data.api) : [];
   return (
     <Card aria-labelledby="health-h">
-      <CardTitle id="health-h">Desk health</CardTitle>
+      <CardTitle id="health-h" icon={HeartPulse}>Desk health</CardTitle>
       {d.health.ok ? (
         <>
           <p className="mt-2 text-sm">
             <StatusBadge s={d.health.data.status} /> <span className="text-muted-foreground">Worst of every app and the api&apos;s own checks. Detail on Operations.</span>
           </p>
+          {/* Every app on one line each, its own word beside its name: which part of the desk is unwell, at a glance. */}
+          <ul aria-label="Each app" data-testid="health-apps" className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {d.health.data.services.map((s) => (
+              <li key={s.service} className="border-border bg-inset rounded-chip flex items-center justify-between gap-2 border py-1 pr-1 pl-2 text-xs">
+                <span className="truncate font-mono">{s.service}</span>
+                <StatusBadge s={s.status} />
+              </li>
+            ))}
+          </ul>
           {notOk.length > 0 || apiBad.length > 0 ? (
             <ul className="mt-2 space-y-1 text-sm" data-testid="health-reasons">
               {apiBad.length > 0 ? (
@@ -195,14 +255,21 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
   const sum = ready.doc ? summarise(ready.doc) : null;
   return (
     <Card aria-labelledby="ready-h" data-testid="today-readiness">
-      <CardTitle id="ready-h">Readiness for the first arming</CardTitle>
+      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first arming</CardTitle>
       {ready.doc && sum ? (
         <>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            <Badge tone={sum.done === sum.total ? "good" : "warn"}>{sum.done} of {sum.total} items done</Badge>
-            {sum.current ? <span>Current phase: {sum.current.id} {sum.current.name}.</span> : null}
-            <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
-          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-start">
+            <Stat
+              label="Checklist"
+              value={`${sum.done} of ${sum.total}`}
+              sub="items done"
+              meter={{ value: sum.done, max: sum.total, text: `${sum.done} of ${sum.total} items done`, tone: sum.done === sum.total ? "good" : "warn" }}
+            />
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              {sum.current ? <span>Current phase: <strong>{sum.current.id} {sum.current.name}</strong>.</span> : null}
+              <Link href="/readiness" className="text-primary underline">Checklist and next actions<PendingMark /></Link>
+            </p>
+          </div>
           {/* The count above is the api's only when this line says so: the committed copy is named as such. */}
           <ReadinessSource doc={ready.doc} source={ready.source} apiReason={ready.apiReason} readAtMs={ready.readAtMs} testId="today-readiness-source" className="text-muted-foreground mt-1 text-xs" />
         </>
