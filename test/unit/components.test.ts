@@ -55,6 +55,14 @@ describe("Stat", () => {
     expect(out).toContain("Not known: the limit is $500");
   });
 
+  it("keeps the meter's value inside its range when the figure is past the limit, and says the figure in words", () => {
+    const out = html(h(Stat, { label: "Loss today", value: "$620", meter: { value: 620, max: 500, text: "$620: $120 past the $500 limit", tone: "bad" } }));
+    expect(out).toContain('aria-valuenow="500"');
+    expect(out).toContain('aria-valuetext="$620: $120 past the $500 limit"');
+    expect(out).toContain("width:100%");
+    expect(html(h(Stat, { label: "R", value: "−1R", meter: { value: -1, min: 0, max: 3, text: "−1R" } }))).toContain('aria-valuenow="0"');
+  });
+
   it("draws no bar for a limit that is not a limit", () => {
     const out = html(h(Stat, { label: "Open risk", value: "$0", meter: { value: 0, max: 0, text: "No limit set" } }));
     expect(out).not.toContain('role="meter"');

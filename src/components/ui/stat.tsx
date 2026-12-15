@@ -35,6 +35,8 @@ export function meterPercent(value: number, min: number, max: number): number {
 export function Stat({ label, value, sub, meter, size = "md", className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; meter?: StatMeter; size?: "md" | "lg"; className?: string }) {
   const min = meter?.min ?? 0;
   const known = meter != null && meter.value != null && Number.isFinite(meter.value) && meter.max > min;
+  // The meter's own value stays inside its range, like the bar; the real figure, past a limit or not, is in its text.
+  const now = known ? Math.min(meter.max, Math.max(min, meter.value!)) : 0;
   return (
     <div data-slot="stat" className={cn("bg-card border-border rounded-card min-w-0 border p-3", className)}>
       <p className="text-muted-foreground text-xs font-medium">{label}</p>
@@ -48,7 +50,7 @@ export function Stat({ label, value, sub, meter, size = "md", className }: { lab
               aria-label={label}
               aria-valuemin={min}
               aria-valuemax={meter.max}
-              aria-valuenow={meter.value!}
+              aria-valuenow={now}
               aria-valuetext={meter.text}
               className="bg-muted h-1.5 overflow-hidden rounded-full"
             >
