@@ -7,3 +7,6 @@ test-results
 *.tsbuildinfo
 next-env.d.ts
 .env*
+
+# Visual pictures are made in CI (Linux) only; any other machine writes its own, never committed.
+test/visual/pictures/**/*-local.png
