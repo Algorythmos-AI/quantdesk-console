@@ -8,6 +8,5 @@ test-results
 next-env.d.ts
 .env*
 
-# Visual pictures are made in CI (Linux) only; another system writes its own, never committed.
-test/visual/pictures/**/*-darwin.png
-test/visual/pictures/**/*-win32.png
+# Visual pictures are made in CI (Linux) only; any other machine writes its own, never committed.
+test/visual/pictures/**/*-local.png

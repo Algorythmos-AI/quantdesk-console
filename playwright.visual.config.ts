@@ -25,7 +25,9 @@ export default defineConfig({
   // A picture that differs fails at once: a second try proves nothing, and in CI no picture is ever written.
   retries: 0,
   updateSnapshots: process.env.CI ? "none" : "missing",
-  snapshotPathTemplate: "{testDir}/pictures/{projectName}/{arg}-{platform}{ext}",
+  // Only CI writes the pictures that are committed (*-linux.png). Any other machine, a Linux workstation too, writes
+  // and compares its own (*-local.png, ignored by git), so they are never taken for CI's.
+  snapshotPathTemplate: `{testDir}/pictures/{projectName}/{arg}-{platform}${process.env.CI ? "" : "-local"}{ext}`,
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0, threshold: 0.1, animations: "disabled", caret: "hide", scale: "css" } },
   projects: [
     { name: "phone", use: { ...devices["Pixel 7"], ...look } },

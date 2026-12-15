@@ -12,7 +12,7 @@ import { VISUAL_AT } from "../../playwright.visual.config";
 //      <folder>/test/visual/pictures over test/visual/pictures;
 //   3. commit the pictures with the change, so the review sees both.
 // A change of the committed readiness checklist (src/data/readiness.json) changes its pictures too.
-// Run on another system (`pnpm test:visual`), the run writes and compares its own pictures (*-darwin.png, ignored).
+// Run anywhere but CI (`pnpm test:visual`), the run writes and compares its own pictures (*-local.png, ignored).
 
 const AT = Date.parse(VISUAL_AT);
 const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(ms);
