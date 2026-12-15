@@ -1,0 +1,27 @@
+import { expect, test } from "./fixtures";
+
+// Today answers "is anything open, and is it protected?" for every engine, not only the first: the safety card
+// judges switches only, so a position with no stop at the broker must show on Today by its own line.
+test.describe("Today's line for each other engine", () => {
+  test("a protected position says so", async ({ page }) => {
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row).toContainText("1 position, protected at broker");
+    await expect(row.locator("[data-sourced-block]")).toHaveCount(0);
+  });
+
+  test("a position with no stop at the broker is said in red words, even while the switches read all clear", async ({ page, scenario }) => {
+    await scenario("unprotected");
+    await page.goto("/");
+    await expect(page.getByTestId("today-engine-gap_hunter")).toContainText("not protected at broker");
+    await expect(page.getByTestId("today-engine-gap_hunter").locator('[data-tone="bad"]')).toBeVisible();
+  });
+
+  test("a late snapshot frames the line as late, never as current", async ({ page, scenario }) => {
+    await scenario("stale");
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row.locator('[data-sourced-block="late"]')).toBeVisible();
+    await expect(row).toContainText("Late figures");
+  });
+});
