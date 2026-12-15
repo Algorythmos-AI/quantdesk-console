@@ -1,0 +1,83 @@
+import type { Page } from "@playwright/test";
+import { expect, PAGES, test } from "../e2e/fixtures";
+import { VISUAL_AT } from "../../playwright.visual.config";
+
+// Every page as the owner sees it, on a phone and on a desktop, compared pixel for pixel with a picture made in CI.
+// A change to how any page looks fails here until its pictures are made again on purpose.
+//
+// The pictures are made only in CI's Playwright image (Linux), never on a laptop. After an intended change of the UI:
+//   1. push it: the `test` job fails here, makes every picture again in the same image (--update-snapshots=all) and
+//      uploads the artifact "visual": the diffs (test-results/visual) and the pictures made (test/visual/pictures);
+//   2. look at every diff, then `gh run download <run id> -n visual -D <folder>` and copy
+//      <folder>/test/visual/pictures over test/visual/pictures;
+//   3. commit the pictures with the change, so the review sees both.
+// A change of the committed readiness checklist (src/data/readiness.json) changes its pictures too.
+// Run on another system (`pnpm test:visual`), the run writes and compares its own pictures (*-darwin.png, ignored).
+
+const AT = Date.parse(VISUAL_AT);
+const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(ms);
+
+/**
+ * Opens `path` with both of the browser's clocks standing still at the instant the console and the mock api read, so
+ * every age the page counts (on both clocks, freshness.ts) stays at its first value. Timers still run: React reveals
+ * streamed panes on one, and a paused timer would keep them on "being read" for ever.
+ */
+async function open(page: Page, path: string): Promise<void> {
+  await page.clock.setFixedTime(AT);
+  await page.addInitScript(() => {
+    const at = performance.now();
+    performance.now = () => at;
+  });
+  await page.goto(path);
+  await page.waitForFunction(() => document.title.trim().length > 0);
+  // Every streamed pane has arrived: no pane still says it is being read.
+  await expect(page.getByText(/: being read\./)).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  // The console drew the page at the frozen instant, not at today's date: a run whose server clock was not frozen
+  // would pass on the day its pictures were made and fail on every day after.
+  const days = await page.locator("time[datetime]").evaluateAll((els) => els.map((e) => e.getAttribute("datetime") ?? ""));
+  const today = nyDay(Date.now());
+  expect(days.filter((d) => d.startsWith(today)), "a time drawn at the real today, not at the frozen instant").toEqual([]);
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
+}
+
+const nameOf = (path: string) => (path === "/" ? "today" : path.slice(1));
+
+test.describe("every page on the seeded desk", () => {
+  for (const path of PAGES) {
+    test(`${path}`, async ({ page }) => {
+      await open(page, path);
+      await shot(page, nameOf(path));
+    });
+  }
+});
+
+test("the clocks stand at the frozen instant", async ({ page }) => {
+  await open(page, "/calendar");
+  await expect(page.getByTestId("ny-clock").first()).toHaveText(/^11:00 New York$/);
+  await expect(page.locator('[data-testid="calendar-week"] li[aria-current="date"]')).toContainText(nyDay(AT).slice(5));
+});
+
+// What rule 7 is there to protect: a desk that is not all clear says so, in words and icons, not by colour alone.
+test.describe("Today when the desk is not all clear", () => {
+  for (const name of ["latched", "unprotected", "stale", "down"]) {
+    test(name, async ({ page, scenario }) => {
+      await scenario(name);
+      await open(page, "/");
+      await shot(page, `today-${name}`);
+    });
+  }
+});
+
+test.describe("dark", () => {
+  test.use({ colorScheme: "dark" });
+  for (const path of ["/", "/live", "/options"]) {
+    test(`${path}`, async ({ page }) => {
+      await open(page, path);
+      await shot(page, `${nameOf(path)}-dark`);
+    });
+  }
+});

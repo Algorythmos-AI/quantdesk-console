@@ -45,9 +45,25 @@ jobs:
       - name: Unit tests (the api client, safety logic, controls, fixtures against the contracts)
         run: pnpm test
       - run: pnpm build
-      - name: Browser tests (phone accessibility on every page; any server error fails the run)
-        # The phone and the desktop tests run at the same time, each against its own console and mock api.
+      - name: Browser tests (phone accessibility on every page; any server error fails the run; every page's picture)
+        # The phone, the desktop and the visual run go at the same time, each against its own console and mock api.
+        id: e2e
         run: pnpm test:e2e
+      - name: The pictures this image makes, for a review of any picture that differed or was missing
+        # Only after a failed run. CI never writes a picture into the tree it tests: it offers them in the artifact below,
+        # and they are committed by hand after every diff is looked at (test/visual/pages.visual.ts).
+        if: failure() && steps.e2e.outcome == 'failure'
+        run: pnpm test:visual --update-snapshots=all --output=test-results/visual-made
+      - name: Upload the visual diffs and the pictures made
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: visual
+          path: |
+            test-results/visual
+            test/visual/pictures
+          if-no-files-found: ignore
+          retention-days: 14
 
   image:
     name: image
