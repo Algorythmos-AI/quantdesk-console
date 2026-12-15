@@ -50,4 +50,19 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await expect(room).toContainText("Not known");
     await expect(room.getByRole("meter", { name: "Positions held" })).toHaveCount(0);
   });
+
+  test("Risk: a zero cap with positions held says 'Over the limit' in words, with no bar to show it", async ({ page, scenario }) => {
+    await scenario("zero_caps");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room.getByText("Over the limit")).toHaveCount(2);
+    for (const b of await room.getByText("Over the limit").all()) await expect(b).toBeVisible();
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Risk: within its limits, nothing says 'Over the limit'", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByTestId("room")).toBeVisible();
+    await expect(page.getByTestId("room").getByText("Over the limit")).toHaveCount(0);
+  });
 });

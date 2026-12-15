@@ -27,8 +27,17 @@ export const metadata = { title: "Risk" };
  * say the figures, so the tone is never the only carrier.
  */
 function roomTone(used: number, max: number): StatMeter["tone"] {
+  if (used > max) return "bad";
   if (!(max > 0)) return "neutral";
-  return used > max ? "bad" : used / max >= 0.8 ? "warn" : "info";
+  return used / max >= 0.8 ? "warn" : "info";
+}
+
+/**
+ * A figure past its limit, said in words. A zero cap is a valid limit and draws no bar (it has no share to draw), so
+ * a breach of it would otherwise show nothing: this says it whatever the bar does.
+ */
+function Over({ used, max }: { used: number | null | undefined; max: number }) {
+  return used != null && used > max ? <Badge tone="bad" className="mt-1 flex w-fit">Over the limit</Badge> : null;
 }
 
 function riskOf(d: Desk) {
@@ -87,14 +96,14 @@ export default async function RiskPage() {
               <Stat
                 label="Positions held"
                 value={allKnown ? String(openPositions) : "Not known"}
-                sub="Counted by execution over every position at the broker."
+                sub={<>Counted by execution over every position at the broker.<Over used={allKnown ? openPositions : null} max={live.record.max_positions} /></>}
                 meter={{ value: allKnown ? openPositions : null, max: live.record.max_positions, text: `Positions held by the engines: ${allKnown ? openPositions : "not known"}; the limit is ${num(live.record.max_positions)}`, tone: allKnown ? roomTone(openPositions, live.record.max_positions) : undefined }}
               />
               <Stat label="Committed by the engines" value={allKnown ? usd(usedGross) : "Not known"} sub="Held and working entries." />
               <Stat
                 label="Gross exposure"
                 value={acct?.grossUsd != null ? usd(acct.grossUsd) : "Not in snapshot"}
-                sub="As execution counts it: every position at the broker, at its entry price."
+                sub={<>As execution counts it: every position at the broker, at its entry price.<Over used={acct?.grossUsd} max={live.record.max_gross_usd} /></>}
                 meter={{
                   value: acct?.grossUsd ?? null,
                   max: live.record.max_gross_usd,
