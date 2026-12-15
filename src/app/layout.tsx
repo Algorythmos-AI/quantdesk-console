@@ -5,8 +5,7 @@ import { LiveLink } from "@/components/client/live-link";
 import { NavTabs } from "@/components/client/nav-tabs";
 import { deskStateOf, type DeskStateRead } from "@/lib/desk-state";
 import { marketPlan, type MarketPlan } from "@/lib/market-phase";
-import { nyDate } from "@/lib/ny";
-import { readCalendar, readControlState } from "@/lib/reads";
+import { readCalendarAhead, readControlState } from "@/lib/reads";
 import { stampNow } from "@/lib/stamp";
 import { mono, sans } from "./fonts";
 import "./globals.css";
@@ -35,9 +34,6 @@ async function deskRead(): Promise<DeskStateRead | null> {
   }
 }
 
-/** Days of the calendar the strip asks for: today and the next ten, enough to reach the next open over any holiday. */
-const MARKET_DAYS = 10;
-
 /**
  * The market phase of this draw, from the session calendar, worked out against the draw's own time (`stamp`, the
  * console's clock) so the browser counts on from the same moment as every other age on the page. Null when the
@@ -45,8 +41,8 @@ const MARKET_DAYS = 10;
  */
 async function marketRead(stamp: number): Promise<MarketPlan | null> {
   try {
-    const until = nyDate(stamp + MARKET_DAYS * 86_400_000);
-    const cal = await readCalendar(nyDate(stamp), until);
+    // The same read the desk's own "open now" uses: one calendar read per draw.
+    const cal = await readCalendarAhead();
     return cal.ok ? marketPlan(cal.data, stamp) : null;
   } catch {
     return null;
