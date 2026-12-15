@@ -1,5 +1,5 @@
 import "server-only";
-import { readCalendar, readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
+import { readCalendarAhead, readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
 import { nyDate } from "./ny";
 import type { ApiResult } from "./api";
 import { KNOWN_ENGINES } from "./engines";
@@ -40,8 +40,7 @@ export function marketAt(cal: Calendar | null, ms: number): "open" | "closed" | 
 
 export async function loadDesk(): Promise<Desk> {
   const startedAt = Date.now();
-  const today = nyDate(startedAt);
-  const [control, health, calendar] = await Promise.all([readControlState(), readHealth(), readCalendar(today, today)]);
+  const [control, health, calendar] = await Promise.all([readControlState(), readHealth(), readCalendarAhead()]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
   const snapshotsStartedAt = Date.now();
   const snaps = await Promise.all(engines.map((e) => readSnapshot(e)));

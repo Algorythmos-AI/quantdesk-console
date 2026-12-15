@@ -4,7 +4,8 @@ import { DeskBanner } from "@/components/client/desk-banner";
 import { LiveLink } from "@/components/client/live-link";
 import { NavTabs } from "@/components/client/nav-tabs";
 import { deskStateOf, type DeskStateRead } from "@/lib/desk-state";
-import { readControlState } from "@/lib/reads";
+import { marketPlan, type MarketPlan } from "@/lib/market-phase";
+import { readCalendarAhead, readControlState } from "@/lib/reads";
 import { stampNow } from "@/lib/stamp";
 import { mono, sans } from "./fonts";
 import "./globals.css";
@@ -22,12 +23,28 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
  * on every draw of every page, the ones with no switch of their own included, and with every timed refresh. It never
  * rejects: a read that fails, or throws, is null, which the line says as "not known".
  */
-async function deskRead(): Promise<DeskStateRead | null> {
+async function deskRead(stamp: number): Promise<DeskStateRead | null> {
   try {
     const control = await readControlState();
     // The document's age is taken when the read returns, not at the start of the draw: a slow read is not made to
     // look younger than it is.
-    return deskStateOf(control.ok ? { ok: true, data: control.data } : { ok: false }, new Date());
+    // The arming windows are counted from the draw (`stamp`), as the browser counts on from it.
+    return deskStateOf(control.ok ? { ok: true, data: control.data } : { ok: false }, new Date(), stamp);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The market phase of this draw, from the session calendar, worked out against the draw's own time (`stamp`, the
+ * console's clock) so the browser counts on from the same moment as every other age on the page. Null when the
+ * calendar cannot be read: the strip says the market hours are not known. Never rejects.
+ */
+async function marketRead(stamp: number): Promise<MarketPlan | null> {
+  try {
+    // The same read the desk's own "open now" uses: one calendar read per draw.
+    const cal = await readCalendarAhead();
+    return cal.ok ? marketPlan(cal.data, stamp) : null;
   } catch {
     return null;
   }
@@ -39,7 +56,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   await connection();
   // Started here and not waited for: the frame goes out at once, and the line takes the answer when it comes.
   const stamp = stampNow();
-  const desk = deskRead();
+  const desk = deskRead(stamp);
+  const market = marketRead(stamp);
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body className="min-h-screen">
@@ -55,7 +73,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <NavTabs />
           </div>
         </header>
-        <DeskBanner read={desk} stamp={stamp} />
+        <DeskBanner read={desk} market={market} stamp={stamp} />
         <main id="main" className="mx-auto max-w-6xl space-y-4 px-4 py-4">
           {children}
         </main>

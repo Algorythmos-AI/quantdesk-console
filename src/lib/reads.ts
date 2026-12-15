@@ -2,7 +2,8 @@ import "server-only";
 import { cache } from "react";
 import { apiGet, type ApiResult } from "./api";
 import { findDenied } from "./denylist";
-import { intentDay } from "./ny";
+import { intentDay, nyDate } from "./ny";
+import { stampNow } from "./stamp";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
 import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
@@ -138,6 +139,17 @@ export const readDecisions = (engine: string, day: string) => read("/decisions",
 /** `GET /calendar?from&to`: market-data's calendar through the api, as core's calendar@1. */
 export const parseCalendar = (b: unknown): Calendar | null => (isCalendarDoc(b) ? b : null);
 export const readCalendar = (from: string, to: string) => read("/calendar", { from, to }, parseCalendar);
+
+/** Days after today the shared calendar read holds: enough to reach the next open over any holiday. */
+export const CALENDAR_AHEAD_DAYS = 10;
+/**
+ * Today and the next ten days of the calendar, asked once per draw: the strip's market phase and the desk's "open now"
+ * share it, so a page draw costs one calendar read. The days are taken from the draw's own time (`stampNow`).
+ */
+export const readCalendarAhead = cache(() => {
+  const s = stampNow();
+  return readCalendar(nyDate(s), nyDate(s + CALENDAR_AHEAD_DAYS * 86_400_000));
+});
 
 export function parseOrders(b: unknown): (Counted<OrderEvent & { id: number }> & { next_before_id: number | null }) | null {
   if (!isObj(b) || !Array.isArray(b.events)) return null;

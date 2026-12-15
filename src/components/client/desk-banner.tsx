@@ -6,7 +6,9 @@ import { cn } from "@/lib/utils";
 import type { Tone } from "@/lib/safety";
 import { deskBanner, heldAfter, type DeskHeld, type DeskStateRead } from "@/lib/desk-state";
 import { useAgeS } from "./currency";
-import { NyClock } from "./ny-clock";
+import type { MarketPlan } from "@/lib/market-phase";
+import { MarketPhase } from "./market-phase";
+import { NyClock, SydneyClock } from "./ny-clock";
 import { StopControl, StopOutcomeDone, StopOutcomeOpen } from "./stop-control";
 
 const STRIP: Record<Tone, string> = { good: "bg-good", warn: "bg-warn", bad: "bg-bad", info: "bg-info", neutral: "bg-muted-foreground" };
@@ -25,8 +27,9 @@ const heldNow = () => held;
 const nothing = () => null;
 
 /**
- * The strip at the top of every page: armed or not, any kill the control state holds, and how old the read behind it
- * is (lib/desk-state.ts), the time in New York, and Stop (stop-control.tsx). It stays in view while the page scrolls.
+ * The strip at the top of every page: armed or not and when the arming ends, any kill the control state holds, and how
+ * old the read behind it is (lib/desk-state.ts); the market phase from the session calendar (market-phase.tsx); the
+ * time in New York and Sydney; and Stop (stop-control.tsx). It stays in view while the page scrolls.
  *
  * The frame hands it the read of each draw as a promise and it never waits on it: it is on the page at once, says
  * "being read" until the first answer, and after that shows the last answer at its true age until the next one is
@@ -36,7 +39,7 @@ const nothing = () => null;
  *
  * It is not a live region: the age changes every second, and the owner controls announce their own answers.
  */
-export function DeskBanner({ read, stamp }: { read: Promise<DeskStateRead | null>; stamp: number }) {
+export function DeskBanner({ read, market, stamp }: { read: Promise<DeskStateRead | null>; market: Promise<MarketPlan | null>; stamp: number }) {
   const h = useSyncExternalStore(subscribe, heldNow, nothing);
   useEffect(() => {
     let gone = false;
@@ -62,17 +65,27 @@ export function DeskBanner({ read, stamp }: { read: Promise<DeskStateRead | null
             <Badge tone={v.tone} unknown={v.state === "unknown"} size="md">
               {v.word}
             </Badge>
+            {v.armEnds ? (
+              <span data-testid="arm-ends" className="text-xs font-medium whitespace-nowrap">
+                {v.armEnds}
+              </span>
+            ) : null}
             <span className={cn("hidden md:inline", calm && "text-muted-foreground")}>{v.line}</span>
           </p>
-          <span className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-            <NyClock />
+          {/* On a phone the market, clocks and age take their own row under the badge and Stop; from md they sit beside them. */}
+          <span className="order-3 flex basis-full flex-wrap items-center gap-x-3 gap-y-1 md:order-none md:basis-auto md:shrink-0 md:justify-end">
+            <MarketPhase read={market} stamp={stamp} />
+            <span className="flex items-center gap-2">
+              <NyClock />
+              <SydneyClock />
+            </span>
             {v.age ? <span className="text-muted-foreground text-xs">{v.age}</span> : null}
           </span>
           {/* Stop is drawn with the strip, before any read answers, and needs none. */}
           <StopControl />
           {/* On a phone the line takes its own row, at full width, whenever it carries a warning; a calm line ("not
               armed", "armed") folds away there, its badge says it. */}
-          {calm ? null : <p className="basis-full text-sm md:hidden">{v.line}</p>}
+          {calm ? null : <p className="order-2 basis-full text-sm md:hidden">{v.line}</p>}
         </div>
         {/* A kill on its way, or not answered done, stays in view here wherever the page is scrolled. */}
         <StopOutcomeOpen />
