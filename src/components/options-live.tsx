@@ -8,6 +8,8 @@ import { headStart, Late, Pane, Safety, When } from "@/components/pane";
 import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
+import { Activity } from "lucide-react";
 import type { Seed } from "@/components/client/live-store";
 import { STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
@@ -34,8 +36,8 @@ const HEARTBEAT_MAX_S = EXEC_LIMITS.heartbeatMaxS;
 
 function Fact({ term, children, testId }: { term: string; children: React.ReactNode; testId?: string }) {
   return (
-    <div className="border-border rounded-md border p-3" data-testid={testId}>
-      <dt className="text-muted-foreground text-xs">{term}</dt>
+    <div className="border-border bg-inset rounded-card border p-3" data-testid={testId}>
+      <dt className="eyebrow">{term}</dt>
       <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm">{children}</dd>
     </div>
   );
@@ -150,11 +152,13 @@ function NowCard({ day, view }: { day: Day; view: SafetyView }) {
   const each: (SnapshotRow | null)[] = acc.rows.length > 0 ? acc.rows : acc.skipped > 0 ? [] : [null];
   return (
     <Card aria-labelledby="now-h" data-testid="now-state">
-      <CardTitle id="now-h">Now</CardTitle>
+      <CardTitle id="now-h" icon={Activity}>Now</CardTitle>
       {each.map((snap, i) => (
         <AccountNow key={snap?.account_ref ?? i} d={d} view={view} snap={snap} name={acc.rows.length > 1 && snap ? accountLine(ENGINE, snap, acc.rows) : null} />
       ))}
-      <p className="text-muted-foreground mt-2 text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
+      <Explain className="mt-2" summary="What counts as entries off">
+        <p className="text-muted-foreground text-xs">Execution&apos;s latches, its own pauses (such as ENTITLEMENT_LOST), the session&apos;s disarm codes and its health codes. The clone&apos;s own reasons for holding entries off (a failed loop, quotes unfit) are not in the snapshot yet.</p>
+      </Explain>
       {acc.rows.length === 0 && acc.skipped === 0 ? <div className="mt-2">{r && !r.ok && !isNoneYet(r) ? <ReadFailed what="Snapshot" r={r} /> : <NotReported what="Snapshot" why={`Nothing has arrived for ${src.what}.`} source={src} last={null} />}</div> : null}
       {acc.skipped > 0 ? <div className="mt-2"><AccountsSkipped engine={ENGINE} n={acc.skipped} /></div> : null}
     </Card>
@@ -176,12 +180,12 @@ function AccountNow({ d, view, snap, name }: { d: Desk; view: SafetyView; snap: 
   const control = view.sources.find((s) => s.key === "control");
   const stamp = stampNow();
   return (
-    <div data-account={snap?.account_ref} className={name ? "border-border mt-3 rounded-md border p-3" : undefined}>
+    <div data-account={snap?.account_ref} className={name ? "border-border rounded-card mt-3 border p-3" : undefined}>
       {name ? <h3 className="font-semibold">{name}</h3> : null}
-      <p className="mt-2 flex flex-wrap items-center gap-2">
+      <p className="mt-3 flex flex-wrap items-center gap-2">
         <Sourced f={f} stamp={stamp}>
-          <Badge tone={h.tone} unknown={!snap}>{h.word}</Badge>
-          <span className="text-sm">{h.line}</span>
+          <Badge tone={h.tone} unknown={!snap} size="md">{h.word}</Badge>
+          <span className="text-base">{h.line}</span>
         </Sourced>
       </p>
       <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">

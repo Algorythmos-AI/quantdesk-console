@@ -35,6 +35,8 @@ test.describe("today: the first engine's figures, health at a glance, readiness 
 
   test("every app's health is on its own line, word beside name, and readiness is a meter with its words", async ({ page }) => {
     await page.goto("/");
+    // The health section streams in after the frame: wait for it before counting (count() does not wait).
+    await expect(page.getByTestId("health-apps")).toBeVisible();
     const apps = page.getByTestId("health-apps").getByRole("listitem");
     expect(await apps.count()).toBeGreaterThan(1);
     for (const app of await apps.all()) await expect(app.locator('[data-slot="badge"]')).toHaveCount(1);

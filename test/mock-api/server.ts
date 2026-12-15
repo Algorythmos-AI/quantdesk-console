@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row" | "zero_budget";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -193,6 +193,8 @@ function view(): Fixtures {
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.
+  // "huge_limits": every dollar limit at the largest figure the control schema allows.
+  if (scenario === "huge_limits") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { per_trade_max_loss_usd: 100_000_000, per_day_max_loss_usd: 100_000_000, per_week_max_loss_usd: 100_000_000, max_gross_usd: 100_000_000 });
   if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
   // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
   // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.
