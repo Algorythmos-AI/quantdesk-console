@@ -17,6 +17,11 @@ describe("what one read of the control state says for the top line", () => {
   it("armed accounts, no kill, and the age of the document", () => {
     expect(read(control())).toEqual({ kills: [], armed: ["live-main"], endsInS: { "live-main": 14_400 }, ageS: 3 });
   });
+  it("counts the arming window from the draw, so a read that answers late does not shorten it", () => {
+    // Drawn at 14:59:40, answered at 15:00:00: four hours and twenty seconds from the draw to 19:00.
+    const drawn = Date.parse("2026-01-05T14:59:40Z");
+    expect(deskStateOf({ ok: true, data: control() }, now, drawn)!.endsInS).toEqual({ "live-main": 14_420 });
+  });
   it("an arming whose window has ended, or that is off, is not armed", () => {
     expect(read(control({ arms: [{ account_ref: "live-main", armed: true, record: record("2026-01-05T14:00:00Z"), seq: 4 }] }))!.armed).toEqual([]);
     expect(read(control({ arms: [{ account_ref: "live-main", armed: false, record: null, seq: null }] }))!.armed).toEqual([]);

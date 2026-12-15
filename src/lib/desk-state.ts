@@ -31,8 +31,12 @@ export interface DeskStateRead {
 
 const inForce = (f: KillFile): boolean => f.unreadable || (f.state !== null && f.state > 0);
 
-/** The top line's input from one read of the control state; null when the read failed. */
-export function deskStateOf(control: Read<ControlState>, now: Date): DeskStateRead | null {
+/**
+ * The top line's input from one read of the control state; null when the read failed. `drawnAtMs` is the console's
+ * clock at the draw the read belongs to: the arming windows are counted from there, because the browser counts on from
+ * that same draw. A read that answers late does not shorten them.
+ */
+export function deskStateOf(control: Read<ControlState>, now: Date, drawnAtMs: number = now.getTime()): DeskStateRead | null {
   if (!control.ok) return null;
   const c = control.data;
   const kills: DeskKill[] = [];
@@ -48,7 +52,7 @@ export function deskStateOf(control: Read<ControlState>, now: Date): DeskStateRe
     const ends = a.record ? Date.parse(a.record.expires_at) : NaN;
     if (!a.armed || !Number.isFinite(ends) || ends <= now.getTime()) continue;
     armed.push(a.account_ref);
-    endsInS[a.account_ref] = Math.floor((ends - now.getTime()) / 1000);
+    endsInS[a.account_ref] = Math.floor((ends - drawnAtMs) / 1000);
   }
   const f = controlFreshness(c.as_of, now);
   return { kills, armed, endsInS, ageS: f.state === "unknown" ? null : f.ageS };
