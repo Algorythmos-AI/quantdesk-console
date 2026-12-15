@@ -9,7 +9,8 @@ import { nyDate } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
 import { readCalendar } from "@/lib/reads";
-import { SOURCES } from "@/lib/sources";
+import { isNoneYet, SOURCES } from "@/lib/sources";
+import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { stampNow } from "@/lib/stamp";
 import { NyTime } from "@/components/ny-time";
 
@@ -41,10 +42,15 @@ export default async function CalendarPage() {
   const todayClose = hhmm(todayRow?.close ?? null);
   const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;
   const cal = md?.checks?.find((c) => c.name === "calendar");
+  // Every account's row of every engine, never only the first: a contract held on a second account expires too.
   const held = d.engines.flatMap((e) => {
+    const { rows } = accountRows(d.snapshots[e]);
+    return rows.flatMap((snap) => snap.state.positions.filter((p) => p.occ).map((p) => ({ engine: e, name: accountLine(e, snap, rows), account: snap.account_ref, occ: p.occ!, expiry: occExpiry(p.occ) })));
+  });
+  // Engines whose contracts are not known: a read that failed, or an account row that could not be read. Never "none held".
+  const notKnown = d.engines.filter((e) => {
     const r = d.snapshots[e];
-    const snap = r && r.ok ? r.data.rows[0] : undefined;
-    return snap ? snap.state.positions.filter((p) => p.occ).map((p) => ({ engine: e, occ: p.occ!, expiry: occExpiry(p.occ) })) : [];
+    return !r || (!r.ok && !isNoneYet(r)) || (r.ok && r.data.skipped > 0);
   });
   const rules = [
     { what: "No new openings in a contract that expires today", min: EXEC_LIMITS.optionNoOpenBeforeCloseMin },
@@ -127,13 +133,19 @@ export default async function CalendarPage() {
 
       <Card aria-labelledby="exp-h" data-testid="calendar-expiry">
         <CardTitle id="exp-h">Expiry days</CardTitle>
+        {notKnown.length > 0 ? (
+          <p data-testid="calendar-held-unknown" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <Badge tone="warn" unknown>Not known</Badge>
+            <span>What {notKnown.map(label).join(" and ")} {notKnown.length === 1 ? "holds" : "hold"} is not known: its snapshot, or an account row of it, could not be read. An expiry there may not be listed.</span>
+          </p>
+        ) : null}
         {held.length === 0 ? (
-          <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out (its universe config), so a contract it holds often expires the same day.</p>
+          notKnown.length > 0 ? null : <p className="text-muted-foreground mt-2 text-sm">No contract is held (from the engines&apos; snapshots), so no expiry applies now. The clone buys the nearest expiry, at most 7 days out (its universe config), so a contract it holds often expires the same day.</p>
         ) : (
           <ul className="mt-2 space-y-1 text-sm">
             {held.map((h) => (
-              <li key={`${h.engine}-${h.occ}`} className="flex flex-wrap items-center gap-2">
-                <span>{label(h.engine)} · {h.occ}</span>
+              <li key={`${h.engine}-${h.account}-${h.occ}`} className="flex flex-wrap items-center gap-2">
+                <span>{h.name} · {h.occ}</span>
                 {h.expiry === today ? <Badge tone="warn">Expires today</Badge> : <Badge tone="neutral">Expires {h.expiry ?? "unknown"}</Badge>}
               </li>
             ))}
