@@ -40,7 +40,7 @@ export function Stat({ label, value, sub, meter, size = "md", className, testId 
   return (
     <div data-slot="stat" data-testid={testId} className={cn("bg-inset border-border rounded-card min-w-0 border p-3", className)}>
       <p className="eyebrow">{label}</p>
-      <p className={cn("mt-1 font-mono tracking-tight tabular-nums", size === "lg" ? "text-figure-lg" : "text-figure")}>{value}</p>
+      <p className={cn("mt-1 font-mono tracking-tight tabular-nums [overflow-wrap:anywhere]", size === "lg" ? "text-figure-lg" : "text-figure")}>{value}</p>
       {sub ? <p className="text-muted-foreground mt-0.5 text-xs">{sub}</p> : null}
       {meter ? (
         <div className="mt-2">

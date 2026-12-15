@@ -49,3 +49,14 @@ test.describe("safety card: verdict, tiles and chips", () => {
     await expect(tile).toContainText("may no longer hold");
   });
 });
+
+test("the largest limits the schema allows stay inside their tiles on every width", async ({ page, scenario }) => {
+  await scenario("huge_limits");
+  await page.goto("/live");
+  const tiles = page.getByTestId("dollar-limits").locator("> div");
+  await expect(tiles.first()).toContainText("US$100,000,000.00");
+  for (const t of await tiles.all()) {
+    const spill = await t.evaluate((el) => [...el.querySelectorAll("dd")].some((d) => d.scrollWidth > d.clientWidth + 1 || d.getBoundingClientRect().right > el.getBoundingClientRect().right + 1));
+    expect(spill).toBe(false);
+  }
+});

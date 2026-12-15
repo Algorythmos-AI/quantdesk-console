@@ -82,7 +82,8 @@ export function ArmLimits({ rec }: { rec: ArmRecord }) {
         {rows.map(([k, v]) => (
           <div key={k} className="border-border bg-inset rounded-card border p-3">
             <dt className="eyebrow">{k}</dt>
-            <dd className="text-figure mt-1 font-mono tracking-tight tabular-nums">{v}</dd>
+            {/* A limit may be as large as the schema allows: on a narrow tile it steps down a size and wraps, never spills. */}
+            <dd className="sm:text-figure mt-1 font-mono text-lg tracking-tight tabular-nums [overflow-wrap:anywhere]">{v}</dd>
           </div>
         ))}
       </dl>
