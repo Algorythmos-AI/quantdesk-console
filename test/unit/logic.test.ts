@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findDenied } from "@/lib/denylist";
 import { butStale, describeAge, freshnessOf, isStale, staleReason } from "@/lib/freshness";
-import { hero, ladder, timeline } from "@/lib/now-state";
+import { hero, ladder, timeline, protectionOf } from "@/lib/now-state";
 import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
 import { drawableCurve, MIN_TRADES, rCurve } from "@/lib/r-curve";
@@ -187,5 +187,18 @@ describe("a stale source says why: late, or of an age not known", () => {
     expect(butStale(freshnessOf({ ageS: Number.NaN }))).toBe("but age not known");
     expect(staleReason(freshnessOf({ ageS: 45 }))).toBe("the snapshot is late");
     expect(butStale(freshnessOf({ ageS: 45 }))).toBe("but late");
+  });
+});
+
+describe("protectionOf", () => {
+  it("is protected only with the flag and a stop id", () => {
+    expect(protectionOf({ protected_at_broker: true, stop_order_ids: ["s1"] })).toBe("protected");
+  });
+  it("is not confirmed when flagged with no stop id", () => {
+    expect(protectionOf({ protected_at_broker: true, stop_order_ids: [] })).toBe("unconfirmed");
+  });
+  it("is bare without the flag, stop ids or not", () => {
+    expect(protectionOf({ protected_at_broker: false, stop_order_ids: [] })).toBe("bare");
+    expect(protectionOf({ protected_at_broker: false, stop_order_ids: ["s1"] })).toBe("bare");
   });
 });

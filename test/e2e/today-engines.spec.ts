@@ -23,6 +23,9 @@ test.describe("Today's line for each other engine", () => {
     const row = page.getByTestId("today-engine-gap_hunter");
     await expect(row.locator('[data-sourced-block="late"]')).toBeVisible();
     await expect(row).toContainText("Late figures");
+    // A late snapshot never shows a position as protected in the good tone: it is the last known reading.
+    await expect(row.locator('[data-tone="good"]')).toHaveCount(0);
+    await expect(row).toContainText("Last known: 1 position, protected at broker");
   });
   test("a position flagged protected with no stop order on file is not called protected", async ({ page, scenario }) => {
     await scenario("flag_no_stop_id");

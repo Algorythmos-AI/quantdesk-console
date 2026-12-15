@@ -8,9 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Cpu } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
-import { freshnessOf } from "@/lib/freshness";
+import { freshnessOf, isStale } from "@/lib/freshness";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
-import { hero } from "@/lib/now-state";
+import { hero, protectionOf } from "@/lib/now-state";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
@@ -98,9 +98,9 @@ function OtherEngines({ d }: { d: Desk }) {
           const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
           const st = snap?.state;
           const open = st ? st.positions.length : 0;
-          const bare = st ? st.positions.filter((p) => !p.protected_at_broker).length : 0;
-          // Flagged protected with no stop order on file is not confirmed: the same reading as ProtectedWord and hero().
-          const noStopId = st ? st.positions.filter((p) => p.protected_at_broker && p.stop_order_ids.length === 0).length : 0;
+          const bare = st ? st.positions.filter((p) => protectionOf(p) === "bare").length : 0;
+          const noStopId = st ? st.positions.filter((p) => protectionOf(p) === "unconfirmed").length : 0;
+          const protectedWords = open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`;
           return (
             <li key={e} data-testid={`today-engine-${e}`}>
               <SourcedBlock f={snap ? f : null} stamp={stampNow()}>
@@ -114,8 +114,13 @@ function OtherEngines({ d }: { d: Desk }) {
                     <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge>
                   ) : noStopId > 0 ? (
                     <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge>
+                  ) : isStale(f) ? (
+                    // Never "protected" from a snapshot that is late or of unknown age: the last known reading, said as that.
+                    <Badge tone="warn" unknown>Last known: {protectedWords}</Badge>
                   ) : (
-                    <Badge tone="good">{open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`}</Badge>
+                    <Sourced f={f} stamp={stampNow()}>
+                      <Badge tone="good">{protectedWords}</Badge>
+                    </Sourced>
                   )}
                   {st && st.latches.length > 0 ? <Badge tone="bad">Latched: {st.latches.join(", ")}</Badge> : null}
                   {st && st.working_orders.length > 0 ? <span className="text-muted-foreground text-sm">{st.working_orders.length} working {st.working_orders.length === 1 ? "order" : "orders"}</span> : null}
