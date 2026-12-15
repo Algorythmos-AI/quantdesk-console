@@ -10,7 +10,7 @@ import type { ApiResult } from "@/lib/api";
 import { MAX_ASK_USD } from "@/lib/capital";
 import { freshnessOf, isStale, MARK_OLD_AFTER_S, staleReason } from "@/lib/freshness";
 import { num, price, rMult, usd, words } from "@/lib/format";
-import type { EngineLive } from "@/lib/live-store";
+import type { AccountLabels, EngineLive } from "@/lib/live-store";
 import { timeline } from "@/lib/now-state";
 import { fillsToday, funnel } from "@/lib/options-day";
 import { snapshotSource, SOURCES } from "@/lib/sources";
@@ -91,14 +91,15 @@ export function LiveToday({ seed }: { seed: Seed }) {
 
 /** An engine's page: each position's levels in R. */
 /**
- * The account a position is of, by its place in the engine's sorted accounts. `names` are the page's, from its own
- * draw; if the live read counts a different number of accounts, the place is said instead (the page is drawn again).
+ * The account a position is of, by its place in the engine's sorted accounts. The labels are the page's, from its own
+ * draw, and are used only while the live snapshot is of the same accounts (the same mark); otherwise the place is said
+ * ("account 2 of 2"), until the page is drawn again (a change of accounts changes the snapshot's mark).
  */
-function accountName(names: readonly string[], count: number, place: number): string {
-  return names.length === count && names[place] !== undefined ? names[place]! : `account ${place + 1} of ${count}`;
+function accountName(labels: AccountLabels, view: { accounts: number; accountsMark: string }, place: number): string {
+  return labels.mark === view.accountsMark && labels.names[place] !== undefined ? labels.names[place]! : `account ${place + 1} of ${view.accounts}`;
 }
 
-export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: readonly string[] }) {
+export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -118,7 +119,7 @@ export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: readonly
             const l = isStale(f) ? null : p.ladder;
             return (
               <div key={p.key} className="mt-3" data-testid="ladder">
-                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}{snap.accounts > 1 ? ` · ${accountName(accounts, snap.accounts, p.account)}` : ""}</p>
+                <p className="text-sm font-medium">{p.symbol}{p.occ ? ` ${p.occ}` : ""} · qty {num(p.qty)}{snap.accounts > 1 ? ` · ${accountName(accounts, snap, p.account)}` : ""}</p>
                 {l ? (
                   <ScrollBox label={`${p.symbol} levels in R`}>
                     <table className="w-full text-left text-sm">
@@ -144,7 +145,7 @@ export function LiveLadders({ seed, accounts }: { seed: Seed; accounts: readonly
 }
 
 /** The Live page: one engine's positions, inside its card. */
-export function LivePositionRows({ seed, name, accounts }: { seed: Seed; name: string; accounts: readonly string[] }) {
+export function LivePositionRows({ seed, name, accounts }: { seed: Seed; name: string; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -167,9 +168,9 @@ export function LivePositionRows({ seed, name, accounts }: { seed: Seed; name: s
               </thead>
               <tbody>
                 {snap.positions.map((p) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="position-row" data-position-account={accountName(accounts, snap.accounts, p.account)}>
+                  <tr key={p.key} className="border-border border-t" data-testid="position-row" data-position-account={accountName(accounts, snap, p.account)}>
                     <td className="p-2">{p.symbol}{p.occ ? ` ${p.occ}` : ""}</td>
-                    {snap.accounts > 1 ? <td className="p-2 font-mono text-xs">{accountName(accounts, snap.accounts, p.account)}</td> : null}
+                    {snap.accounts > 1 ? <td className="p-2 font-mono text-xs">{accountName(accounts, snap, p.account)}</td> : null}
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2">
@@ -271,7 +272,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
 }
 
 /** The Options Clone: the contracts held, with their stops, marks and R. */
-export function LivePositions({ seed, accounts }: { seed: Seed; accounts: readonly string[] }) {
+export function LivePositions({ seed, accounts }: { seed: Seed; accounts: AccountLabels }) {
   const { live, quiet } = useEngineLive(seed);
   const s = live.snapshot!;
   const late = useLate(live, s.stamp, quiet);
@@ -296,8 +297,8 @@ export function LivePositions({ seed, accounts }: { seed: Seed; accounts: readon
               </thead>
               <tbody>
                 {snap.positions.map(({ facts, markAgeS, ...p }) => (
-                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row" data-position-account={accountName(accounts, snap.accounts, p.account)}>
-                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}{snap.accounts > 1 ? <span className="text-muted-foreground block font-mono text-xs">{accountName(accounts, snap.accounts, p.account)}</span> : null}</th>
+                  <tr key={p.key} className="border-border border-t" data-testid="option-position-row" data-position-account={accountName(accounts, snap, p.account)}>
+                    <th scope="row" className="p-2 font-medium">{p.symbol}{p.occ ? <span className="text-muted-foreground block text-xs">{p.occ}{facts.expiry === today ? " · expires today" : facts.expiry ? ` · expires ${facts.expiry}` : ""}</span> : null}{snap.accounts > 1 ? <span className="text-muted-foreground block font-mono text-xs">{accountName(accounts, snap, p.account)}</span> : null}</th>
                     <td className="p-2 tabular-nums">{num(p.qty)}</td>
                     <td className="p-2 tabular-nums">{price(p.avgPrice)}</td>
                     <td className="p-2"><Sourced f={f} stamp={s.stamp}><ProtectedWord on={p.protectedAtBroker} stops={p.stops} stale={stale} ageUnknown={f.state === "unknown"} /></Sourced></td>

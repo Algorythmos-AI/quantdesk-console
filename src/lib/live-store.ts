@@ -54,6 +54,12 @@ export interface OrdersAnswer {
   fail: Fail | null;
 }
 
+/** The labels a page drew, sorted, and their mark: a live panel uses them only while the snapshot's mark is the same. */
+export interface AccountLabels {
+  names: string[];
+  mark: string;
+}
+
 /** One position as the panels draw it: figures worked out by the console's server, with no broker id. */
 export interface PositionView {
   key: string;
@@ -80,8 +86,11 @@ export interface PositionView {
 /** An engine's snapshot as one server read gave it. */
 export interface SnapshotAnswer {
   /** Null when the api holds no snapshot, or the read failed. */
-  /** `accounts`: how many accounts the engine's rows are of; a page names each position's when there is more than one. */
-  view: { ageS: number; stale: boolean; accounts: number; positions: PositionView[] } | null;
+  /**
+   * `accounts`: how many accounts the engine's rows are of; a page names each position's when there is more than one.
+   * `accountsMark`: a mark of which accounts (live-view.ts `accountsMarkOf`), never their labels.
+   */
+  view: { ageS: number; stale: boolean; accounts: number; accountsMark: string; positions: PositionView[] } | null;
   /**
    * A mark of what the snapshot says of the engine outside its positions (arming, kill state, budgets, latches, codes,
    * working orders, whether it is stale): two answers whose marks differ say something different there. Null when

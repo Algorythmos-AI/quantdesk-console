@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ApiResult } from "./api";
 import { markAgeAt } from "./freshness";
-import type { Fail, LiveOrder, OrdersAnswer, PositionView, SnapshotAnswer } from "./live-store";
+import type { AccountLabels, Fail, LiveOrder, OrdersAnswer, PositionView, SnapshotAnswer } from "./live-store";
 import { ladder } from "./now-state";
 import { intentDay } from "./ny";
 import { positionFacts } from "./options-day";
@@ -108,6 +108,17 @@ export function accountsOf(rows: readonly { account_ref: string }[]): string[] {
   return [...new Set(rows.map((x) => x.account_ref))].sort();
 }
 
+/** A short mark of a set of accounts (sorted labels), not the labels: two marks match only for the same accounts. */
+export function accountsMarkOf(accounts: readonly string[]): string {
+  return createHash("sha256").update(`accounts:${accounts.join("\n")}`).digest("hex").slice(0, 12);
+}
+
+/** What a page hands its live panels to name accounts by: its own draw's labels, and their mark to check them by. */
+export function accountLabels(rows: readonly { account_ref: string }[]): AccountLabels {
+  const names = accountsOf(rows);
+  return { names, mark: accountsMarkOf(names) };
+}
+
 /** `events`: the engine's order events as read (they tie a position to the intent that entered it); `nowMs`: the console's clock. */
 export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly OrderEvent[], nowMs: number, startedAt: number, stamp: number): SnapshotAnswer {
   if (r === undefined) return { view: null, rest: null, skipped: 0, startedAt, stamp, fail: null };
@@ -148,5 +159,5 @@ export function snapshotAnswer(r: SnapshotRead | undefined, events: readonly Ord
   const stale = rows.some((x) => x.stale);
   // A row that turns unreadable changes what the page says (its "Not known" line), so the count is in the mark too.
   const rest = rows.length === 1 && r.data.skipped === 0 ? restMark(rows[0]!) : createHash("sha256").update(`${rows.map(restMark).join(",")}|${r.data.skipped}|${accounts.join(",")}`).digest("hex").slice(0, 16);
-  return { view: { ageS, stale, accounts: accounts.length, positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
+  return { view: { ageS, stale, accounts: accounts.length, accountsMark: accountsMarkOf(accounts), positions }, rest, skipped: r.data.skipped, startedAt, stamp, fail: null };
 }

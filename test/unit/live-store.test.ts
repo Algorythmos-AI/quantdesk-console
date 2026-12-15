@@ -4,7 +4,7 @@ import { emptyLive, liveReducer, nextRead, parseStreamEvent, restMoved, retryDel
 const E = "gap_hunter";
 const row = (id: number, over: Partial<LiveOrder> = {}): LiveOrder => ({ id, event: "sent", seq: id, intent_id: `qd-${E}-20261208-${id.toString(16).padStart(16, "0")}`, engine: E, client_order_id: null, qty_filled: null, avg_price: null, reason_code: null, ts: `2026-12-08T15:00:${String(id % 60).padStart(2, "0")}.000Z`, ...over });
 const orders = (ids: number[], startedAt: number, over: Partial<OrdersAnswer> = {}): OrdersAnswer => ({ rows: ids.map((i) => row(i)), skipped: 0, older: false, read: ids.length, head: Math.max(0, ...ids), lastTs: null, today: "2026-12-08", startedAt, stamp: startedAt + 5, fail: null, ...over });
-const snap = (startedAt: number, positions = 0, over: Partial<SnapshotAnswer> = {}): SnapshotAnswer => ({ view: { ageS: 3, stale: false, accounts: 1, positions: Array.from({ length: positions }, (_, i) => ({ key: `P-${i}` }) as never) }, rest: "r", skipped: 0, startedAt, stamp: startedAt + 5, fail: null, ...over });
+const snap = (startedAt: number, positions = 0, over: Partial<SnapshotAnswer> = {}): SnapshotAnswer => ({ view: { ageS: 3, stale: false, accounts: 1, accountsMark: "m", positions: Array.from({ length: positions }, (_, i) => ({ key: `P-${i}` }) as never) }, rest: "r", skipped: 0, startedAt, stamp: startedAt + 5, fail: null, ...over });
 const order = (o: number, seen: number, engine = E, s = 0): StreamEvent => ({ type: "order", cursor: { o, s }, engine, seen, order: { ...row(o), engine } });
 const run = (s: LiveState, ...acts: LiveAction[]) => acts.reduce(liveReducer, s);
 const ev = (event: StreamEvent): LiveAction => ({ kind: "event", event });
@@ -408,5 +408,16 @@ describe("an event of the console's stream, as the store takes it", () => {
     expect(parseStreamEvent("beat", "o1;s1", "{}")).toBeNull();
     expect(parseStreamEvent("order", "o1;s1", "{")).toBeNull();
     expect(parseStreamEvent("order", "o1;s1", JSON.stringify({ order: {} }))).toBeNull();
+  });
+});
+
+describe("account marks", () => {
+  it("match only for the same accounts, and hold no label", async () => {
+    const { accountLabels, accountsMarkOf } = await import("@/lib/live-view");
+    const a = accountLabels([{ account_ref: "live-second" }, { account_ref: "live-main" }, { account_ref: "live-main" }]);
+    expect(a.names).toEqual(["live-main", "live-second"]);
+    expect(a.mark).toBe(accountsMarkOf(["live-main", "live-second"]));
+    expect(a.mark).not.toBe(accountsMarkOf(["live-main", "live-third"]));
+    expect(a.mark).not.toMatch(/live/);
   });
 });
