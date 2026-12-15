@@ -25,16 +25,14 @@ import { NyTime } from "@/components/ny-time";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
 
-/** The engine's budget as a figure and a meter. A budget of zero is no budget: it draws no bar rather than an empty one. */
+/**
+ * The engine's budget as a figure and a meter. A budget of zero is a real cap the owner may set, and is said as one:
+ * it has no share to draw, so it gets the same sentence under the figure and no bar.
+ */
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
-  return (
-    <Stat
-      label="Budget used"
-      value={usd(b.used_usd)}
-      meter={{ value: b.budget_usd > 0 ? b.used_usd : null, max: b.budget_usd, text: b.budget_usd > 0 ? `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left` : "No budget set" }}
-    />
-  );
+  const text = `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left`;
+  return <Stat label="Budget used" value={usd(b.used_usd)} sub={b.budget_usd > 0 ? undefined : text} meter={b.budget_usd > 0 ? { value: b.used_usd, max: b.budget_usd, text } : undefined} />;
 }
 
 /** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */

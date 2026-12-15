@@ -109,7 +109,9 @@ function EngineFigures({ name, snap }: { name: string | null; snap: SnapshotRow 
         <Stat
           label="Budget used"
           value={st ? usd(st.used_usd) : "Not known"}
-          meter={st ? { value: st.budget_usd > 0 ? st.used_usd : null, max: st.budget_usd, text: st.budget_usd > 0 ? `${usd(st.used_usd)} of ${usd(st.budget_usd)}` : "No budget set" } : undefined}
+          // A budget of zero is a cap the owner set, said in words: it has no share to draw, so it has no bar.
+          sub={st && !(st.budget_usd > 0) ? `of a ${usd(st.budget_usd)} budget` : undefined}
+          meter={st && st.budget_usd > 0 ? { value: st.used_usd, max: st.budget_usd, text: `${usd(st.used_usd)} of ${usd(st.budget_usd)}` } : undefined}
         />
         <Stat label="Positions" value={st ? String(st.positions.length) : "Not known"} sub={positionsSub} />
         <Stat label="Working orders" value={st ? String(st.working_orders.length) : "Not known"} sub={st ? (st.working_orders.length === 0 ? "None working" : "At the broker") : undefined} />

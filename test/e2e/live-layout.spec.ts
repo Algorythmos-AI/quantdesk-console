@@ -48,3 +48,19 @@ test.describe("owner controls grouped by what they do", () => {
     await expect(note).toContainText("US$1.25 or less");
   });
 });
+
+test.describe("a budget of zero is a cap, said as one", () => {
+  test("Live and Today show the US$0 budget in words, with no bar and never 'No budget set'", async ({ page, scenario }) => {
+    await scenario("zero_budget");
+    await page.goto("/live");
+    const engine = page.getByTestId("engine-gap_hunter");
+    await expect(engine).toContainText("Used US$0.00 of US$0.00; US$0.00 left");
+    await expect(engine.getByRole("meter", { name: "Budget used" })).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("No budget set");
+    await page.goto("/");
+    const figures = page.getByTestId("today-figures");
+    await expect(figures).toContainText("of a US$0.00 budget");
+    await expect(figures.getByRole("meter", { name: "Budget used" })).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("No budget set");
+  });
+});
