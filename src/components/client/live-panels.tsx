@@ -180,9 +180,10 @@ export function LivePositionRows({ seed, name }: { seed: Seed; name: string }) {
 
 function Fact({ term, children, testId }: { term: string; children: ReactNode; testId?: string }) {
   return (
-    <div className="border-border rounded-md border p-3" data-testid={testId}>
-      <dt className="text-muted-foreground text-xs">{term}</dt>
-      <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm">{children}</dd>
+    <div className="border-border bg-inset rounded-card min-w-0 border p-3" data-testid={testId}>
+      <dt className="eyebrow">{term}</dt>
+      {/* A count is drawn as a figure; words (not in snapshot) stay at reading size, never a zero. */}
+      <dd className="mt-1 flex flex-wrap items-center gap-2 text-sm [&>strong]:font-mono [&>strong]:text-2xl [&>strong]:leading-8 [&>strong]:tracking-tight">{children}</dd>
     </div>
   );
 }
