@@ -123,7 +123,7 @@ describe("safety tiles over every account row of a snapshot", () => {
     expect(v.overall).toBe("unknown");
   });
   it("a kill file on the engine is on for every account's tile", () => {
-    const v = withTwo(two(), { control: control((c) => (c.kill.engines.gap_hunter = { state: 1, unreadable: false })) });
+    const v = withTwo(two(), { control: control((c) => (c.kill.engines.gap_hunter = { state: 1, unreadable: false, source: null })) });
     for (const t of tilesOf(v, "kill", "gap_hunter")) expect(t).toMatchObject({ on: true, word: "On, state 1" });
     expect(v.overall).toBe("on");
   });
