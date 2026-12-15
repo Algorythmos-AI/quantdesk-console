@@ -80,9 +80,9 @@ export function ArmLimits({ rec }: { rec: ArmRecord }) {
     <>
       <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="dollar-limits">
         {rows.map(([k, v]) => (
-          <div key={k} className="border-border rounded-md border p-2">
-            <dt className="text-muted-foreground text-xs">{k}</dt>
-            <dd className="font-semibold tabular-nums">{v}</dd>
+          <div key={k} className="border-border bg-inset rounded-card border p-3">
+            <dt className="eyebrow">{k}</dt>
+            <dd className="text-figure mt-1 font-mono tracking-tight tabular-nums">{v}</dd>
           </div>
         ))}
       </dl>
