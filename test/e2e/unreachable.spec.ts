@@ -61,7 +61,7 @@ test.describe("console unreachable, browser online", () => {
     await expect(kill).toBeEnabled();
 
     // A tab does not lead to an error page: the page stays, and says so.
-    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Risk" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Risk", exact: true }).click();
     await expect(page.getByTestId("stay-notice")).toContainText("Cannot reach the console; staying on this page");
     await page.clock.runFor(2000);
     await expect(page).toHaveURL(/\/live$/);
