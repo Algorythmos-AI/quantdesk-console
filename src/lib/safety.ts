@@ -64,8 +64,12 @@ export type Read<T> = { ok: true; data: T } | { ok: false; missing?: boolean };
 
 export interface SafetyInput {
   control: Read<ControlState>;
-  /** Per engine: its snapshot rows, or a failed read. */
-  snapshots: Record<string, Read<{ rows: SnapshotRow[] }>>;
+  /**
+   * Per engine: its snapshot rows, one per account, and how many rows could not be read (`skipped`), or a failed read.
+   * Every row counts: a kill, a latch or an arming on any account is said, and a row that could not be read makes the
+   * verdict unknown.
+   */
+  snapshots: Record<string, Read<{ rows: SnapshotRow[]; skipped?: number }>>;
   /** The engines to show when control cannot say. */
   engines: string[];
   now: Date;
@@ -229,9 +233,20 @@ export function safetyView(input: SafetyInput): SafetyView {
   sources.push({ key: "control", label: "Control state", state: c ? "read" : "unreadable", fresh: cf, stale: cf ? isStale(cf) : false, lateAfterS: CONTROL_LATE_AFTER_S });
 
   const engines = c ? Object.keys(c.kill.engines).sort() : [...input.engines].sort();
-  const snapOf = (e: string): SnapshotRow | null => {
+  // Every account's row of an engine's snapshot, never only the first: a second account's kill or latch is a switch too.
+  const rowsOf = (e: string): SnapshotRow[] => {
     const r = snapshots[e];
-    return r && r.ok && r.data.rows.length > 0 ? r.data.rows[0]! : null;
+    return r && r.ok ? r.data.rows : [];
+  };
+  const skippedOf = (e: string): number => {
+    const r = snapshots[e];
+    return r && r.ok ? (r.data.skipped ?? 0) : 0;
+  };
+  // An engine with one account keeps the bare key ("kill-gap_hunter"); with more, each account's tiles and source carry
+  // it ("kill-gap_hunter@live-second"), so every reader that finds a tile by key still finds them all (`tilesOf`).
+  const perRow = (e: string) => {
+    const rows = rowsOf(e);
+    return rows.map((row) => ({ row, id: rows.length > 1 ? `${e}${ACCOUNT_SEP}${row.account_ref}` : e, name: rows.length > 1 ? `${label(e)}, ${row.account_ref}` : label(e) }));
   };
 
   // Accounts that are armed, or in dispute about it (counted as armed): a hold there costs trades.
@@ -241,7 +256,7 @@ export function safetyView(input: SafetyInput): SafetyView {
     for (const a of c.arms) {
       const expires = a.record ? Date.parse(a.record.expires_at) : NaN;
       const live = a.armed && Number.isFinite(expires) && expires > now.getTime();
-      const snaps = engines.map(snapOf).filter((s): s is SnapshotRow => s !== null && s.account_ref === a.account_ref);
+      const snaps = engines.flatMap(rowsOf).filter((s) => s.account_ref === a.account_ref);
       const conflict = snaps.some((s) => s.state.armed !== live);
       if (live || conflict) armedAccounts.add(a.account_ref);
       tiles.push({
@@ -273,27 +288,32 @@ export function safetyView(input: SafetyInput): SafetyView {
 
   // An unreadable calendar is taken as open: a hold is not called harmless on a guess.
   const marketOpen = input.market !== "closed";
+  const rootOn = c !== null && c.kill.root.state !== null && inForce(c.kill.root);
   for (const e of engines) {
-    const snap = snapOf(e);
     const kf = c ? (c.kill.engines[e] ?? null) : null;
-    const sf = snap ? freshnessOf({ ageS: snap.age_s, stale: snap.stale }) : null;
-    const r = killReading(kf, snap ? snap.state.kill_state : null, snap ? snap.state.slo.heartbeat_age_s : null, sf ? isStale(sf) : false);
-    const urgent = marketOpen && snap !== null && armedAccounts.has(snap.account_ref);
-    const t = killTile(`kill-${e}`, `${label(e)} kill`, r, sf, urgent);
-    if (c && c.kill.root.state !== null && inForce(c.kill.root) && t.on === false && !t.held) t.detail = "Its own file is off, but the root kill stops it too.";
-    tiles.push(t);
+    const rows = perRow(e);
+    // No row to read: the kill is the control state's alone, as before any snapshot.
+    const each = rows.length > 0 ? rows : [{ row: null, id: e, name: label(e) }];
+    for (const { row: snap, id, name } of each) {
+      const sf = snap ? freshnessOf({ ageS: snap.age_s, stale: snap.stale }) : null;
+      const r = killReading(kf, snap ? snap.state.kill_state : null, snap ? snap.state.slo.heartbeat_age_s : null, sf ? isStale(sf) : false);
+      const urgent = marketOpen && snap !== null && armedAccounts.has(snap.account_ref);
+      const t = killTile(`kill-${id}`, `${name} kill`, r, sf, urgent);
+      if (rootOn && t.on === false && !t.held) t.detail = "Its own file is off, but the root kill stops it too.";
+      tiles.push(t);
+    }
   }
 
-  // Latches, from each engine's snapshot.
+  // Latches, from every account's row of each engine's snapshot.
   for (const e of engines) {
-    const snap = snapOf(e);
     const r = snapshots[e];
-    const f = snap ? freshnessOf({ ageS: snap.age_s, stale: snap.stale }) : null;
-    const stale = f ? isStale(f) : false;
-    const missing = !snap && (!r || (r.ok ? true : r.missing === true));
-    sources.push({ key: `snap-${e}`, label: `${label(e)} snapshot`, state: snap ? "read" : missing ? "no_data" : "unreadable", fresh: f, stale, lateAfterS: SNAPSHOT_LATE_AFTER_S });
-    if (!snap) {
+    const rows = perRow(e);
+    const skipped = skippedOf(e);
+    if (rows.length === 0) {
       // Never "clear" without a snapshot: the latch is not known. Said as "none sent yet" or "unreadable", with why.
+      // An answer whose every row could not be read is unreadable, not "none sent yet".
+      const missing = skipped === 0 && (!r || (r.ok ? true : r.missing === true));
+      sources.push({ key: `snap-${e}`, label: `${label(e)} snapshot`, state: missing ? "no_data" : "unreadable", fresh: null, stale: false, lateAfterS: SNAPSHOT_LATE_AFTER_S });
       tiles.push({
         key: `latch-${e}`,
         kind: "latch",
@@ -301,16 +321,41 @@ export function safetyView(input: SafetyInput): SafetyView {
         on: null,
         word: missing ? "No snapshot yet" : "Unknown",
         tone: missing ? "neutral" : "warn",
-        detail: missing ? "Execution has sent no snapshot for this engine, so its latches are not known." : "The snapshot could not be read, so its latches are not known.",
+        detail: missing
+          ? "Execution has sent no snapshot for this engine, so its latches are not known."
+          : skipped > 0
+            ? `${rowsWords(skipped)} of the snapshot could not be read, so its latches are not known.`
+            : "The snapshot could not be read, so its latches are not known.",
         source: "snapshot",
         stale: false,
         conflict: false,
       });
       continue;
     }
-    const latched = snap.state.latches.length > 0;
-    const t: SafetyTile = { key: `latch-${e}`, kind: "latch", label: `${label(e)} latch`, on: latched, word: latched ? "Latched" : "Clear", tone: latched ? "bad" : "good", detail: latched ? `Codes: ${snap.state.latches.join(", ")}` : null, source: "snapshot", stale: false, conflict: false };
-    tiles.push(stale ? lateTile(t, "snapshot", f?.state === "unknown") : t);
+    for (const { row: snap, id, name } of rows) {
+      const f = freshnessOf({ ageS: snap.age_s, stale: snap.stale });
+      const stale = isStale(f);
+      sources.push({ key: `snap-${id}`, label: `${name} snapshot`, state: "read", fresh: f, stale, lateAfterS: SNAPSHOT_LATE_AFTER_S });
+      const latched = snap.state.latches.length > 0;
+      const t: SafetyTile = { key: `latch-${id}`, kind: "latch", label: `${name} latch`, on: latched, word: latched ? "Latched" : "Clear", tone: latched ? "bad" : "good", detail: latched ? `Codes: ${snap.state.latches.join(", ")}` : null, source: "snapshot", stale: false, conflict: false };
+      tiles.push(stale ? lateTile(t, "snapshot", f.state === "unknown") : t);
+    }
+    if (skipped > 0) {
+      // A row that could not be read may be an account with a kill or a latch on: not known, never left out.
+      sources.push({ key: `snap-${e}${ACCOUNT_SEP}unread`, label: `${label(e)} snapshot, unreadable rows`, state: "unreadable", fresh: null, stale: false, lateAfterS: SNAPSHOT_LATE_AFTER_S });
+      tiles.push({
+        key: `latch-${e}${ACCOUNT_SEP}unread`,
+        kind: "latch",
+        label: `${label(e)}, unreadable accounts`,
+        on: null,
+        word: "Not known",
+        tone: "warn",
+        detail: `${rowsWords(skipped)} of this engine's snapshot could not be read: the kill, latches and positions on ${skipped === 1 ? "that account are" : "those accounts are"} not known.`,
+        source: "snapshot",
+        stale: false,
+        conflict: false,
+      });
+    }
   }
 
   // What control says is only as current as the control document itself.
@@ -342,6 +387,20 @@ export function ageSafetyView(view: SafetyView, elapsedS: number): SafetyView {
     return late ? lateTile(x, x.source === "control" ? "control state" : "snapshot") : x;
   });
   return { tiles, sources, ...overallOf(tiles, sources) };
+}
+
+/** Between an engine and an account in a tile's key, when an engine's snapshot has more than one account's row. */
+export const ACCOUNT_SEP = "@";
+
+const rowsWords = (n: number) => (n === 1 ? "1 account row" : `${n} account rows`);
+
+/**
+ * Every tile of one kind for one engine: one per account when its snapshot has more than one, and the tile that says
+ * some of its rows could not be read. A reader that takes only the first would leave a second account's switch out.
+ */
+export function tilesOf(view: SafetyView, kind: "kill" | "latch", engine: string): SafetyTile[] {
+  const bare = `${kind}-${engine}`;
+  return view.tiles.filter((t) => t.key === bare || t.key.startsWith(`${bare}${ACCOUNT_SEP}`));
 }
 
 /** "gap_hunter" → "Gap Hunter". */

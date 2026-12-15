@@ -7,7 +7,7 @@ import { stampNow } from "@/lib/stamp";
 import type { Tone } from "@/lib/safety";
 import type { Status } from "@/lib/types";
 
-export { NotReported, ReadFailed, Skipped } from "@/components/notices";
+export { AccountsSkipped, NotReported, ReadFailed, Skipped } from "@/components/notices";
 
 /** How fresh a feed is. The browser keeps the age counting and turns the badge late when its limit passes (client/ages.tsx). */
 export function FreshBadge({ f }: { f: Freshness }) {

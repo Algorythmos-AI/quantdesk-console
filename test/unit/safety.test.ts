@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safetyView, type Read, type SafetyInput } from "@/lib/safety";
+import { ageSafetyView, safetyView, tilesOf, type Read, type SafetyInput } from "@/lib/safety";
 import type { ControlState, SnapshotRow } from "@/lib/types";
 import { buildFixtures } from "../fixtures/data";
 
@@ -81,5 +81,102 @@ describe("safety tiles", () => {
   });
   it("every tile carries a word, not colour alone", () => {
     for (const t of safetyView(input()).tiles) expect(t.word.length).toBeGreaterThan(0);
+  });
+});
+
+describe("safety tiles over every account row of a snapshot", () => {
+  const row = (engine: string, over: (r: SnapshotRow) => void = () => undefined): SnapshotRow => {
+    const r = structuredClone((fx.snapshots[engine] as { snapshots: SnapshotRow[] }).snapshots[0]!);
+    over(r);
+    return r;
+  };
+  const second = (r: SnapshotRow) => (r.account_ref = "live-second");
+  /** gap_hunter with the main account's row and a second account's row, and `skipped` rows that could not be read. */
+  const two = (over: (r: SnapshotRow) => void = () => undefined, skipped = 0): Read<{ rows: SnapshotRow[]; skipped: number }> => ({
+    ok: true,
+    data: { rows: [row("gap_hunter"), row("gap_hunter", (r) => (second(r), over(r)))], skipped },
+  });
+  const withTwo = (g: Read<{ rows: SnapshotRow[]; skipped?: number }>, more: Partial<SafetyInput> = {}) => safetyView(input({ snapshots: { gap_hunter: g, options_clone: snap("options_clone") }, ...more }));
+
+  it("keeps the bare keys when an engine has one account row", () => {
+    const v = safetyView(input());
+    expect(tilesOf(v, "kill", "gap_hunter").map((t) => t.key)).toEqual(["kill-gap_hunter"]);
+    expect(tilesOf(v, "latch", "gap_hunter").map((t) => t.key)).toEqual(["latch-gap_hunter"]);
+  });
+  it("gives each account its own kill and latch tile, named by its account, and is clear when every one is", () => {
+    const v = withTwo(two());
+    expect(tilesOf(v, "kill", "gap_hunter").map((t) => t.key)).toEqual(["kill-gap_hunter@live-main", "kill-gap_hunter@live-second"]);
+    expect(tile(v, "latch-gap_hunter@live-second").label).toBe("Gap Hunter, live-second latch");
+    expect(v.sources.map((x) => x.key)).toEqual(expect.arrayContaining(["snap-gap_hunter@live-main", "snap-gap_hunter@live-second"]));
+    expect(v.overall).toBe("clear");
+  });
+  it("a latch on the second account is on: the verdict is never all clear", () => {
+    const v = withTwo(two((r) => (r.state.latches = ["DAY_LOSS"])));
+    expect(tile(v, "latch-gap_hunter@live-main").word).toBe("Clear");
+    expect(tile(v, "latch-gap_hunter@live-second")).toMatchObject({ on: true, word: "Latched" });
+    expect(v.overall).toBe("on");
+  });
+  it("a kill state of 2 on the second account with no kill file is in dispute, not clear", () => {
+    const v = withTwo(two((r) => (r.state.kill_state = 2)));
+    expect(tile(v, "kill-gap_hunter@live-main").word).toBe("Off");
+    expect(tile(v, "kill-gap_hunter@live-second")).toMatchObject({ on: null, word: "In dispute", conflict: true });
+    expect(v.overall).toBe("unknown");
+  });
+  it("a kill file on the engine is on for every account's tile", () => {
+    const v = withTwo(two(), { control: control((c) => (c.kill.engines.gap_hunter = { state: 1, unreadable: false, source: null })) });
+    for (const t of tilesOf(v, "kill", "gap_hunter")) expect(t).toMatchObject({ on: true, word: "On, state 1" });
+    expect(v.overall).toBe("on");
+  });
+  it("compares the second account's row with its own arming record", () => {
+    const v = withTwo(two(), {
+      control: control((c) => {
+        c.arms.push({ account_ref: "live-second", armed: false, record: null, seq: 2 } as (typeof c.arms)[number]);
+      }),
+    });
+    // The second account's row says armed; its own record says not: in dispute, never "Not armed".
+    expect(tile(v, "arm-live-second")).toMatchObject({ on: null, word: "In dispute" });
+    expect(tile(v, "arm-live-main").word).toBe("Armed");
+    expect(v.overall).toBe("unknown");
+  });
+  it("a row that could not be read makes the verdict unknown, never all clear, and says how many", () => {
+    const v = withTwo({ ok: true, data: { rows: [row("gap_hunter")], skipped: 1 } });
+    expect(tile(v, "latch-gap_hunter").word).toBe("Clear");
+    const unread = tile(v, "latch-gap_hunter@unread");
+    expect(unread).toMatchObject({ on: null, word: "Not known", tone: "warn" });
+    expect(unread.detail).toContain("1 account row");
+    expect(v.sources.find((x) => x.key === "snap-gap_hunter@unread")?.state).toBe("unreadable");
+    expect(v.overall).toBe("unknown");
+    expect(withTwo(two(undefined, 2)).overall).toBe("unknown");
+  });
+  it("an unreadable row does not hide a kill or a latch that is on: the verdict is on", () => {
+    expect(withTwo(two((r) => (r.state.latches = ["DAY_LOSS"]), 1)).overall).toBe("on");
+    const kill = withTwo({ ok: true, data: { rows: [row("gap_hunter")], skipped: 1 } }, { control: control((c) => (c.kill.root = { state: 2, unreadable: false })) });
+    expect(kill.overall).toBe("on");
+  });
+  it("an answer whose every row could not be read is unreadable, not \"no snapshot yet\"", () => {
+    const v = withTwo({ ok: true, data: { rows: [], skipped: 1 } });
+    expect(tile(v, "latch-gap_hunter")).toMatchObject({ on: null, word: "Unknown", tone: "warn" });
+    expect(v.sources.find((x) => x.key === "snap-gap_hunter")?.state).toBe("unreadable");
+    expect(v.overall).toBe("unknown");
+    const none = withTwo({ ok: true, data: { rows: [], skipped: 0 } });
+    expect(tile(none, "latch-gap_hunter").word).toBe("No snapshot yet");
+  });
+  it("a late second account's row is late on its own tiles: the verdict is stale, not clear", () => {
+    const v = withTwo(two((r) => ((r.stale = true), (r.age_s = 120))));
+    expect(tile(v, "latch-gap_hunter@live-main").word).toBe("Clear");
+    expect(tile(v, "latch-gap_hunter@live-second").word).toBe("Clear, but late");
+    expect(v.sources.find((x) => x.key === "snap-gap_hunter@live-second")?.stale).toBe(true);
+    expect(v.overall).toBe("stale");
+  });
+  it("ages each account's row on its own in the browser", () => {
+    // The second row is 70 s old against a 75 s limit; the first is 3 s old.
+    const drawn = withTwo(two((r) => (r.age_s = 70)));
+    expect(drawn.overall).toBe("clear");
+    const later = ageSafetyView(drawn, 10);
+    expect(tile(later, "latch-gap_hunter@live-second").word).toBe("Clear, but late");
+    expect(tile(later, "latch-gap_hunter@live-main").word).toBe("Clear");
+    expect(later.overall).toBe("stale");
+    // An unreadable row stays unknown however long the page is open.
+    expect(ageSafetyView(withTwo(two(undefined, 1)), 10).overall).toBe("unknown");
   });
 });
