@@ -43,4 +43,12 @@ test.describe("Today's line for each other engine", () => {
     await expect(row).not.toContainText("1 position, protected at broker");
     await expect(row).not.toContainText("all protected at broker");
   });
+  test("each account's row is said: an unprotected position on a second account is never left off", async ({ page, scenario }) => {
+    await scenario("two_accounts");
+    await page.goto("/");
+    const row = page.getByTestId("today-engine-gap_hunter");
+    await expect(row.locator('[data-account="live-second"]')).toContainText("Gap Hunter · live-second");
+    await expect(row.locator('[data-account="live-second"]')).toContainText("1 position not protected at broker");
+    await expect(row.locator("[data-account]")).toHaveCount(2);
+  });
 });

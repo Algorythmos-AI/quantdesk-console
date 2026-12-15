@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Cpu } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
+import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { apiFailingCodes, failingCodes } from "@/lib/health";
 import { hero, protectionOf } from "@/lib/now-state";
@@ -94,41 +95,13 @@ function OtherEngines({ d }: { d: Desk }) {
       <ul className="mt-3 space-y-2">
         {others.map((e) => {
           const r = d.snapshots[e];
-          const snap = r && r.ok ? (r.data.rows[0] ?? null) : null;
-          const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
-          const st = snap?.state;
-          const open = st ? st.positions.length : 0;
-          const bare = st ? st.positions.filter((p) => protectionOf(p) === "bare").length : 0;
-          const noStopId = st ? st.positions.filter((p) => protectionOf(p) === "unconfirmed").length : 0;
-          const protectedWords = open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`;
+          // One row per account: each is said, so a position held on a second account is never left off the page.
+          const rows: (SnapshotRow | null)[] = r && r.ok && r.data.rows.length > 0 ? r.data.rows : [null];
           return (
-            <li key={e} data-testid={`today-engine-${e}`}>
-              <SourcedBlock f={snap ? f : null} stamp={stampNow()}>
-                <div className="bg-inset border-border rounded-card flex flex-wrap items-center gap-x-3 gap-y-2 border p-3">
-                  <span className="min-w-32 font-semibold">{label(e)}</span>
-                  {!st ? (
-                    <Badge tone="warn" unknown>Not known</Badge>
-                  ) : open === 0 ? (
-                    <Badge tone="neutral">No position</Badge>
-                  ) : bare > 0 || noStopId > 0 ? (
-                    // Each reading that is not "protected" is said with its own count: one never hides the other.
-                    <>
-                      {bare > 0 ? <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge> : null}
-                      {noStopId > 0 ? <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge> : null}
-                    </>
-                  ) : isStale(f) ? (
-                    // Never "protected" from a snapshot that is late or of unknown age: the last known reading, said as that.
-                    <Badge tone="warn" unknown>Last known: {protectedWords}</Badge>
-                  ) : (
-                    <Sourced f={f} stamp={stampNow()}>
-                      <Badge tone="good">{protectedWords}</Badge>
-                    </Sourced>
-                  )}
-                  {st && st.latches.length > 0 ? <Badge tone="bad">Latched: {st.latches.join(", ")}</Badge> : null}
-                  {st && st.working_orders.length > 0 ? <span className="text-muted-foreground text-sm">{st.working_orders.length} working {st.working_orders.length === 1 ? "order" : "orders"}</span> : null}
-                  <span className="ml-auto"><FreshBadge f={f} /></span>
-                </div>
-              </SourcedBlock>
+            <li key={e} data-testid={`today-engine-${e}`} className="space-y-2">
+              {rows.map((snap, i) => (
+                <EngineLine key={snap?.account_ref ?? i} name={rows.length > 1 && snap ? `${label(e)} · ${snap.account_ref}` : label(e)} snap={snap} />
+              ))}
             </li>
           );
         })}
@@ -137,6 +110,44 @@ function OtherEngines({ d }: { d: Desk }) {
         <Link href="/live" className="text-primary underline">Positions and orders on Live<PendingMark /></Link>
       </p>
     </Card>
+  );
+}
+
+/** One engine on one account, from that account's newest snapshot row; null when there is none to read. */
+function EngineLine({ name, snap }: { name: string; snap: SnapshotRow | null }) {
+  const f = freshnessOf({ ageS: snap ? snap.age_s : null, stale: snap?.stale });
+  const st = snap?.state;
+  const open = st ? st.positions.length : 0;
+  const bare = st ? st.positions.filter((p) => protectionOf(p) === "bare").length : 0;
+  const noStopId = st ? st.positions.filter((p) => protectionOf(p) === "unconfirmed").length : 0;
+  const protectedWords = open === 1 ? "1 position, protected at broker" : `${open} positions, all protected at broker`;
+  return (
+    <SourcedBlock f={snap ? f : null} stamp={stampNow()}>
+      <div data-account={snap?.account_ref} className="bg-inset border-border rounded-card flex flex-wrap items-center gap-x-3 gap-y-2 border p-3">
+        <span className="min-w-32 font-semibold">{name}</span>
+        {!st ? (
+          <Badge tone="warn" unknown>Not known</Badge>
+        ) : open === 0 ? (
+          <Badge tone="neutral">No position</Badge>
+        ) : bare > 0 || noStopId > 0 ? (
+          // Each reading that is not "protected" is said with its own count: one never hides the other.
+          <>
+            {bare > 0 ? <Badge tone="bad" size="md">{bare === 1 ? "1 position not protected at broker" : `${bare} positions not protected at broker`}</Badge> : null}
+            {noStopId > 0 ? <Badge tone="warn" unknown size="md">{noStopId === 1 ? "1 position, protection not confirmed: no stop id" : `${noStopId} positions, protection not confirmed: no stop id`}</Badge> : null}
+          </>
+        ) : isStale(f) ? (
+          // Never "protected" from a snapshot that is late or of unknown age: the last known reading, said as that.
+          <Badge tone="warn" unknown>Last known: {protectedWords}</Badge>
+        ) : (
+          <Sourced f={f} stamp={stampNow()}>
+            <Badge tone="good">{protectedWords}</Badge>
+          </Sourced>
+        )}
+        {st && st.latches.length > 0 ? <Badge tone="bad">Latched: {st.latches.join(", ")}</Badge> : null}
+        {st && st.working_orders.length > 0 ? <span className="text-muted-foreground text-sm">{st.working_orders.length} working {st.working_orders.length === 1 ? "order" : "orders"}</span> : null}
+        <span className="ml-auto"><FreshBadge f={f} /></span>
+      </div>
+    </SourcedBlock>
   );
 }
 

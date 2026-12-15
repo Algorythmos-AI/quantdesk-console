@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -161,6 +161,17 @@ function view(): Fixtures {
       first.protected_at_broker = false;
       first.stop_order_ids = [];
       st.working_orders = [];
+    }
+    // "two_accounts": a second account's row for gap_hunter, holding a position with no protection at the broker.
+    if (scenario === "two_accounts" && e === "gap_hunter") {
+      const second = structuredClone(row);
+      second.account_ref = "live-second";
+      const ss = second.state as Record<string, unknown>;
+      const p = (ss.positions as Record<string, unknown>[])[0]!;
+      p.protected_at_broker = false;
+      p.stop_order_ids = [];
+      ss.working_orders = [];
+      (v as { snapshots: Record<string, unknown>[] }).snapshots.push(second);
     }
     if (scenario === "unprotected" && e === "gap_hunter") {
       const p = (st.positions as Record<string, unknown>[])[0]!;
