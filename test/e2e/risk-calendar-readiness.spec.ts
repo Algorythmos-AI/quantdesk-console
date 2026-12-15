@@ -1,0 +1,68 @@
+import { expect, scan, test } from "./fixtures";
+
+// Readiness, Calendar and Risk at a glance: the phases as a stepper, the week ahead as a strip, the room left as meters.
+test.describe("readiness, calendar and risk at a glance", () => {
+  test("Readiness: the checklist as a meter, and every phase in order on a stepper with the current one marked", async ({ page }) => {
+    await page.goto("/readiness");
+    const meter = page.getByTestId("readiness-summary").getByRole("meter", { name: "Checklist" });
+    await expect(meter).toHaveAttribute("aria-valuetext", /^\d+ of \d+ items done$/);
+    const steps = page.getByTestId("phase-stepper").getByRole("listitem");
+    expect(await steps.count()).toBe(await page.getByTestId("phases").locator("tbody tr").count());
+    const current = page.getByTestId("phase-stepper").locator('[aria-current="step"]');
+    await expect(current).toHaveCount(1);
+    await expect(current).toContainText("In progress");
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Calendar: the week ahead as a strip, today marked, a half day and a closed day in words", async ({ page }) => {
+    await page.goto("/calendar");
+    const week = page.getByTestId("calendar-week").getByRole("listitem");
+    await expect(week).toHaveCount(7);
+    const today = page.getByTestId("calendar-week").locator('[aria-current="date"]');
+    await expect(today).toHaveCount(1);
+    await expect(today).toContainText("Today");
+    for (const li of await week.all()) await expect(li).toContainText(/Open|Half day|Closed/);
+    await expect(page.getByTestId("calendar-day").first()).toBeHidden();
+    await page.getByText(/^All \d+ days as a table$/).click();
+    await expect(page.getByTestId("calendar-day").first()).toBeVisible();
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Calendar: with no calendar, no week is drawn from a guess", async ({ page, scenario }) => {
+    await scenario("first_live");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("calendar-week")).toHaveCount(0);
+  });
+
+  test("Risk: the room left as figures with meters and their words", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", /^Positions held by the engines: \d+; the limit is 2$/);
+    await expect(room.getByRole("meter", { name: "Gross exposure" })).toHaveAttribute("aria-valuetext", /against a limit of US\$120\.00/);
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Risk: a total that is not known draws no bar, never an empty one", async ({ page, scenario }) => {
+    await scenario("bad_account_row");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room).toContainText("Not known");
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveCount(0);
+  });
+
+  test("Risk: a zero cap with positions held says 'Over the limit' in words, with no bar to show it", async ({ page, scenario }) => {
+    await scenario("zero_caps");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room.getByText("Over the limit")).toHaveCount(2);
+    for (const b of await room.getByText("Over the limit").all()) await expect(b).toBeVisible();
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Risk: within its limits, nothing says 'Over the limit'", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByTestId("room")).toBeVisible();
+    await expect(page.getByTestId("room").getByText("Over the limit")).toHaveCount(0);
+  });
+});

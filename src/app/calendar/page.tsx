@@ -2,6 +2,7 @@ import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/pa
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
 import { loadDesk } from "@/lib/desk-data";
 import { beforeClose, EXEC_LIMITS } from "@/lib/exec-limits";
 import { words } from "@/lib/format";
@@ -26,6 +27,9 @@ const CLOSES = [
 /** The session's open or close as New York HH:MM: the calendar's times carry their New York offset. */
 const hhmm = (ts: string | null): string | null => (ts && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ts) ? ts.slice(11, 16) : null);
 const DAYS_AHEAD = 14;
+const weekdayShort = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
+/** A calendar date's weekday: the date is a New York date, read at noon UTC so no zone moves it to another day. */
+const dayName = (date: string) => weekdayShort.format(new Date(`${date}T12:00:00Z`));
 
 /**
  * Session days, half days and expiry days. The session calendar is market-data's, relayed by the api's `GET /calendar`;
@@ -112,6 +116,18 @@ export default async function CalendarPage() {
       {calendar.ok ? (
         <Card aria-labelledby="next-h" data-testid="calendar-days">
           <CardTitle id="next-h">The next {DAYS_AHEAD} days</CardTitle>
+          {/* The week ahead at a glance: today marked, a half day and a closed day said in words beside their colour. */}
+          <ol aria-label="The week ahead" data-testid="calendar-week" className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
+            {calendar.data.days.slice(0, 7).map((x) => (
+              <li key={x.date} aria-current={x.date === today ? "date" : undefined} className={`bg-inset border-border rounded-card min-w-0 border p-2 ${x.date === today ? "border-info ring-info/40 ring-2" : ""}`}>
+                <p className="eyebrow">{x.date === today ? "Today" : dayName(x.date)}</p>
+                <p className="font-mono text-sm tabular-nums">{x.date.slice(5)}</p>
+                <p className="mt-1">{x.open === null ? <Badge tone="neutral">Closed</Badge> : x.half_day ? <Badge tone="warn">Half day</Badge> : <Badge tone="info">Open</Badge>}</p>
+                {x.open !== null ? <p className="text-muted-foreground mt-1 font-mono text-xs tabular-nums">to {hhmm(x.close) ?? "—"}</p> : null}
+              </li>
+            ))}
+          </ol>
+          <Explain className="mt-3" summary={`All ${calendar.data.days.length} days as a table`}>
           <ScrollBox label="Session days">
             <table className="w-full text-left text-sm">
               <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Date</th><th scope="col" className="p-2">Session</th><th scope="col" className="p-2">Open</th><th scope="col" className="p-2">Close</th></tr></thead>
@@ -127,6 +143,7 @@ export default async function CalendarPage() {
               </tbody>
             </table>
           </ScrollBox>
+          </Explain>
           <p className="text-muted-foreground mt-2 text-xs">market-data fetched this calendar at <NyTime iso={calendar.data.as_of} />.</p>
         </Card>
       ) : null}

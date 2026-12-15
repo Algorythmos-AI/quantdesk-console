@@ -5,6 +5,8 @@ import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from 
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Stat, type StatMeter } from "@/components/ui/stat";
+import { ShieldCheck } from "lucide-react";
 import { MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
@@ -19,6 +21,24 @@ import { NyTime } from "@/components/ny-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Risk" };
+
+/**
+ * How full a limit is, as a tone: from 80% (and at the limit, which is allowed) amber; past it red. The words always
+ * say the figures, so the tone is never the only carrier.
+ */
+function roomTone(used: number, max: number): StatMeter["tone"] {
+  if (used > max) return "bad";
+  if (!(max > 0)) return "neutral";
+  return used / max >= 0.8 ? "warn" : "info";
+}
+
+/**
+ * A figure past its limit, said in words. A zero cap is a valid limit and draws no bar (it has no share to draw), so
+ * a breach of it would otherwise show nothing: this says it whatever the bar does.
+ */
+function Over({ used, max }: { used: number | null | undefined; max: number }) {
+  return used != null && used > max ? <Badge tone="bad" className="mt-1 flex w-fit">Over the limit</Badge> : null;
+}
 
 function riskOf(d: Desk) {
   const view = deskSafety(d);
@@ -64,25 +84,34 @@ export default async function RiskPage() {
         <When p={risk}>
           {({ d, live, openPositions, usedGross, allKnown, acct }) => (
       <Card aria-labelledby="arm-h" data-testid="risk-arming">
-        <CardTitle id="arm-h">Dollar limits (arming record)</CardTitle>
+        <CardTitle id="arm-h" icon={ShieldCheck}>Dollar limits (arming record)</CardTitle>
         {!d.control.ok ? (
           <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div>
         ) : live && live.record ? (
           <div className="mt-2 text-sm">
             <p className="flex flex-wrap items-center gap-2"><Badge tone="info">Armed</Badge> {live.account_ref}, until <NyTime iso={live.record.expires_at} />, <Countdown iso={live.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></p>
             <ArmLimits rec={live.record} />
-            <ul className="mt-2 space-y-1" data-testid="room">
-              <li>
-                Positions held by the engines: {allKnown ? <strong className="tabular-nums">{openPositions}</strong> : <Badge tone="warn" unknown>not known</Badge>}; the limit is {num(live.record.max_positions)}, counted by execution over every position at the broker.
-              </li>
-              <li>
-                Committed by the engines (held and working entries): {allKnown ? <strong className="tabular-nums">{usd(usedGross)}</strong> : <Badge tone="warn" unknown>not known</Badge>}.
-              </li>
-              <li>
-                Gross exposure as execution counts it (every position at the broker, at its entry price): {acct?.grossUsd != null ? <strong className="tabular-nums">{usd(acct.grossUsd)}</strong> : <Badge tone="neutral" unknown>Not in snapshot</Badge>} against a limit of {usd(live.record.max_gross_usd)}
-                {acct?.brokerPositionCount != null ? <>, over <strong className="tabular-nums">{acct.brokerPositionCount}</strong> position{acct.brokerPositionCount === 1 ? "" : "s"} at the broker</> : null}.
-              </li>
-            </ul>
+            {/* The room left, as figures with meters: a figure that is not known draws no bar, never an empty one. */}
+            <div className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="room">
+              <Stat
+                label="Positions held"
+                value={allKnown ? String(openPositions) : "Not known"}
+                sub={<>Counted by execution over every position at the broker.<Over used={allKnown ? openPositions : null} max={live.record.max_positions} /></>}
+                meter={{ value: allKnown ? openPositions : null, max: live.record.max_positions, text: `Positions held by the engines: ${allKnown ? openPositions : "not known"}; the limit is ${num(live.record.max_positions)}`, tone: allKnown ? roomTone(openPositions, live.record.max_positions) : undefined }}
+              />
+              <Stat label="Committed by the engines" value={allKnown ? usd(usedGross) : "Not known"} sub="Held and working entries." />
+              <Stat
+                label="Gross exposure"
+                value={acct?.grossUsd != null ? usd(acct.grossUsd) : "Not in snapshot"}
+                sub={<>As execution counts it: every position at the broker, at its entry price.<Over used={acct?.grossUsd} max={live.record.max_gross_usd} /></>}
+                meter={{
+                  value: acct?.grossUsd ?? null,
+                  max: live.record.max_gross_usd,
+                  text: `${acct?.grossUsd != null ? usd(acct.grossUsd) : "Not in snapshot"} against a limit of ${usd(live.record.max_gross_usd)}${acct?.brokerPositionCount != null ? `, over ${acct.brokerPositionCount} position${acct.brokerPositionCount === 1 ? "" : "s"} at the broker` : ""}`,
+                  tone: acct?.grossUsd != null ? roomTone(acct.grossUsd, live.record.max_gross_usd) : undefined,
+                }}
+              />
+            </div>
             {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
           </div>
         ) : (
