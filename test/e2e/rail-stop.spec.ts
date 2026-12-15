@@ -126,4 +126,19 @@ test.describe("Stop, from the strip on every page", () => {
     await expect(dlg.getByLabel("Applies to")).toHaveValue("root");
     await expect(dlg.getByTestId("rail-root-only")).toBeVisible();
   });
+  test("a list carried over from an earlier page offers engines only while it is current", async ({ page }) => {
+    test.slow();
+    await page.goto("/live");
+    await page.getByRole("link", { name: "Trades" }).first().click();
+    await expect(page).toHaveURL(/\/trades$/);
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await expect(dlg.getByLabel("Applies to").locator("option")).not.toHaveCount(1);
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    // /trades reads no list: past the limit the one from Live is no longer offered.
+    await page.waitForTimeout(32_000);
+    await page.getByTestId("rail-stop").click();
+    await expect(dlg.getByLabel("Applies to").locator("option")).toHaveCount(1);
+    await expect(dlg.getByTestId("rail-root-only")).toBeVisible();
+  });
 });

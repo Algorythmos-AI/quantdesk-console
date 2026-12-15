@@ -40,6 +40,11 @@ function seenAt(stamp: number): Seen {
 const zero = () => 0;
 const no = () => false;
 
+/** The same answer as `useOlderThan`, asked once, now: for a check at the moment of sending. */
+export function olderThan(stamp: number | null, limitS: number): boolean {
+  return stamp !== null && elapsedS(seenAt(stamp), nowSeen()) > limitS;
+}
+
 /**
  * Whether the draw stamped `stamp` was first seen more than `limitS` seconds ago, on the same shared tick and the same
  * two clocks as `useAgeS`. The reader is drawn again only when the answer changes. False for no stamp, and while the

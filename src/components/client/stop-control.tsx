@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, type ControlCall, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, postControl, sendRefusal } from "@/lib/control-form";
 import { controlListsNow, subscribeControlLists } from "./control-bar-host";
 import { beginControlPost, controlBarOnPage, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
+import { NOT_CURRENT_AFTER_S, olderThan, useOlderThan } from "./currency";
 import { askConsole } from "./reach";
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
@@ -34,11 +35,12 @@ export function StopControl() {
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
   // The engines as listed for the owner controls now, the same list and the same rule as theirs: what is sent is what
   // the dialog shows, so an engine that leaves the list while the dialog is open is no longer sent (`sendRefusal`).
-  // On a page with no owner controls nothing reads the list again, so until a read has confirmed one (`stamp`), only
-  // "every engine" is offered: a kill on every engine needs no list, and an engine-only kill is never sent for an engine
-  // named only by the console's own built-in list.
+  // Only a list a read has confirmed, and recently (`NOT_CURRENT_AFTER_S`, as the owner controls count it), offers
+  // engines: a page with no owner controls reads no list, so one carried over from an earlier page goes out of date
+  // there. Until then only "every engine" is offered; a kill on every engine needs no list.
   const listed = useSyncExternalStore(subscribeControlLists, controlListsNow, controlListsNow);
-  const confirmed = listed.stamp !== null;
+  const listOld = useOlderThan(listed.stamp, NOT_CURRENT_AFTER_S);
+  const confirmed = listed.stamp !== null && !listOld;
   const engines = confirmed ? listed.lists.engines : NO_ENGINES;
   const goneScope = sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines, deliveries: null, listsLate: false }) === "gone_scope";
   const out = level !== null && isSending(calls, controlKey("kill", level, scope));
@@ -59,7 +61,8 @@ export function StopControl() {
     if (level === null) return;
     // Asked again here, against the list as it is now.
     const now = controlListsNow();
-    if (sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines: now.stamp === null ? NO_ENGINES : now.lists.engines, deliveries: null, listsLate: false }) === "gone_scope") return;
+    const current = now.stamp !== null && !olderThan(now.stamp, NOT_CURRENT_AFTER_S);
+    if (sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines: current ? now.lists.engines : NO_ENGINES, deliveries: null, listsLate: false }) === "gone_scope") return;
     const key = controlKey("kill", level, scope);
     // At once, not at the next draw: two confirms in one moment are one kill. A kill waits for nothing else.
     if (!beginControlPost(key, controlLabel("kill", level, scope), { kind: "kill", scope })) return;
@@ -119,7 +122,7 @@ export function StopControl() {
             </label>
             {!confirmed ? (
               <p className="text-muted-foreground text-sm" data-testid="rail-root-only">
-                A kill on one engine only is offered once the list of engines has been read on this page; Live reads it. A kill on every engine needs no list.
+                A kill on one engine only is offered while the list of engines is current; Live and Today read it. A kill on every engine needs no list.
               </p>
             ) : null}
             {goneScope ? (
