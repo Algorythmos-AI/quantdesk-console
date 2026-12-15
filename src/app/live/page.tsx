@@ -6,6 +6,9 @@ import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, Status
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
+import { Explain } from "@/components/ui/explain";
+import { Stat } from "@/components/ui/stat";
+import { Cpu, Info, Scale, ShieldCheck } from "lucide-react";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { snapshotAnswer } from "@/lib/live-view";
@@ -22,19 +25,14 @@ import { NyTime } from "@/components/ny-time";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Live" };
 
+/**
+ * The engine's budget as a figure and a meter. A budget of zero is a real cap the owner may set, and is said as one:
+ * it has no share to draw, so it gets the same sentence under the figure and no bar.
+ */
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
-  const used = b.budget_usd > 0 ? Math.min(100, Math.max(0, (b.used_usd / b.budget_usd) * 100)) : 0;
-  return (
-    <div>
-      <p className="text-sm">
-        Used {usd(b.used_usd)} of {usd(b.budget_usd)}; {usd(b.left_usd)} left
-      </p>
-      <div className="bg-muted mt-1 h-2 rounded" role="presentation">
-        <div className="bg-primary h-2 rounded" style={{ width: `${used}%` }} />
-      </div>
-    </div>
-  );
+  const text = `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left`;
+  return <Stat label="Budget used" value={usd(b.used_usd)} sub={b.budget_usd > 0 ? undefined : text} meter={b.budget_usd > 0 ? { value: b.used_usd, max: b.budget_usd, text } : undefined} />;
 }
 
 /** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */
@@ -55,13 +53,15 @@ export default async function LivePage() {
       </Pane>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
-        <CardTitle id="cap-h">What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+        <CardTitle id="cap-h" icon={Info}>What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
+        <Explain className="mt-2" summary="How the starting capital limits a trade">
+        <ul className="list-disc space-y-1 pl-5 text-sm">
           <li>Day one is {DAY_ONE_CONTRACTS} contract, armed for one session.</li>
           <li>One entry may commit at most {Math.round(EQUITY_FRACTION * 100)}% of equity: {usd(MAX_ENTRY_USD)}. One contract is 100 × its ask, so the gateway sizes a contract only when its ask is <strong>{usd(MAX_ASK_USD)} or less</strong>; a dearer one is refused with SIZE_ZERO.</li>
           <li>Under US$2,000 of equity the broker gives 1x buying power and no shorting.</li>
         </ul>
         <p className="text-muted-foreground mt-2 text-xs">These figures are constants in the console (<code>src/lib/capital.ts</code>), not read from the gateway. They follow review finding C8, which waits on the owner&apos;s limits and on whether the {Math.round(EQUITY_FRACTION * 100)}% fraction stays.</p>
+        </Explain>
       </Card>
 
       {/* Which engines there are is itself read; then each engine is a pane of its own. */}
@@ -102,7 +102,7 @@ function Limits({ d }: { d: Desk }) {
   const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
   return (
     <Card aria-labelledby="limits-h">
-      <CardTitle id="limits-h">Arming and dollar limits</CardTitle>
+      <CardTitle id="limits-h" icon={ShieldCheck}>Arming and dollar limits</CardTitle>
       {!d.control.ok ? <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div> : null}
       {d.control.ok && arm.length === 0 ? <div className="mt-2"><NotReported what="Arming" why="The api lists no account to arm." /></div> : null}
       {arm.map((a) => {
@@ -137,7 +137,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
   const positions = r && r.ok && acc.rows.length > 0 ? <LivePositionRows seed={{ engine: e, orders: null, snapshot: snapshotAnswer(r, [], d.now.getTime(), d.snapshotsStartedAt, stampNow()) }} name={label(e)} /> : null;
   return (
     <Card aria-labelledby={`eng-${e}`} data-testid={`engine-${e}`}>
-      <CardTitle id={`eng-${e}`}>{label(e)}</CardTitle>
+      <CardTitle id={`eng-${e}`} icon={Cpu}>{label(e)}</CardTitle>
       {!r || !r.ok ? (
         <div className="mt-2"><ReadFailed what={`${label(e)} snapshot`} r={r ?? { ok: false, reason: "unavailable" }} source={snapshotSource(e)} /></div>
       ) : acc.rows.length === 0 && acc.skipped === 0 ? (
@@ -164,7 +164,7 @@ function Reconcile({ d }: { d: Desk }) {
   const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
   return (
     <Card aria-labelledby="rec-h">
-      <CardTitle id="rec-h">Reconcile</CardTitle>
+      <CardTitle id="rec-h" icon={Scale}>Reconcile</CardTitle>
       {!d.health.ok ? (
         <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
       ) : !exec ? (
@@ -190,10 +190,15 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
         <StatusBadge s={s.health.status} />
         {s.health.codes.length ? <span className="text-muted-foreground">Codes: {s.health.codes.join(", ")}</span> : null}
       </p>
-      <Budget s={snap} />
-      <p className="text-sm">
-        Latches: {s.latches.length ? <Badge tone="bad">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
-      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Budget s={snap} />
+        <div className="bg-inset border-border rounded-card border p-3">
+          <p className="eyebrow">Latches</p>
+          <p className="mt-2 text-sm">
+            {s.latches.length ? <Badge tone="bad" size="md">{s.latches.join(", ")}</Badge> : <Sourced f={f} stamp={stampNow()}><Badge tone={stale ? "warn" : "good"} size="md">{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced>}
+          </p>
+        </div>
+      </div>
 
       {positions}
 
@@ -226,16 +231,16 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
         {SLO_ROWS.every((row) => s.slo[row.key] === null) ? (
           <p className="text-muted-foreground mb-1 text-xs" data-testid="slo-none">Execution sends every service level empty today, so none is known and none is read as within its limit.</p>
         ) : null}
-        <ul className="grid gap-1 text-sm sm:grid-cols-2">
+        <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {SLO_ROWS.map((row) => {
             // The heartbeat's age is as of the snapshot: the snapshot's own age is added, so it is the age now.
             const v = row.key === "heartbeat_age_s" && s.slo[row.key] !== null ? s.slo[row.key]! + Math.round(snap.age_s) : s.slo[row.key];
             const verdict = sloVerdict(row, v, s.engine);
             return (
-              <li key={row.key} className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground">{row.label}</span>
-                <span className="tabular-nums">{v === null ? "—" : `${num(v, row.unit === "s" ? 0 : 0)} ${row.unit}`}</span>
-                {verdict ? <Badge tone={v === null ? "neutral" : verdict.ok ? "good" : "bad"} unknown={v === null}>{v === null ? "Not reported" : verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
+              <li key={row.key} className="bg-inset border-border rounded-card min-w-0 border p-3">
+                <span className="eyebrow block">{row.label}</span>
+                <span className="mt-1 block font-mono text-lg font-semibold tracking-tight tabular-nums">{v === null ? "—" : `${num(v, row.unit === "s" ? 0 : 0)} ${row.unit}`}</span>
+                {verdict ? <Badge className="mt-1" tone={v === null ? "neutral" : verdict.ok ? "good" : "bad"} unknown={v === null}>{v === null ? "Not reported" : verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
               </li>
             );
           })}
