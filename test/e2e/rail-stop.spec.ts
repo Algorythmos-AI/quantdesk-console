@@ -118,4 +118,12 @@ test.describe("Stop, from the strip on every page", () => {
     expect(kills).toHaveLength(1);
     expect(JSON.parse(kills[0]!.body)).toEqual({ scope: "root", state: 3, reason_code: "OWNER" });
   });
+  test("on a page that reads no engine list, only a kill on every engine is offered", async ({ page }) => {
+    await page.goto("/trades");
+    await page.getByTestId("rail-stop").click();
+    const dlg = page.getByTestId("rail-stop-dialog");
+    await expect(dlg.getByLabel("Applies to").locator("option")).toHaveCount(1);
+    await expect(dlg.getByLabel("Applies to")).toHaveValue("root");
+    await expect(dlg.getByTestId("rail-root-only")).toBeVisible();
+  });
 });

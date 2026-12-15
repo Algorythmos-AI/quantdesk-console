@@ -12,6 +12,7 @@ import { askConsole } from "./reach";
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 const LEVELS = [1, 2, 3] as const;
+const NO_ENGINES: readonly string[] = [];
 
 /**
  * Stop, from the top of every page: the kills only, and nothing that opens risk or needs a list. A kill needs no
@@ -33,7 +34,12 @@ export function StopControl() {
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
   // The engines as listed for the owner controls now, the same list and the same rule as theirs: what is sent is what
   // the dialog shows, so an engine that leaves the list while the dialog is open is no longer sent (`sendRefusal`).
-  const engines = useSyncExternalStore(subscribeControlLists, () => controlListsNow().lists.engines, () => controlListsNow().lists.engines);
+  // On a page with no owner controls nothing reads the list again, so until a read has confirmed one (`stamp`), only
+  // "every engine" is offered: a kill on every engine needs no list, and an engine-only kill is never sent for an engine
+  // named only by the console's own built-in list.
+  const listed = useSyncExternalStore(subscribeControlLists, controlListsNow, controlListsNow);
+  const confirmed = listed.stamp !== null;
+  const engines = confirmed ? listed.lists.engines : NO_ENGINES;
   const goneScope = sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines, deliveries: null, listsLate: false }) === "gone_scope";
   const out = level !== null && isSending(calls, controlKey("kill", level, scope));
 
@@ -52,7 +58,8 @@ export function StopControl() {
   const send = async () => {
     if (level === null) return;
     // Asked again here, against the list as it is now.
-    if (sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines: controlListsNow().lists.engines, deliveries: null, listsLate: false }) === "gone_scope") return;
+    const now = controlListsNow();
+    if (sendRefusal({ kind: "kill", account: "", listed: 0, scope, engines: now.stamp === null ? NO_ENGINES : now.lists.engines, deliveries: null, listsLate: false }) === "gone_scope") return;
     const key = controlKey("kill", level, scope);
     // At once, not at the next draw: two confirms in one moment are one kill. A kill waits for nothing else.
     if (!beginControlPost(key, controlLabel("kill", level, scope), { kind: "kill", scope })) return;
@@ -110,6 +117,11 @@ export function StopControl() {
                 ) : null}
               </select>
             </label>
+            {!confirmed ? (
+              <p className="text-muted-foreground text-sm" data-testid="rail-root-only">
+                A kill on one engine only is offered once the list of engines has been read on this page; Live reads it. A kill on every engine needs no list.
+              </p>
+            ) : null}
             {goneScope ? (
               <p className="text-bad text-sm" data-testid="rail-gone-scope">
                 {scope.replaceAll("_", " ")} is no longer in the list of engines, so nothing is sent for it from here. Pick where this applies again; &quot;Every engine&quot; can always be picked.
