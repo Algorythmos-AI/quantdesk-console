@@ -2,6 +2,7 @@
 
 import { CircleHelp, OctagonX, ShieldCheck, ShieldMinus, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Explain } from "@/components/ui/explain";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { describeAge } from "@/lib/freshness";
@@ -103,6 +104,9 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
   const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
   const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
   const o = OVERALL[overall];
+  // An engine's own page reads at a glance: while entries are only held, the word stays in view and the why folds
+  // behind Explain. Today, with the full card, keeps every sentence open.
+  const foldWhy = compact && (overall === "held" || overall === "held_idle");
   const unknown = overall === "unknown" || overall === "not_current" || overall === "rereading";
   // A switch that reads plainly off from a fresh source folds into a chip; anything else keeps its whole tile, reason
   // and all. On a page that is not current, or being read again, nothing folds: every switch keeps its tile.
@@ -119,9 +123,14 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
         </span>
         <p className="min-w-0">
           <span data-verdict className="block text-lg leading-6 font-semibold tracking-tight sm:text-xl sm:leading-7">{o.word}</span>
-          <span className="text-muted-foreground mt-0.5 block text-sm">{o.line}</span>
+          {foldWhy ? null : <span className="text-muted-foreground mt-0.5 block text-sm">{o.line}</span>}
         </p>
       </div>
+      {foldWhy ? (
+        <Explain summary="Why entries are held" className="mt-2">
+          <p className="text-muted-foreground text-sm">{o.line}</p>
+        </Explain>
+      ) : null}
       {loud.length > 0 ? (
         <ul className={cn("mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3", dim)}>
           {loud.map((t) => (
@@ -132,7 +141,13 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
                   {t.word}
                 </Badge>
               </p>
-              {t.detail ? <p className="text-muted-foreground mt-1.5 text-xs">{t.detail}</p> : null}
+              {t.detail && foldWhy && t.held ? (
+                <Explain summary="Why" className="mt-1.5">
+                  <p className="text-muted-foreground text-xs">{t.detail}</p>
+                </Explain>
+              ) : t.detail ? (
+                <p className="text-muted-foreground mt-1.5 text-xs">{t.detail}</p>
+              ) : null}
             </li>
           ))}
         </ul>

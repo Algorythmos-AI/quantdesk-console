@@ -24,7 +24,8 @@ export interface SafetyTile {
   conflict: boolean;
   /**
    * Execution holds this engine's new entries by itself, with no kill set (`on` is false: no switch is on). It is never
-   * an all-clear. The tile rests on two sources: the control state (no kill file) and the snapshot (the hold).
+   * an all-clear. On a kill tile it rests on two sources: the control state (no kill file) and the snapshot (the hold).
+   * On a latch tile it is one of execution's pauses (`entries_off_codes`), from the snapshot alone.
    */
   held?: boolean;
   /**
@@ -130,6 +131,26 @@ export function heldWhy(r: Extract<KillReading, { kind: "held" }>, engineName: s
   return "Execution holds new entries with no kill set: a market halt, a halt check it could not read, or a kill cleared after this snapshot was made.";
 }
 
+const PAUSE_WORDS: Readonly<Record<string, string>> = {
+  ENTITLEMENT_LOST: "market data cannot prove its SIP and OPRA feeds",
+  PAGE_LOST: "a page could be neither sent nor spooled, so the owner would not hear of the next problem",
+  BROKER_CLOCK_STALE: "the broker's clock has not been read recently",
+};
+
+/**
+ * Why execution pauses an engine's new entries, from the snapshot's `entries_off_codes`, in one sentence. These pauses
+ * end by themselves when their cause does (unlike a latch or a disarm), but while one lasts entries are off.
+ */
+export function pauseWhy(codes: readonly string[]): string {
+  const said = codes.map((c) => (PAUSE_WORDS[c] ? `${c}: ${PAUSE_WORDS[c]}` : c)).join("; ");
+  return `Execution pauses new entries (${said}). It lifts by itself; no kill or latch is set.`;
+}
+
+/** The pauses a snapshot row reports, without repeats. */
+export function pausesOf(row: SnapshotRow): string[] {
+  return [...new Set(row.state.entries_off_codes ?? [])];
+}
+
 /**
  * The control state is read from the api on every page draw, so its own `as_of` is normally a moment old. Past this
  * it is late, as a snapshot is: an answer that old is not the present state.
@@ -176,7 +197,7 @@ function undatedTile(t: SafetyTile): SafetyTile {
 
 const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^(latch|kill)-/, "")}`);
 /** Every source a tile rests on: a held tile goes late when either its snapshot or the control state does. */
-const sourceKeysOf = (t: SafetyTile): string[] => (t.held ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
+const sourceKeysOf = (t: SafetyTile): string[] => (t.held && t.kind === "kill" ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
 
 function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "overall"> {
   const onCount = tiles.filter((t) => t.kind !== "arm" && t.on === true).length;
@@ -337,7 +358,15 @@ export function safetyView(input: SafetyInput): SafetyView {
       const stale = isStale(f);
       sources.push({ key: `snap-${id}`, label: `${name} snapshot`, state: "read", fresh: f, stale, lateAfterS: SNAPSHOT_LATE_AFTER_S });
       const latched = snap.state.latches.length > 0;
-      const t: SafetyTile = { key: `latch-${id}`, kind: "latch", label: `${name} latch`, on: latched, word: latched ? "Latched" : "Clear", tone: latched ? "bad" : "good", detail: latched ? `Codes: ${snap.state.latches.join(", ")}` : null, source: "snapshot", stale: false, conflict: false };
+      const paused = pausesOf(snap);
+      const base: SafetyTile = { key: `latch-${id}`, kind: "latch", label: `${name} latch`, on: latched, word: latched ? "Latched" : "Clear", tone: latched ? "bad" : "good", detail: latched ? `Codes: ${snap.state.latches.join(", ")}` : null, source: "snapshot", stale: false, conflict: false };
+      // A pause is never a clear: the engine's new entries are off, as with execution's own kill hold.
+      const t: SafetyTile =
+        paused.length === 0
+          ? base
+          : latched
+            ? { ...base, detail: sentence(base.detail, pauseWhy(paused)) }
+            : { ...base, held: true, word: "Entries held", tone: marketOpen && armedAccounts.has(snap.account_ref) ? "warn" : "neutral", detail: pauseWhy(paused) };
       tiles.push(stale ? lateTile(t, "snapshot", f.state === "unknown") : t);
     }
     if (skipped > 0) {
@@ -359,7 +388,7 @@ export function safetyView(input: SafetyInput): SafetyView {
   }
 
   // What control says is only as current as the control document itself.
-  const dated = cf === null || cf.state === "fresh" ? tiles : tiles.map((t) => (t.source !== "control" && !t.held ? t : cf.state === "unknown" ? undatedTile(t) : lateTile(t, "control state")));
+  const dated = cf === null || cf.state === "fresh" ? tiles : tiles.map((t) => (t.source !== "control" && !(t.held && t.kind === "kill") ? t : cf.state === "unknown" ? undatedTile(t) : lateTile(t, "control state")));
   return { tiles: dated, sources, ...overallOf(dated, sources) };
 }
 

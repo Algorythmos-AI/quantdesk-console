@@ -82,6 +82,15 @@ test.describe("options desk with a contract held on its expiry day", () => {
     await expect(page.getByTestId("fact-candidates")).toContainText("Not in snapshot");
     await expect(page.getByTestId("decisions-source")).toContainText("The api counts 1 intent, 1 sent to the broker and 0 refused today.");
   });
+  test("Today's safety verdict is never all clear while that pause holds entries", async ({ page, scenario }) => {
+    await scenario("options_trade");
+    await page.goto("/");
+    const panel = page.getByTestId("safety-panel");
+    await expect(panel).toHaveAttribute("data-overall", /^held/);
+    await expect(panel.locator("[data-verdict]")).not.toHaveText("All clear");
+    await expect(panel.getByTestId("tile-latch-options_clone")).toContainText("Entries held");
+    await expect(panel.getByTestId("tile-latch-options_clone")).toContainText("ENTITLEMENT_LOST");
+  });
   test("says a refusal in words and lists the day's fills", async ({ page, scenario }) => {
     await scenario("options_trade");
     await page.goto("/options");
