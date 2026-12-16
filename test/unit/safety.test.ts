@@ -206,6 +206,7 @@ describe("execution's pauses (entries_off_codes)", () => {
     expect(v.overall).toBe("on");
     expect(tile(v, "latch-options_clone")).toMatchObject({ on: true, word: "Latched" });
     expect(tile(v, "latch-options_clone").detail).toMatch(/DAY_LOSS.*PAGE_LOST/);
+    expect(tile(v, "latch-options_clone").detail).not.toContain("no kill or latch is set");
   });
   it("goes late with its snapshot only, not with the control state", () => {
     const late = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["ENTITLEMENT_LOST"], (r) => ((r.stale = true), (r.age_s = 400))) } }));

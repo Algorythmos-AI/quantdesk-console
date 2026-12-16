@@ -143,7 +143,7 @@ const PAUSE_WORDS: Readonly<Record<string, string>> = {
  */
 export function pauseWhy(codes: readonly string[]): string {
   const said = codes.map((c) => (PAUSE_WORDS[c] ? `${c}: ${PAUSE_WORDS[c]}` : c)).join("; ");
-  return `Execution pauses new entries (${said}). It lifts by itself; no kill or latch is set.`;
+  return `Execution pauses new entries (${said}). The pause is not a kill or a latch: it lifts by itself once its cause clears.`;
 }
 
 /** The pauses a snapshot row reports, without repeats. */
