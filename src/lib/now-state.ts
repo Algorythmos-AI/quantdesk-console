@@ -60,6 +60,15 @@ export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   if (s.health.status !== "ok") return { word: s.health.status === "down" ? "Down" : "Degraded", tone: s.health.status === "down" ? "bad" : "warn", line: s.health.codes.length ? `Health codes: ${s.health.codes.join(", ")}.` : "The engine reports a problem." };
   // Execution's own hold: below anything that needs the owner, so a standing hold never hides one.
   if (k.kind === "held") return { word: "Entries held", tone: s.armed && market !== "closed" ? "warn" : "neutral", line: heldWhy(k, label(snapshot.engine)) };
+  // Execution's pauses (entitlement, a lost page, a stale broker clock): entries are off until their cause clears.
+  const paused = [...new Set(s.entries_off_codes ?? [])];
+  if (paused.length > 0) {
+    const tone = s.armed && market !== "closed" ? "warn" : "neutral";
+    // Short: the safety tile beside it says why in full.
+    const why = `New entries paused: ${paused.join(", ")}.`;
+    if (s.positions.length > 0) return { word: "In a trade, entries held", tone, line: `${plural(s.positions.length, "position")}, all protected at the broker. ${why}` };
+    return { word: "Entries held", tone, line: why };
+  }
   if (s.positions.length > 0) return { word: "In a trade", tone: "info", line: `${plural(s.positions.length, "position")}, all protected at the broker.${s.working_orders.length ? ` ${plural(s.working_orders.length, "order")} working.` : ""}` };
   if (s.working_orders.length > 0) return { word: "Orders resting", tone: "info", line: `${plural(s.working_orders.length, "order")} working at the broker. Nothing has filled.` };
   if (!s.armed) return { word: "Not armed", tone: "neutral", line: "Trading is off until the owner arms it. Flat." };

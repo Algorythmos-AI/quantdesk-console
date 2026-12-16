@@ -202,3 +202,27 @@ describe("times the desk reads in New York", () => {
     expect(t.detail).toMatch(/^Until \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York$/);
   });
 });
+
+describe("an engine's headline during execution's pause", () => {
+  const paused = (codes: string[]) => row((r) => void (r.state.entries_off_codes = codes as SnapshotRow["state"]["latches"]));
+  it("says Entries held, with the pause's reason, never Armed, flat", () => {
+    const h = hero({ snapshot: paused(["ENTITLEMENT_LOST"]), kill: OFF, market: "open" });
+    expect(h.word).toBe("Entries held");
+    expect(h.line).toContain("ENTITLEMENT_LOST");
+  });
+  it("a latch is still said first", () => {
+    const r = paused(["ENTITLEMENT_LOST"]);
+    r.state.latches = ["DAY_LOSS"];
+    expect(hero({ snapshot: r, kill: OFF }).word).toBe("Stopped by its limits");
+  });
+});
+
+describe("a pause while in a trade", () => {
+  it("says both: the trade and that new entries are held", () => {
+    const r = row((x) => void (x.state.entries_off_codes = ["ENTITLEMENT_LOST"] as SnapshotRow["state"]["latches"]));
+    r.state.positions = [{ asset_class: "stock", symbol: "X", occ: null, qty: 1, avg_price: 1, protected_at_broker: true, stop_order_ids: ["s"] } as SnapshotRow["state"]["positions"][number]];
+    const h = hero({ snapshot: r, kill: OFF, market: "open" });
+    expect(h.word).toBe("In a trade, entries held");
+    expect(h.line).toBe("1 position, all protected at the broker. New entries paused: ENTITLEMENT_LOST.");
+  });
+});

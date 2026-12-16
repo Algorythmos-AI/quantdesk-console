@@ -180,3 +180,42 @@ describe("safety tiles over every account row of a snapshot", () => {
     expect(ageSafetyView(withTwo(two(undefined, 1)), 10).overall).toBe("unknown");
   });
 });
+
+describe("execution's pauses (entries_off_codes)", () => {
+  const paused = (codes: string[], more: (r: SnapshotRow) => void = () => undefined) =>
+    snap("options_clone", (r) => {
+      r.state.entries_off_codes = codes as SnapshotRow["state"]["latches"];
+      more(r);
+    });
+  it("is never all clear while execution pauses an engine's entries", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["ENTITLEMENT_LOST"]) }, market: "open" }));
+    expect(v.overall).toBe("held");
+    expect(v.heldCount).toBe(1);
+    expect(tile(v, "latch-options_clone")).toMatchObject({ on: false, held: true, word: "Entries held", tone: "warn" });
+    expect(tile(v, "latch-options_clone").detail).toContain("ENTITLEMENT_LOST: market data cannot prove its SIP and OPRA feeds");
+    expect(v.heldUrgent).toBe(true);
+  });
+  it("is calm, not urgent, while the market is closed", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["BROKER_CLOCK_STALE"]) }, market: "closed" }));
+    expect(v.overall).toBe("held");
+    expect(v.heldUrgent).toBe(false);
+    expect(tile(v, "latch-options_clone").tone).toBe("neutral");
+  });
+  it("a latch still wins, and the pause is said beside it", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["PAGE_LOST"], (r) => (r.state.latches = ["DAY_LOSS"])) } }));
+    expect(v.overall).toBe("on");
+    expect(tile(v, "latch-options_clone")).toMatchObject({ on: true, word: "Latched" });
+    expect(tile(v, "latch-options_clone").detail).toMatch(/DAY_LOSS.*PAGE_LOST/);
+    expect(tile(v, "latch-options_clone").detail).not.toContain("no kill or latch is set");
+  });
+  it("goes late with its snapshot only, not with the control state", () => {
+    const late = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["ENTITLEMENT_LOST"], (r) => ((r.stale = true), (r.age_s = 400))) } }));
+    expect(late.overall).toBe("stale");
+    expect(tile(late, "latch-options_clone").word).toBe("Entries held, but late");
+    const lateControl = safetyView(input({ control: control((c) => (c.as_of = new Date(NOW.getTime() - 120_000).toISOString())), snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused(["ENTITLEMENT_LOST"]) } }));
+    expect(tile(lateControl, "latch-options_clone").word).toBe("Entries held");
+  });
+  it("an empty list is no pause", () => {
+    expect(safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused([]) } })).overall).toBe("clear");
+  });
+});
