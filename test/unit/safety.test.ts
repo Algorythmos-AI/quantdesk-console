@@ -79,6 +79,15 @@ describe("safety tiles", () => {
     );
     expect(tile(off, "arm-live-main").word).toBe("Not armed");
   });
+  it("says checking, never clear, when a position finding is seen on one poll only", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["POSITION_SHORTFALL_UNCONFIRMED"] })) } }));
+    expect(v.overall).not.toBe("clear");
+    expect(tile(v, "latch-options_clone")).toMatchObject({ word: "Execution checking", tone: "warn", degraded: true });
+    expect(tile(v, "latch-options_clone").detail).toContain("checks it again on its next poll");
+    // One confirmed code among them: degraded, not checking.
+    const mixed = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["POSITION_SHORTFALL_UNCONFIRMED", "UNKNOWN_ORDER"] })) } }));
+    expect(tile(mixed, "latch-options_clone").word).toBe("Execution degraded");
+  });
   it("is never all clear while execution reports its health not ok (a reconcile mismatch: a stray position)", () => {
     // Execution disarms on UNKNOWN_POSITION and reports it only in health; no kill, no latch, no pause.
     const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] })) } }));

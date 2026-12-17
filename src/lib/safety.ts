@@ -257,13 +257,18 @@ function killTile(key: string, label: string, r: KillReading, snapF: Freshness |
 function healthTile(t: SafetyTile, snap: SnapshotRow): SafetyTile {
   const h = snap.state.health;
   if (h.status === "ok" && h.codes.length === 0) return t;
-  const why = `Execution reports its health ${h.status}${h.codes.length > 0 ? `: ${h.codes.join(", ")}` : ""}.`;
+  // A position finding seen on one poll only is reported `<CODE>_UNCONFIRMED` (a position read lagging a fill does
+  // this once); execution reports it as a finding only if the next poll sees it too. Still not clear: it says checking.
+  const checking = h.status !== "down" && h.codes.length > 0 && h.codes.every((c) => c.endsWith("_UNCONFIRMED"));
+  const why = checking
+    ? `Execution saw a position disagree once (${h.codes.join(", ")}) and checks it again on its next poll.`
+    : `Execution reports its health ${h.status}${h.codes.length > 0 ? `: ${h.codes.join(", ")}` : ""}.`;
   if (t.on === true) return { ...t, degraded: true, detail: sentence(t.detail, why) };
   return {
     ...t,
     held: false,
     degraded: true,
-    word: h.status === "down" ? "Execution down" : "Execution degraded",
+    word: h.status === "down" ? "Execution down" : checking ? "Execution checking" : "Execution degraded",
     tone: "warn",
     detail: t.held && t.detail ? sentence(why, t.detail) : why,
   };
