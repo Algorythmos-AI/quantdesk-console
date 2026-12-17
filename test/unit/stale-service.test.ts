@@ -42,17 +42,26 @@ describe("a service's checks when the service itself is not ok", () => {
     expect(checksTally(s, NAMES).ok).toBe(0);
   });
 
-  it("a degraded service keeps what its check last said beside the unknown, so a fault is not hidden", () => {
-    const s = svc({ status: "degraded", code: "CALENDAR_UNREACHABLE", checks: [{ name: "calendar", status: "degraded", code: "CALENDAR_UNREACHABLE" }, { name: "entitlement", status: "ok", code: null }] });
-    expect(checkReading(s, "calendar")).toEqual({ kind: "unknown", words: "Not known (service degraded, CALENDAR_UNREACHABLE)", last: { status: "degraded", code: "CALENDAR_UNREACHABLE" } });
-    expect(checkReading(s, "entitlement")).toMatchObject({ kind: "unknown", last: { status: "ok", code: null } });
+  it("a current heartbeat that says degraded draws each check with its own status: a fault stays red, the rest count OK", () => {
+    // health.py: the service's status is its heartbeat's own; only STALE, CONTRACT_MISMATCH and NEVER_REPORTED mean the
+    // checks are not current. A fresh heartbeat naming one failing check is a current answer, and is drawn as one.
+    const s = svc({ status: "degraded", code: "CALENDAR_UNREACHABLE", checks: [{ name: "calendar", status: "down", code: "CALENDAR_UNREACHABLE" }, { name: "entitlement", status: "ok", code: null }] });
+    expect(checkReading(s, "calendar")).toEqual({ kind: "sent", status: "down", code: "CALENDAR_UNREACHABLE" });
+    expect(checkReading(s, "entitlement")).toEqual({ kind: "sent", status: "ok", code: null });
     // A check never sent is still "not reported", whatever the service says.
     expect(checkReading(s, "stream_sip")).toEqual({ kind: "missing" });
-    expect(checksTally(s, NAMES)).toEqual({ ok: 0, unknown: 2, missing: 1, total: 3 });
+    expect(checksTally(s, NAMES)).toEqual({ ok: 1, unknown: 0, missing: 1, total: 3 });
   });
 
-  it("a down service with no code says its status alone", () => {
-    expect(checkReading(svc({ status: "down" }), "calendar")).toMatchObject({ kind: "unknown", words: "Not known (service down)" });
+  it("a current heartbeat that says down (its own code) is current too: a down reconcile stays Down", () => {
+    const s = svc({ service: "execution", status: "down", code: "UNKNOWN_POSITION", checks: [{ name: "reconcile", status: "down", code: "UNKNOWN_POSITION" }] });
+    expect(checkReading(s, "reconcile")).toEqual({ kind: "sent", status: "down", code: "UNKNOWN_POSITION" });
+  });
+
+  it("only the api's no-current-heartbeat codes make a service's checks not known", () => {
+    const stale = svc({ status: "down", code: "STALE" });
+    expect(checkReading({ ...stale, status: "down" }, "calendar")).toMatchObject({ kind: "unknown", last: { status: "ok", code: null } });
+    expect(checkReading(svc({ status: "down", code: "NEVER_REPORTED" }), "calendar")).toMatchObject({ kind: "unknown", words: "Not known (service down, NEVER_REPORTED)" });
   });
 });
 

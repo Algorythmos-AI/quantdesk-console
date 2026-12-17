@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -199,6 +199,15 @@ function view(): Fixtures {
     const h = f.health as { status: string; services: Record<string, unknown>[] };
     h.status = "down";
     for (const svc of h.services) Object.assign(svc, { status: "down", code: "STALE", age_s: 900 });
+  }
+  if (scenario === "reconcile_down") {
+    // A current heartbeat (age 4 s) in which execution reports its reconcile down: the service's status is its own, so
+    // the fault is current and is drawn as Down, and its other checks still read OK.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "down";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    Object.assign(ex, { status: "down", code: "UNKNOWN_POSITION" });
+    ex.checks = ex.checks.map((c) => (c.name === "reconcile" ? { ...c, status: "down", code: "UNKNOWN_POSITION" } : c));
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.

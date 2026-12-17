@@ -2,7 +2,7 @@ import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
 import { LivePositionRows } from "@/components/client/live-panels";
 import { ArmLimits, ArmNote, ArmWord } from "@/components/desk-parts";
 import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
-import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
+import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge, statusTone } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -185,7 +185,14 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
     <div className="mt-2 space-y-4">
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <FreshBadge f={f} />
-        <StatusBadge s={s.health.status} />
+        {/* The row's own health is its snapshot's answer: from a late row it is an old one, never a plain OK (rule 7). */}
+        <span className="inline-flex" data-testid="engine-health">
+          {stale ? (
+            <Badge tone={s.health.status === "ok" ? "warn" : statusTone(s.health.status)} unknown={f.state === "unknown"}>{s.health.status === "ok" ? "OK" : s.health.status === "degraded" ? "Degraded" : "Down"}, {butStale(f)}</Badge>
+          ) : (
+            <Sourced f={f} stamp={stampNow()}><StatusBadge s={s.health.status} /></Sourced>
+          )}
+        </span>
         {s.health.codes.length ? <span className="text-muted-foreground">Codes: {s.health.codes.join(", ")}</span> : null}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">

@@ -213,9 +213,7 @@ test.describe("risk and calendar", () => {
     await expect(page.getByTestId("calendar-day")).toHaveCount(15);
     await scenario("first_live");
     await page.goto("/calendar");
-    // market-data is itself degraded: its calendar check is not known, with what it last said kept beside it (rule 7).
-    await expect(page.getByTestId("calendar-check")).toContainText("Not known (service degraded, CALENDAR_UNREACHABLE)");
-    await expect(page.getByTestId("calendar-check")).toContainText("last said degraded, calendar unreachable");
+    await expect(page.getByTestId("calendar-check")).toContainText("Degraded");
     await expect(page.getByTestId("calendar-session")).toContainText("market-data has no calendar to give");
     await expect(page.getByTestId("calendar-days")).toHaveCount(0);
   });

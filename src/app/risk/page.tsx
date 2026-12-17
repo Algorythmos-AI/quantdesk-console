@@ -109,6 +109,9 @@ export default async function RiskPage() {
           </div>
         ) : (
           <div className="mt-2">
+            {/* "Not armed" is the control document's answer too, judged by its age as Live judges it (rule 7). */}
+            <p className="mb-2 flex flex-wrap items-center gap-2 text-sm"><ArmWord word="Not armed" tone="neutral" cf={controlFreshness(d.control.data.as_of, d.now)} /></p>
+            <ArmNote cf={controlFreshness(d.control.data.as_of, d.now)} />
             <NotReported what="Dollar limits in force" why="Not armed: no arming record is in force, so no dollar limit applies and no entry can be sent. The owner sets every figure when arming." />
           </div>
         )}

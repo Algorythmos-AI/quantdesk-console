@@ -94,4 +94,45 @@ test.describe("a service that is not ok, and a room left from a late snapshot", 
     await page.clock.runFor(35_000);
     await expect(arming.locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
   });
+
+  test("Risk: an old control document's Not armed is late too, as on Live", async ({ page, scenario }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: "Disarm" }).click();
+    await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
+    await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
+    await scenario("control_old");
+    await page.goto("/risk");
+    const arming = page.getByTestId("risk-arming");
+    await expect(arming).toContainText("Not armed, but late");
+    await expect(arming.getByTestId("armed-late")).toContainText("The control state is late: this may no longer hold.");
+  });
+
+  test("Live: a late snapshot row's own health OK is said as late, never a plain green OK", async ({ page, scenario }) => {
+    await scenario("stale");
+    await page.goto("/live");
+    const health = page.locator('[data-testid^="engine-"] [data-testid="engine-health"]');
+    expect(await health.count()).toBeGreaterThan(0);
+    for (const h of await health.all()) {
+      await expect(h).toContainText("OK, but late");
+      await expect(h.locator('[data-slot="badge"][data-tone="good"]')).toHaveCount(0);
+    }
+  });
+
+  test("Live: a current heartbeat's down reconcile stays a red Down, never Not known", async ({ page, scenario }) => {
+    await scenario("reconcile_down");
+    await page.goto("/live");
+    await expect(page.getByTestId("reconcile-unknown")).toHaveCount(0);
+    const rec = page.getByRole("region", { name: "Reconcile" });
+    await expect(rec.locator('[data-slot="badge"][data-tone="bad"]')).toContainText("Down");
+    await expect(rec).toContainText("UNKNOWN_POSITION");
+  });
+
+  test("Host: a current degraded heartbeat keeps its Down check red and counts its OK checks", async ({ page, scenario }) => {
+    await scenario("reconcile_down");
+    await page.goto("/host");
+    await expect(page.getByTestId("doubt-execution")).toHaveCount(0);
+    await expect(page.getByTestId("check-execution-journal")).toContainText("OK");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", /^[1-9] of 5 checks read OK$/);
+  });
 });
