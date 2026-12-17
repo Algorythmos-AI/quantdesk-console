@@ -30,6 +30,8 @@ export interface ArmState {
   armed: boolean;
   record: ArmRecord | null;
   seq: number | null;
+  /** Set when the newest arm/disarm row is a disarm: its control@1 reason code and time. */
+  disarm?: { reason_code: string; ts: string } | null;
 }
 export interface ControlState {
   as_of: string;
