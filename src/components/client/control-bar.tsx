@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { armExpiry, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { armExpiry, armProblems as armProblemsOf, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
 import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
@@ -103,15 +103,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   });
   const armProblems = (): string[] => {
     const b = armBody(0);
-    const out: string[] = [];
-    if (!account) out.push("Pick an account.");
-    if (b.budgets.length === 0 || b.budgets.some((x) => !Number.isFinite(x.usd) || x.usd < 0)) out.push("Give every engine you arm a budget in dollars.");
-    for (const [k, v] of [["per trade", b.per_trade_max_loss_usd], ["per day", b.per_day_max_loss_usd], ["per week", b.per_week_max_loss_usd], ["gross", b.max_gross_usd]] as const) {
-      if (!Number.isFinite(v) || v < 0) out.push(`Give the ${k} limit in dollars.`);
-    }
-    if (!Number.isInteger(b.max_positions) || b.max_positions < 0) out.push("Give the most positions as a whole number.");
-    if (!Number.isFinite(num(form.hours)) || num(form.hours) <= 0 || num(form.hours) > 24) out.push("Give the arming length in hours (up to 24).");
-    return out;
+    return armProblemsOf({ ...b, account, hours: num(form.hours) });
   };
 
   const keyOf = (p: Pending) => controlKey(p.kind, p.kind === "kill" ? p.state : undefined, form.scope);
@@ -409,8 +401,9 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 <label className="block text-sm">Most positions at once<input className={field} inputMode="numeric" value={form.positions} onChange={set("positions")} /></label>
                 <label className="block text-sm">Most gross exposure (US$)<input className={field} inputMode="decimal" value={form.gross} onChange={set("gross")} /></label>
                 <label className="block text-sm">Armed for (hours, up to 24)<input className={field} inputMode="decimal" value={form.hours} onChange={set("hours")} /></label>
-                {problems.length > 0 && form.hours !== "" ? (
-                  <ul className="text-bad list-disc pl-5 text-sm">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+                {/* A figure the api would refuse (ARM_ZERO_LIMIT) is said as soon as it is typed; the rest once the length is given. */}
+                {problems.length > 0 && (form.hours !== "" || problems.some((p) => p.includes("ARM_ZERO_LIMIT"))) ? (
+                  <ul className="text-bad list-disc pl-5 text-sm" data-testid="arm-problems">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
                 ) : null}
               </fieldset>
             ) : null}
