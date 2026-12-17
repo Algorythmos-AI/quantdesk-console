@@ -1,4 +1,4 @@
-import { ArmLimits, TileBadge } from "@/components/desk-parts";
+import { ArmLimits, ArmNote, ArmWord, TileBadge } from "@/components/desk-parts";
 import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
 import { headStart, Pane, When } from "@/components/pane";
 import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
@@ -12,7 +12,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
-import { ACCOUNT_SEP, label, tilesOf } from "@/lib/safety";
+import { ACCOUNT_SEP, controlFreshness, label, tilesOf } from "@/lib/safety";
 import { roomOf } from "@/lib/risk-room";
 import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { deskSafety } from "@/lib/safety-input";
@@ -78,7 +78,8 @@ export default async function RiskPage() {
           <div className="mt-2"><ReadFailed what="Arming" r={d.control} /></div>
         ) : live && live.record ? (
           <div className="mt-2 text-sm">
-            <p className="flex flex-wrap items-center gap-2"><Badge tone="info">Armed</Badge> {live.account_ref}, until <NyTime iso={live.record.expires_at} />, <Countdown iso={live.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></p>
+            <p className="flex flex-wrap items-center gap-2"><ArmWord word="Armed" tone="info" cf={d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null} /> {live.account_ref}, until <NyTime iso={live.record.expires_at} />, <Countdown iso={live.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></p>
+            <ArmNote cf={d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null} />
             <ArmLimits rec={live.record} />
             {/* The room left, as figures with meters: a figure that is not known draws no bar, never an empty one. The
                 figures go late with the rows they are counted from, at the draw or later in the browser (rule 7). */}

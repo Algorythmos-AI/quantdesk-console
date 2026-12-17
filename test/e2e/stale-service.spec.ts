@@ -55,4 +55,43 @@ test.describe("a service that is not ok, and a room left from a late snapshot", 
     await expect(page.getByTestId("room")).toBeVisible();
     await expect(page.locator('[data-sourced-block]')).toHaveCount(0);
   });
+
+  test("Calendar: market-data's calendar check from a STALE service reads Not known, never OK", async ({ page, scenario }) => {
+    await scenario("stale_service");
+    await page.goto("/calendar");
+    const check = page.getByTestId("calendar-check");
+    await expect(check).toContainText("Not known (service down, STALE)");
+    await expect(check.locator('[data-slot="badge"][data-tone="good"]')).toHaveCount(0);
+  });
+
+  test("Live: each engine's budget used and left from a late snapshot is framed as late figures", async ({ page, scenario }) => {
+    await scenario("stale");
+    await page.goto("/live");
+    const budget = page.locator('[data-testid^="engine-"] [data-sourced-block="late"]').filter({ hasText: "Budget used" });
+    await expect(budget.first()).toContainText("Late figures: these may no longer hold");
+  });
+
+  test("Live: the budget from a fresh snapshot is not framed", async ({ page }) => {
+    await page.goto("/live");
+    await expect(page.locator('[data-testid^="engine-"] [data-sourced-block]')).toHaveCount(0);
+  });
+
+  test("Risk: an old control document's Armed is late, as on Live", async ({ page, scenario }) => {
+    await scenario("control_old");
+    await page.goto("/risk");
+    const arming = page.getByTestId("risk-arming");
+    await expect(arming).toContainText("Armed, but late");
+    await expect(arming.getByTestId("armed-late")).toContainText("The control state is late: this may no longer hold.");
+  });
+
+  test("Risk: Armed turns late in the browser when the control state passes its limit with no new draw", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/risk");
+    const arming = page.getByTestId("risk-arming");
+    await expect(arming).toContainText("Armed");
+    await expect(arming.locator('[data-sourced="late"]')).toHaveCount(0);
+    await page.route(/_rsc=/, () => undefined);
+    await page.clock.runFor(35_000);
+    await expect(arming.locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
+  });
 });

@@ -1,6 +1,6 @@
-import { Countdown, Sourced } from "@/components/client/ages";
+import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
 import { LivePositionRows } from "@/components/client/live-panels";
-import { ArmLimits } from "@/components/desk-parts";
+import { ArmLimits, ArmNote, ArmWord } from "@/components/desk-parts";
 import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
 import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -14,7 +14,7 @@ import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { accountLabels, snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
 import { checkReading } from "@/lib/health";
-import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
+import { controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
@@ -91,16 +91,7 @@ function Limits({ d }: { d: Desk }) {
   // "Not armed") is an old answer, said as the safety card says it, and it turns late in the browser too when no new
   // draw arrives.
   const cf = d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null;
-  const undated = cf === null || cf.state === "unknown";
-  const armWord = (word: string, tone: "info" | "neutral") =>
-    undated ? (
-      <Badge tone="warn" unknown>{word}, age unknown</Badge>
-    ) : isStale(cf) ? (
-      <Badge tone="warn">{word}, but late</Badge>
-    ) : (
-      <Sourced f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}><Badge tone={tone}>{word}</Badge></Sourced>
-    );
-  const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
+  const armWord = (word: string, tone: "info" | "neutral") => <ArmWord word={word} tone={tone} cf={cf} />;
   return (
     <Card aria-labelledby="limits-h">
       <CardTitle id="limits-h" icon={ShieldCheck}>Arming and dollar limits</CardTitle>
@@ -114,7 +105,7 @@ function Limits({ d }: { d: Desk }) {
               {a.account_ref}
               {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <NyTime iso={a.record.expires_at} />, <Countdown iso={a.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></span></> : armWord("Not armed", "neutral")}
             </p>
-            {armNote ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{armNote}</p> : null}
+            <ArmNote cf={cf} />
             {a.record ? (
               <>
                 {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
@@ -198,7 +189,8 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
         {s.health.codes.length ? <span className="text-muted-foreground">Codes: {s.health.codes.join(", ")}</span> : null}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Budget s={snap} />
+        {/* The budget left goes late with its row, as Today's figures do (rule 7). */}
+        <SourcedBlock f={f} stamp={stampNow()}><Budget s={snap} /></SourcedBlock>
         <div className="bg-inset border-border rounded-card border p-3">
           <p className="eyebrow">Latches</p>
           <p className="mt-2 text-sm">
