@@ -1,5 +1,5 @@
 import { ArmLimits, TileBadge } from "@/components/desk-parts";
-import { Countdown, Sourced } from "@/components/client/ages";
+import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
 import { headStart, Pane, When } from "@/components/pane";
 import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -13,6 +13,7 @@ import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
 import { ACCOUNT_SEP, label, tilesOf } from "@/lib/safety";
+import { roomOf } from "@/lib/risk-room";
 import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { deskSafety } from "@/lib/safety-input";
 import { isNoneYet, snapshotSource } from "@/lib/sources";
@@ -50,21 +51,8 @@ function riskOf(d: Desk) {
     const r = d.snapshots[e];
     return { e, r, ...accountRows(r) };
   });
-  const rows = snaps.flatMap((x) => x.rows);
-  // The limits are the armed account's: its rows are counted against them, on every engine, not only the first row.
-  const armedRows = rows.filter((x) => !live || x.account_ref === live.account_ref);
-  const openPositions = armedRows.reduce((a, x) => a + x.state.positions.length, 0);
-  const usedGross = armedRows.reduce((a, x) => a + x.state.used_usd, 0);
-  // A total is shown only when every engine has a row for the armed account itself and no row was skipped: a row of
-  // another account does not stand in for it, and one left out would read as more room than there is.
-  const allKnown = snaps.length > 0 && snaps.every((x) => x.skipped === 0 && x.rows.some((r) => !live || r.account_ref === live.account_ref));
-  // Gross and the broker's position count are account-wide: the armed account's newest row that carries them speaks for it.
-  const acct = armedRows
-    .slice()
-    .sort((a, b) => a.age_s - b.age_s)
-    .map((s) => s.account)
-    .find((a) => a.grossUsd !== null || a.brokerPositionCount !== null);
-  return { d, view, live, snaps, openPositions, usedGross, allKnown, acct };
+  const { openPositions, usedGross, allKnown, acct, fresh } = roomOf({ snaps, armed: live ? live.account_ref : null });
+  return { d, view, live, snaps, openPositions, usedGross, allKnown, acct, fresh };
 }
 
 /**
@@ -83,7 +71,7 @@ export default async function RiskPage() {
 
       <Pane name="Dollar limits">
         <When p={risk}>
-          {({ d, live, openPositions, usedGross, allKnown, acct }) => (
+          {({ d, live, openPositions, usedGross, allKnown, acct, fresh }) => (
       <Card aria-labelledby="arm-h" data-testid="risk-arming">
         <CardTitle id="arm-h" icon={ShieldCheck}>Dollar limits (arming record)</CardTitle>
         {!d.control.ok ? (
@@ -92,8 +80,10 @@ export default async function RiskPage() {
           <div className="mt-2 text-sm">
             <p className="flex flex-wrap items-center gap-2"><Badge tone="info">Armed</Badge> {live.account_ref}, until <NyTime iso={live.record.expires_at} />, <Countdown iso={live.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></p>
             <ArmLimits rec={live.record} />
-            {/* The room left, as figures with meters: a figure that is not known draws no bar, never an empty one. */}
-            <div className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="room">
+            {/* The room left, as figures with meters: a figure that is not known draws no bar, never an empty one. The
+                figures go late with the rows they are counted from, at the draw or later in the browser (rule 7). */}
+            <SourcedBlock f={fresh} stamp={stampNow()} className="mt-3">
+            <div className="grid gap-2 sm:grid-cols-3" data-testid="room">
               <Stat
                 label="Positions held"
                 value={allKnown ? String(openPositions) : "Not known"}
@@ -113,6 +103,7 @@ export default async function RiskPage() {
                 }}
               />
             </div>
+            </SourcedBlock>
             {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing, has no row for the armed account, or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
           </div>
         ) : (
@@ -146,7 +137,7 @@ export default async function RiskPage() {
                   <tr key={`${e}-${snap?.account_ref ?? ""}`} className="border-border border-t" data-testid={`risk-${e}`} data-account={snap?.account_ref}>
                     <th scope="row" className="p-2 font-medium">{snap ? accountLine(e, snap, rows) : label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
-                    <td className="p-2 tabular-nums">{snap ? `${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}` : <span className="text-muted-foreground">not in snapshot</span>}</td>
+                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{`${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
                     <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={kill} missing="Unknown" /></Sourced></span></td>
                   </tr>

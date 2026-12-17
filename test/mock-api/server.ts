@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -192,6 +192,13 @@ function view(): Fixtures {
     svc.status = "degraded";
     svc.age_s = FAULT_AGE_S;
     (f.health as { status: string }).status = "degraded";
+  }
+  if (scenario === "stale_service") {
+    // What the api sends for a service heard from too long ago (quantdesk-api health.py): down, STALE, its age, and the
+    // checks of its last heartbeat kept as they were, all ok. None of them may read OK (rule 7).
+    const h = f.health as { status: string; services: Record<string, unknown>[] };
+    h.status = "down";
+    for (const svc of h.services) Object.assign(svc, { status: "down", code: "STALE", age_s: 900 });
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.

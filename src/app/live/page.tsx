@@ -13,6 +13,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { accountLabels, snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
+import { checkReading } from "@/lib/health";
 import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
@@ -161,7 +162,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
 
 function Reconcile({ d }: { d: Desk }) {
   const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
-  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
+  const reconcile = exec ? checkReading(exec, "reconcile") : null;
   return (
     <Card aria-labelledby="rec-h">
       <CardTitle id="rec-h" icon={Scale}>Reconcile</CardTitle>
@@ -169,8 +170,14 @@ function Reconcile({ d }: { d: Desk }) {
         <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
       ) : !exec ? (
         <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
-      ) : !reconcile ? (
+      ) : !reconcile || reconcile.kind === "missing" ? (
         <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
+      ) : reconcile.kind === "unknown" ? (
+        // Execution itself is not ok (STALE, CONTRACT_MISMATCH, down): its last reconcile answer is not current (rule 7).
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="reconcile-unknown">
+          <Badge tone="warn" unknown>{reconcile.words}</Badge>
+          <span className="text-muted-foreground text-xs">last said {reconcile.last.status === "ok" ? "OK" : reconcile.last.status}{reconcile.last.code ? `, code ${reconcile.last.code}` : ""}</span>
+        </p>
       ) : (
         <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
       )}
