@@ -29,6 +29,11 @@ export interface SafetyTile {
    */
   held?: boolean;
   /**
+   * Execution's own health for this engine is not ok (`health.status` degraded or down, or `health.codes` set: a
+   * reconcile mismatch such as an unknown position). No switch is on, but it is never an all-clear.
+   */
+  degraded?: boolean;
+  /**
    * For a kill in dispute where the control state says on: the tile to show once the snapshot that disputes it is
    * late. A late snapshot's "off" is an old answer, so it no longer disputes a kill the control state holds on.
    */
@@ -57,7 +62,7 @@ export interface SafetyView {
    * The panel's one word: any kill or latch on; else any not sent or in dispute; else any source late; else entries
    * held by execution; else all clear.
    */
-  overall: "on" | "unknown" | "stale" | "held" | "clear";
+  overall: "on" | "unknown" | "degraded" | "stale" | "held" | "clear";
 }
 
 /** A failed read; `missing` is the api's own "none sent yet" answer (e.g. NO_SNAPSHOT), which is not a failure. */
@@ -217,7 +222,8 @@ function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView
   const heldUrgent = heldTiles.some((t) => t.tone === "warn");
   const anyStale = sources.some((s) => s.stale) || tiles.some((t) => t.stale);
   const notKnown = unknownCount > 0 || sources.some((s) => s.state !== "read" || s.fresh?.state === "unknown");
-  const overall = onCount > 0 ? "on" : notKnown ? "unknown" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
+  const degraded = tiles.some((t) => t.degraded);
+  const overall = onCount > 0 ? "on" : notKnown ? "unknown" : degraded ? "degraded" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
   return { onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
 }
 
@@ -251,6 +257,32 @@ function killTile(key: string, label: string, r: KillReading, snapF: Freshness |
       return snapF && isStale(snapF) ? lateTile(t, "snapshot", snapF.state === "unknown") : t;
     }
   }
+}
+
+/**
+ * Execution's own health for an engine's row (`health.status`, `health.codes`): a reconcile mismatch (UNKNOWN_POSITION,
+ * UNKNOWN_ORDER, ...) or a journal fault is reported there and nowhere else. Execution disarms on it, so the arm tile
+ * reads "Not armed" and nothing is latched: without this the verdict could say "All clear" over a stray position at the
+ * broker (rule 7). A latch stays "Latched" with the health codes added; anything else turns "Execution degraded".
+ */
+function healthTile(t: SafetyTile, snap: SnapshotRow): SafetyTile {
+  const h = snap.state.health;
+  if (h.status === "ok" && h.codes.length === 0) return t;
+  // A position finding seen on one poll only is reported `<CODE>_UNCONFIRMED` (a position read lagging a fill does
+  // this once); execution reports it as a finding only if the next poll sees it too. Still not clear: it says checking.
+  const checking = h.status !== "down" && h.codes.length > 0 && h.codes.every((c) => c.endsWith("_UNCONFIRMED"));
+  const why = checking
+    ? `Execution saw a position disagree once (${h.codes.join(", ")}) and checks it again on its next poll.`
+    : `Execution reports its health ${h.status}${h.codes.length > 0 ? `: ${h.codes.join(", ")}` : ""}.`;
+  if (t.on === true) return { ...t, degraded: true, detail: sentence(t.detail, why) };
+  return {
+    ...t,
+    held: false,
+    degraded: true,
+    word: h.status === "down" ? "Execution down" : checking ? "Execution checking" : "Execution degraded",
+    tone: "warn",
+    detail: t.held && t.detail ? sentence(why, t.detail) : why,
+  };
 }
 
 export function safetyView(input: SafetyInput): SafetyView {
@@ -380,7 +412,8 @@ export function safetyView(input: SafetyInput): SafetyView {
           : latched
             ? { ...base, detail: sentence(base.detail, pauseWhy(paused)) }
             : { ...base, held: true, word: "Entries held", tone: marketOpen && armedAccounts.has(snap.account_ref) ? "warn" : "neutral", detail: pauseWhy(paused) };
-      tiles.push(stale ? lateTile(t, "snapshot", f.state === "unknown") : t);
+      const h = healthTile(t, snap);
+      tiles.push(stale ? lateTile(h, "snapshot", f.state === "unknown") : h);
     }
     if (skipped > 0) {
       // A row that could not be read may be an account with a kill or a latch on: not known, never left out.
