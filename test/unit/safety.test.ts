@@ -78,6 +78,19 @@ describe("safety tiles", () => {
       }),
     );
     expect(tile(off, "arm-live-main").word).toBe("Not armed");
+    // After a disarm the tile says who disarmed and why (execution on a latch here), still "Not armed".
+    const latched = safetyView(
+      input({
+        control: control((c) => {
+          c.arms[0]!.armed = false;
+          c.arms[0]!.record = null;
+          c.arms[0]!.disarm = { reason_code: "LATCH", ts: "2026-12-01T14:55:00Z" };
+        }),
+        snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone", (r) => (r.state.armed = false)) },
+      }),
+    );
+    expect(tile(latched, "arm-live-main").word).toBe("Not armed");
+    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a loss latch\. Trading is off until the owner arms it\.$/);
   });
   it("every tile carries a word, not colour alone", () => {
     for (const t of safetyView(input()).tiles) expect(t.word.length).toBeGreaterThan(0);

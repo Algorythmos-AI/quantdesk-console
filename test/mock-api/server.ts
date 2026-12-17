@@ -327,8 +327,12 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     return send(res, 200, { record, audit: entry() });
   }
   if (action === "disarm") {
+    // As the api does (control.arm_state): the newest arm/disarm row's record is served, so after a disarm it is the
+    // disarm record, not the old arm.
+    const record = { schema: "quantdesk/control@1", type: "disarm", account_ref: doc.account_ref, reason_code: "OWNER", actor: "owner", ts: iso(Date.now()) };
     ctl.arms[0]!.armed = false;
-    return send(res, 200, { record: { type: "disarm", account_ref: doc.account_ref }, audit: entry() });
+    ctl.arms[0]!.record = record;
+    return send(res, 200, { record, audit: entry() });
   }
   if (action === "kill") {
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;

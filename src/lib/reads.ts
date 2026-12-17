@@ -54,6 +54,13 @@ function isArmRecord(v: unknown): v is ArmRecord {
   return isNum(v.max_positions) && Number.isInteger(v.max_positions) && v.max_positions >= 0;
 }
 
+// The api serves the newest arm *or disarm* row (api control.arm_state). After any disarm, the owner's or one execution
+// sends on a latch, the record is control@1's disarm variant: it is read as "not armed, and why", never as invalid.
+const DISARM_REASONS = new Set(["LATCH", "JOURNAL_FAILURE", "RECONCILE_MISMATCH", "CLOCK_SKEW", "ENTITLEMENT_LOST", "CONTRACT_MISMATCH", "OWNER"]);
+function isDisarmRecord(v: unknown): v is { type: "disarm"; account_ref: string; reason_code: string; ts: string } {
+  return isObj(v) && v.type === "disarm" && isAccountRef(v.account_ref) && isStr(v.reason_code) && DISARM_REASONS.has(v.reason_code) && isStr(v.ts);
+}
+
 export function parseControlState(b: unknown): ControlState | null {
   if (!isObj(b) || !isStr(b.as_of) || !Array.isArray(b.arms) || !isObj(b.kill) || !isObj(b.audit_head)) return null;
   const root = killFile(b.kill.root);
@@ -67,12 +74,20 @@ export function parseControlState(b: unknown): ControlState | null {
   const arms: ControlState["arms"] = [];
   for (const a of b.arms) {
     if (!isObj(a) || !isAccountRef(a.account_ref) || typeof a.armed !== "boolean") return null;
+    const seq = isNum(a.seq) ? a.seq : null;
+    if (isDisarmRecord(a.record)) {
+      // A disarm is the newest row: not armed. Armed with a disarm on top, or a disarm for another account, is not a
+      // state we can draw.
+      if (a.armed || a.record.account_ref !== a.account_ref) return null;
+      arms.push({ account_ref: a.account_ref, armed: false, record: null, seq, disarm: { reason_code: a.record.reason_code, ts: a.record.ts } });
+      continue;
+    }
     // A record that is there must fit in full: one that does not makes the whole answer invalid (drawn as unknown).
     if (a.record !== null && a.record !== undefined && !isArmRecord(a.record)) return null;
     const rec = isArmRecord(a.record) ? a.record : null;
     if (a.armed && rec === null) return null; // armed with no record to show is not a state we can draw
     if (rec !== null && !isAccountRef(rec.account_ref)) return null; // the record's own copy of the label is checked too
-    arms.push({ account_ref: a.account_ref, armed: a.armed, record: rec, seq: isNum(a.seq) ? a.seq : null });
+    arms.push({ account_ref: a.account_ref, armed: a.armed, record: rec, seq, disarm: null });
   }
   const h = b.audit_head;
   if (!isNum(h.seq) || !isStr(h.hash)) return null;

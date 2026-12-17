@@ -88,6 +88,17 @@ function inForce(f: KillFile): boolean {
  * The kill file that covers one engine: the api's per-engine reading, which already takes the larger of the root and
  * the engine file; the root alone for an engine the control state does not list. Null when control could not be read.
  */
+/** control@1 disarm reason codes in words (the code itself is shown for any other). */
+const DISARM_WHY: Record<string, string> = {
+  OWNER: "by the owner",
+  LATCH: "by execution: a loss latch",
+  JOURNAL_FAILURE: "by execution: its journal failed",
+  RECONCILE_MISMATCH: "by execution: the broker and the journal disagree",
+  CLOCK_SKEW: "by execution: its clock is off",
+  ENTITLEMENT_LOST: "by execution: market data entitlement lost",
+  CONTRACT_MISMATCH: "by execution: a contract mismatch",
+};
+
 export function killFileOf(c: ControlState | null, engine: string): KillFile | null {
   if (!c) return null;
   return c.kill.engines[engine] ?? c.kill.root;
@@ -293,7 +304,9 @@ export function safetyView(input: SafetyInput): SafetyView {
             ? `Until ${nyStamp(a.record.expires_at)}`
             : a.armed
               ? "The arming window has ended."
-              : "Trading is off until the owner arms it.",
+              : a.disarm
+                ? `Disarmed ${nyStamp(a.disarm.ts)}, ${DISARM_WHY[a.disarm.reason_code] ?? a.disarm.reason_code}. Trading is off until the owner arms it.`
+                : "Trading is off until the owner arms it.",
         source: "control",
         stale: false,
         conflict,
