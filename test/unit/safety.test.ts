@@ -78,6 +78,48 @@ describe("safety tiles", () => {
       }),
     );
     expect(tile(off, "arm-live-main").word).toBe("Not armed");
+    // After a disarm the tile says who disarmed and why (execution on a latch here), still "Not armed".
+    const latched = safetyView(
+      input({
+        control: control((c) => {
+          c.arms[0]!.armed = false;
+          c.arms[0]!.record = null;
+          c.arms[0]!.disarm = { reason_code: "LATCH", ts: "2026-12-01T14:55:00Z" };
+        }),
+        snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone", (r) => (r.state.armed = false)) },
+      }),
+    );
+    expect(tile(latched, "arm-live-main").word).toBe("Not armed");
+    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a latch tripped \(the latch tile says which\)\. Trading is off until the owner arms it\.$/);
+  });
+  it("says checking, never clear, when a position finding is seen on one poll only", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["POSITION_SHORTFALL_UNCONFIRMED"] })) } }));
+    expect(v.overall).not.toBe("clear");
+    expect(tile(v, "latch-options_clone")).toMatchObject({ word: "Execution checking", tone: "warn", degraded: true });
+    expect(tile(v, "latch-options_clone").detail).toContain("checks it again on its next poll");
+    // One confirmed code among them: degraded, not checking.
+    const mixed = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["POSITION_SHORTFALL_UNCONFIRMED", "UNKNOWN_ORDER"] })) } }));
+    expect(tile(mixed, "latch-options_clone").word).toBe("Execution degraded");
+  });
+  it("is never all clear while execution reports its health not ok (a reconcile mismatch: a stray position)", () => {
+    // Execution disarms on UNKNOWN_POSITION and reports it only in health; no kill, no latch, no pause.
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] })) } }));
+    expect(v.overall).toBe("degraded");
+    expect(tile(v, "latch-options_clone")).toMatchObject({ word: "Execution degraded", tone: "warn", degraded: true });
+    expect(tile(v, "latch-options_clone").detail).toContain("UNKNOWN_POSITION");
+    // Codes with an "ok" status, and "down", count too.
+    const codesOnly = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.health = { status: "ok", codes: ["UNKNOWN_ORDER"] })), options_clone: snap("options_clone") } }));
+    expect(codesOnly.overall).toBe("degraded");
+    const down = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.health = { status: "down", codes: [] })), options_clone: snap("options_clone") } }));
+    expect(tile(down, "latch-gap_hunter").word).toBe("Execution down");
+    // A latch that is on stays on, with the health added; "on" outranks "degraded".
+    const both = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => ((r.state.latches = ["DAY_LOSS"]), (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] }))), options_clone: snap("options_clone") } }));
+    expect(both.overall).toBe("on");
+    expect(tile(both, "latch-gap_hunter")).toMatchObject({ word: "Latched", on: true });
+    expect(tile(both, "latch-gap_hunter").detail).toContain("UNKNOWN_POSITION");
+    // A late snapshot that is degraded is never clear either.
+    const late = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => ((r.stale = true), (r.age_s = 120), (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] }))), options_clone: snap("options_clone") } }));
+    expect(late.overall).not.toBe("clear");
   });
   it("every tile carries a word, not colour alone", () => {
     for (const t of safetyView(input()).tiles) expect(t.word.length).toBeGreaterThan(0);
