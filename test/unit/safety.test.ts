@@ -90,7 +90,7 @@ describe("safety tiles", () => {
       }),
     );
     expect(tile(latched, "arm-live-main").word).toBe("Not armed");
-    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a loss latch\. Trading is off until the owner arms it\.$/);
+    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a latch tripped \(the latch tile says which\)\. Trading is off until the owner arms it\.$/);
   });
   it("every tile carries a word, not colour alone", () => {
     for (const t of safetyView(input()).tiles) expect(t.word.length).toBeGreaterThan(0);

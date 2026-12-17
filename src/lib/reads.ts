@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import controlSchema from "@contracts/control.schema.json";
 import { apiGet, type ApiResult } from "./api";
 import { calendarKeepMs } from "./config";
 import { findDenied } from "./denylist";
@@ -56,7 +57,8 @@ function isArmRecord(v: unknown): v is ArmRecord {
 
 // The api serves the newest arm *or disarm* row (api control.arm_state). After any disarm, the owner's or one execution
 // sends on a latch, the record is control@1's disarm variant: it is read as "not armed, and why", never as invalid.
-const DISARM_REASONS = new Set(["LATCH", "JOURNAL_FAILURE", "RECONCILE_MISMATCH", "CLOCK_SKEW", "ENTITLEMENT_LOST", "CONTRACT_MISMATCH", "OWNER"]);
+// The reason codes are control@1's own enum, read from the vendored contract: a code core adds is taken with it.
+const DISARM_REASONS = new Set<string>(controlSchema.$defs.disarm.properties.reason_code.enum);
 function isDisarmRecord(v: unknown): v is { type: "disarm"; account_ref: string; reason_code: string; ts: string } {
   return isObj(v) && v.type === "disarm" && isAccountRef(v.account_ref) && isStr(v.reason_code) && DISARM_REASONS.has(v.reason_code) && isStr(v.ts);
 }

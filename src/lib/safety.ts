@@ -91,7 +91,7 @@ function inForce(f: KillFile): boolean {
 /** control@1 disarm reason codes in words (the code itself is shown for any other). */
 const DISARM_WHY: Record<string, string> = {
   OWNER: "by the owner",
-  LATCH: "by execution: a loss latch",
+  LATCH: "by execution: a latch tripped (the latch tile says which)",
   JOURNAL_FAILURE: "by execution: its journal failed",
   RECONCILE_MISMATCH: "by execution: the broker and the journal disagree",
   CLOCK_SKEW: "by execution: its clock is off",
