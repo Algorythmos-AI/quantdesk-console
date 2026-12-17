@@ -22,3 +22,51 @@ export function failingCodes(s: Pick<HealthService, "status" | "code" | "checks"
 export function apiFailingCodes(api: { status: HealthService["status"]; checks: HealthCheck[] }): string[] {
   return failingCodes({ status: api.status, code: null, checks: api.checks });
 }
+
+/**
+ * One check of a service as a page draws it: what the service sent for it, that it sent nothing, or that what it last
+ * sent is not known to hold. The api (quantdesk-api health.py) gives a service its heartbeat's own status, so a current
+ * heartbeat that says degraded or down is a current answer and each of its checks is drawn as sent: a failing check
+ * stays red, and the others still count OK. Only when there is no current heartbeat does the api override the status
+ * and keep the last checks: STALE (heard too long ago), CONTRACT_MISMATCH (a different contract bundle), and
+ * NEVER_REPORTED (no checks at all). Rule 7: each such check reads "Not known (service ...)", with what it last said
+ * kept beside it (`last`), and none is OK.
+ */
+export type CheckReading =
+  | { kind: "sent"; status: HealthCheck["status"]; code: string | null }
+  | { kind: "unknown"; words: string; last: { status: HealthCheck["status"]; code: string | null } }
+  | { kind: "missing" };
+
+/** The codes with which the api says it holds no current heartbeat of a service (health.py `aggregate`). */
+export const NO_CURRENT_HEARTBEAT = ["STALE", "CONTRACT_MISMATCH", "NEVER_REPORTED"] as const;
+
+/**
+ * Why a service's checks are not known: its status and code ("down, STALE"), or null while its heartbeat is current
+ * (whatever that heartbeat says of itself).
+ */
+export function serviceDoubt(svc: Pick<HealthService, "status" | "code">): string | null {
+  if (svc.status === "ok" || svc.code === null || !(NO_CURRENT_HEARTBEAT as readonly string[]).includes(svc.code)) return null;
+  return `${svc.status}, ${svc.code}`;
+}
+
+export function checkReading(svc: Pick<HealthService, "status" | "code" | "checks">, name: string): CheckReading {
+  const found = svc.checks?.find((x) => x.name === name);
+  if (!found) return { kind: "missing" };
+  const doubt = serviceDoubt(svc);
+  if (doubt !== null) return { kind: "unknown", words: `Not known (service ${doubt})`, last: { status: found.status, code: found.code } };
+  return { kind: "sent", status: found.status, code: found.code };
+}
+
+/**
+ * How many of the wanted checks read OK, how many are not known because the api holds no current heartbeat, and how
+ * many the service did not send. Only a check of a current heartbeat counts as OK.
+ */
+export function checksTally(svc: Pick<HealthService, "status" | "code" | "checks">, names: readonly string[]): { ok: number; unknown: number; missing: number; total: number } {
+  const readings = names.map((n) => checkReading(svc, n));
+  return {
+    ok: readings.filter((r) => r.kind === "sent" && r.status === "ok").length,
+    unknown: readings.filter((r) => r.kind === "unknown").length,
+    missing: readings.filter((r) => r.kind === "missing").length,
+    total: names.length,
+  };
+}
