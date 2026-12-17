@@ -41,6 +41,27 @@ describe("typed reads", () => {
     bad.edition.tickers[0]!.surprise = "free text";
     expect(parseEdition(bad)).toBeNull();
   });
+  it("read the api's answer after a disarm (the newest row is a disarm record) as not armed, and why", () => {
+    // api control.arm_state serves the newest arm *or disarm* row's record. Before this was read, any disarm (the
+    // owner's, or execution's on a latch) made the whole control state invalid: every page "Not known", no account to
+    // arm or disarm.
+    const after = (over: Record<string, unknown> = {}, armed = false) => {
+      const c = structuredClone(fx.control) as { arms: { account_ref: string; armed: boolean; record: unknown; seq: number | null }[] };
+      const ref = c.arms[0]!.account_ref;
+      c.arms[0]!.armed = armed;
+      c.arms[0]!.record = { schema: "quantdesk/control@1", type: "disarm", account_ref: ref, reason_code: "LATCH", actor: "execution", ts: "2026-12-01T15:00:00Z", ...over };
+      return c;
+    };
+    const ok = parseControlState(after());
+    expect(ok).not.toBeNull();
+    expect(ok!.arms[0]).toMatchObject({ armed: false, record: null, disarm: { reason_code: "LATCH", ts: "2026-12-01T15:00:00Z" } });
+    expect(parseControlState(after({ reason_code: "OWNER" }))!.arms[0]!.disarm!.reason_code).toBe("OWNER");
+    // Never drawn: armed with a disarm on top, a disarm for another account, an unknown reason, no time.
+    expect(parseControlState(after({}, true))).toBeNull();
+    expect(parseControlState(after({ account_ref: "live-other" }))).toBeNull();
+    expect(parseControlState(after({ reason_code: "WHATEVER" }))).toBeNull();
+    expect(parseControlState(after({ ts: undefined }))).toBeNull();
+  });
   it("refuse a shape that does not fit, and an armed state with no record", () => {
     expect(parseControlState({})).toBeNull();
     expect(parseHealth({ as_of: "x" })).toBeNull();
