@@ -79,6 +79,26 @@ describe("safety tiles", () => {
     );
     expect(tile(off, "arm-live-main").word).toBe("Not armed");
   });
+  it("is never all clear while execution reports its health not ok (a reconcile mismatch: a stray position)", () => {
+    // Execution disarms on UNKNOWN_POSITION and reports it only in health; no kill, no latch, no pause.
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] })) } }));
+    expect(v.overall).toBe("degraded");
+    expect(tile(v, "latch-options_clone")).toMatchObject({ word: "Execution degraded", tone: "warn", degraded: true });
+    expect(tile(v, "latch-options_clone").detail).toContain("UNKNOWN_POSITION");
+    // Codes with an "ok" status, and "down", count too.
+    const codesOnly = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.health = { status: "ok", codes: ["UNKNOWN_ORDER"] })), options_clone: snap("options_clone") } }));
+    expect(codesOnly.overall).toBe("degraded");
+    const down = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.health = { status: "down", codes: [] })), options_clone: snap("options_clone") } }));
+    expect(tile(down, "latch-gap_hunter").word).toBe("Execution down");
+    // A latch that is on stays on, with the health added; "on" outranks "degraded".
+    const both = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => ((r.state.latches = ["DAY_LOSS"]), (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] }))), options_clone: snap("options_clone") } }));
+    expect(both.overall).toBe("on");
+    expect(tile(both, "latch-gap_hunter")).toMatchObject({ word: "Latched", on: true });
+    expect(tile(both, "latch-gap_hunter").detail).toContain("UNKNOWN_POSITION");
+    // A late snapshot that is degraded is never clear either.
+    const late = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => ((r.stale = true), (r.age_s = 120), (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] }))), options_clone: snap("options_clone") } }));
+    expect(late.overall).not.toBe("clear");
+  });
   it("every tile carries a word, not colour alone", () => {
     for (const t of safetyView(input()).tiles) expect(t.word.length).toBeGreaterThan(0);
   });
