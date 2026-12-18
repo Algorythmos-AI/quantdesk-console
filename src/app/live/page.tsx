@@ -1,8 +1,8 @@
-import { Countdown, Sourced } from "@/components/client/ages";
+import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
 import { LivePositionRows } from "@/components/client/live-panels";
-import { ArmLimits } from "@/components/desk-parts";
+import { ArmLimits, ArmNote, ArmWord } from "@/components/desk-parts";
 import { controlLists, Controls, headStart, Pane, Safety, When } from "@/components/pane";
-import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
+import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed, StatusBadge, statusTone } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -13,7 +13,8 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import { butStale, freshnessOf, isStale, staleReason } from "@/lib/freshness";
 import { accountLabels, snapshotAnswer } from "@/lib/live-view";
 import { num, price, usd, words } from "@/lib/format";
-import { CONTROL_LATE_AFTER_S, controlFreshness, label } from "@/lib/safety";
+import { checkReading } from "@/lib/health";
+import { controlFreshness, label } from "@/lib/safety";
 import { DAY_ONE_CONTRACTS, EQUITY_FRACTION, MAX_ASK_USD, MAX_ENTRY_USD, STARTING_CAPITAL_USD } from "@/lib/capital";
 import { SLO_ROWS, sloVerdict } from "@/lib/slo";
 import { snapshotSource, SOURCES } from "@/lib/sources";
@@ -90,16 +91,7 @@ function Limits({ d }: { d: Desk }) {
   // "Not armed") is an old answer, said as the safety card says it, and it turns late in the browser too when no new
   // draw arrives.
   const cf = d.control.ok ? controlFreshness(d.control.data.as_of, d.now) : null;
-  const undated = cf === null || cf.state === "unknown";
-  const armWord = (word: string, tone: "info" | "neutral") =>
-    undated ? (
-      <Badge tone="warn" unknown>{word}, age unknown</Badge>
-    ) : isStale(cf) ? (
-      <Badge tone="warn">{word}, but late</Badge>
-    ) : (
-      <Sourced f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}><Badge tone={tone}>{word}</Badge></Sourced>
-    );
-  const armNote = undated ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
+  const armWord = (word: string, tone: "info" | "neutral") => <ArmWord word={word} tone={tone} cf={cf} />;
   return (
     <Card aria-labelledby="limits-h">
       <CardTitle id="limits-h" icon={ShieldCheck}>Arming and dollar limits</CardTitle>
@@ -113,7 +105,7 @@ function Limits({ d }: { d: Desk }) {
               {a.account_ref}
               {live && a.record ? <>{armWord("Armed", "info")}<span className="font-normal">until <NyTime iso={a.record.expires_at} />, <Countdown iso={a.record.expires_at} drawnAtMs={d.now.getTime()} stamp={stampNow()} /></span></> : armWord("Not armed", "neutral")}
             </p>
-            {armNote ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{armNote}</p> : null}
+            <ArmNote cf={cf} />
             {a.record ? (
               <>
                 {!live ? <p className="text-muted-foreground mt-1 text-xs">The last arming record, shown for reference: it is not in force.</p> : null}
@@ -161,7 +153,7 @@ function EngineCard({ d, e }: { d: Desk; e: string }) {
 
 function Reconcile({ d }: { d: Desk }) {
   const exec = d.health.ok ? d.health.data.services.find((s) => s.service === "execution") : undefined;
-  const reconcile = exec?.checks?.find((c) => c.name === "reconcile");
+  const reconcile = exec ? checkReading(exec, "reconcile") : null;
   return (
     <Card aria-labelledby="rec-h">
       <CardTitle id="rec-h" icon={Scale}>Reconcile</CardTitle>
@@ -169,8 +161,14 @@ function Reconcile({ d }: { d: Desk }) {
         <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
       ) : !exec ? (
         <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
-      ) : !reconcile ? (
+      ) : !reconcile || reconcile.kind === "missing" ? (
         <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
+      ) : reconcile.kind === "unknown" ? (
+        // Execution itself is not ok (STALE, CONTRACT_MISMATCH, down): its last reconcile answer is not current (rule 7).
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="reconcile-unknown">
+          <Badge tone="warn" unknown>{reconcile.words}</Badge>
+          <span className="text-muted-foreground text-xs">last said {reconcile.last.status === "ok" ? "OK" : reconcile.last.status}{reconcile.last.code ? `, code ${reconcile.last.code}` : ""}</span>
+        </p>
       ) : (
         <p className="mt-2 text-sm"><StatusBadge s={reconcile.status} /> {reconcile.code ? <span>Code {reconcile.code}.</span> : null}</p>
       )}
@@ -187,11 +185,19 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
     <div className="mt-2 space-y-4">
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <FreshBadge f={f} />
-        <StatusBadge s={s.health.status} />
+        {/* The row's own health is its snapshot's answer: from a late row it is an old one, never a plain OK (rule 7). */}
+        <span className="inline-flex" data-testid="engine-health">
+          {stale ? (
+            <Badge tone={s.health.status === "ok" ? "warn" : statusTone(s.health.status)} unknown={f.state === "unknown"}>{s.health.status === "ok" ? "OK" : s.health.status === "degraded" ? "Degraded" : "Down"}, {butStale(f)}</Badge>
+          ) : (
+            <Sourced f={f} stamp={stampNow()}><StatusBadge s={s.health.status} /></Sourced>
+          )}
+        </span>
         {s.health.codes.length ? <span className="text-muted-foreground">Codes: {s.health.codes.join(", ")}</span> : null}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Budget s={snap} />
+        {/* The budget left goes late with its row, as Today's figures do (rule 7). */}
+        <SourcedBlock f={f} stamp={stampNow()}><Budget s={snap} /></SourcedBlock>
         <div className="bg-inset border-border rounded-card border p-3">
           <p className="eyebrow">Latches</p>
           <p className="mt-2 text-sm">

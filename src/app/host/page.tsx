@@ -1,7 +1,9 @@
 import { NotReported, PageTitle, ReadFailed, StatusBadge } from "@/components/panels";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
 import { words } from "@/lib/format";
+import { checkReading, checksTally, serviceDoubt } from "@/lib/health";
 import { readHealth } from "@/lib/reads";
 import { serviceSource, sourceWords, SOURCES } from "@/lib/sources";
 import type { HealthService } from "@/lib/types";
@@ -45,17 +47,28 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
         {spec.service} has never reported, so none of its checks is known. {sourceWords(src)}
       </p>
     ) : null}
+    {svc.code !== "NEVER_REPORTED" && serviceDoubt(svc) !== null ? (
+      <p className="text-warn mt-1 text-sm" data-testid={`doubt-${spec.service}`}>
+        {spec.service} is {serviceDoubt(svc)}, so none of the checks it last sent is known to hold now.
+      </p>
+    ) : null}
     <ChecksSummary svc={svc} spec={spec} />
     <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {spec.checks.map((c) => {
-        const found = svc.checks?.find((x) => x.name === c.name);
+        const found = checkReading(svc, c.name);
         return (
           <li key={c.name} className="bg-inset border-border rounded-card flex flex-wrap items-center justify-between gap-2 border p-2 text-sm" data-testid={`check-${spec.service}-${c.name}`}>
             <span>{c.label}</span>
-            {found ? (
+            {found.kind === "sent" ? (
               <span className="flex items-center gap-2">
                 <StatusBadge s={found.status} />
                 {found.code ? <span className="text-muted-foreground text-xs">{words(found.code)}</span> : null}
+              </span>
+            ) : found.kind === "unknown" ? (
+              // The service itself is not ok: what it last said for this check is not current, so never OK (rule 7).
+              <span className="flex flex-wrap items-center gap-2" data-check="unknown">
+                <Badge tone="warn" unknown>{found.words}</Badge>
+                <span className="text-muted-foreground text-xs">last said {found.last.status === "ok" ? "OK" : found.last.status}{found.last.code ? `, ${words(found.last.code)}` : ""}</span>
               </span>
             ) : (
               <span className="text-muted-foreground text-xs">Not reported</span>
@@ -70,20 +83,22 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
 
 /**
  * How many of a service's checks read OK, as a figure with a meter. A check the service does not send counts against
- * it (it is not known to be OK), and its count is said in words beside the figure.
+ * it (it is not known to be OK), and so does every check of a service that is itself not ok: each count is said in
+ * words beside the figure.
  */
 function ChecksSummary({ svc, spec }: { svc: HealthService; spec: (typeof WANTED)[number] }) {
-  const found = spec.checks.map((c) => svc.checks?.find((x) => x.name === c.name));
-  const ok = found.filter((f) => f?.status === "ok").length;
-  const missing = found.filter((f) => !f).length;
-  const total = spec.checks.length;
+  const { ok, unknown, missing, total } = checksTally(svc, spec.checks.map((c) => c.name));
+  const notes = [
+    unknown > 0 ? `${unknown} not known: the service is ${serviceDoubt(svc)}.` : null,
+    missing > 0 ? `${missing} not reported, so not known to be OK.` : null,
+  ].filter((x): x is string => x !== null);
   return (
     <Stat
       className="mt-2 sm:max-w-sm"
       testId={`checks-${spec.service}`}
       label="Checks that read OK"
       value={`${ok} of ${total}`}
-      sub={missing > 0 ? `${missing} not reported, so not known to be OK.` : undefined}
+      sub={notes.length > 0 ? notes.join(" ") : undefined}
       meter={{ value: ok, max: total, text: `${ok} of ${total} checks read OK`, tone: ok === total ? "good" : "warn" }}
     />
   );

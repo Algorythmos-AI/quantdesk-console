@@ -15,6 +15,50 @@ export function armExpiry(sentMs: number, hours: number): string {
   return Number.isFinite(hours) && hours > 0 && hours <= 24 ? new Date(sentMs + hours * 3_600_000).toISOString() : "";
 }
 
+/** What the arm form would send, as numbers (NaN for a field left empty or not a number); budgets only for engines given one. */
+export interface ArmFigures {
+  account: string;
+  budgets: { engine: string; usd: number }[];
+  per_trade_max_loss_usd: number;
+  per_day_max_loss_usd: number;
+  per_week_max_loss_usd: number;
+  max_positions: number;
+  max_gross_usd: number;
+  hours: number;
+}
+
+/**
+ * The least any dollar figure of an arming may be: the api refuses a listed budget, a loss limit or a gross limit under
+ * it, and fewer than one position, as ARM_ZERO_LIMIT (quantdesk-api #28). A loss limit of 0 latches the day at once, and
+ * a budget under US$1 arms an engine that cannot buy the smallest contract. It is a floor, never a default figure.
+ */
+export const MIN_ARM_USD = 1;
+
+const ZERO_LIMIT = "the api refuses a zero or anything under US$1 (ARM_ZERO_LIMIT)";
+
+/**
+ * Why the arm form may not go on to its review (and so to the step-up code), in words; none when it may. A figure the
+ * api would refuse is said here, before the owner types a code. An engine left empty is not sent, so not refused.
+ */
+export function armProblems(b: ArmFigures): string[] {
+  const out: string[] = [];
+  if (!b.account) out.push("Pick an account.");
+  if (b.budgets.length === 0 || b.budgets.some((x) => !Number.isFinite(x.usd) || x.usd < 0)) out.push("Give every engine you arm a budget in dollars.");
+  else {
+    for (const x of b.budgets) {
+      if (x.usd < MIN_ARM_USD) out.push(`The budget for ${x.engine.replaceAll("_", " ")} must be at least US$1.00: ${ZERO_LIMIT}. Leave it empty to not arm that engine.`);
+    }
+  }
+  for (const [k, v] of [["per trade", b.per_trade_max_loss_usd], ["per day", b.per_day_max_loss_usd], ["per week", b.per_week_max_loss_usd], ["gross", b.max_gross_usd]] as const) {
+    if (!Number.isFinite(v) || v < 0) out.push(`Give the ${k} limit in dollars.`);
+    else if (v < MIN_ARM_USD) out.push(`The ${k} limit must be at least US$1.00: ${ZERO_LIMIT}.`);
+  }
+  if (!Number.isInteger(b.max_positions) || b.max_positions < 0) out.push("Give the most positions as a whole number.");
+  else if (b.max_positions < 1) out.push("The most positions must be at least 1: the api refuses an arming with none (ARM_ZERO_LIMIT).");
+  if (!Number.isFinite(b.hours) || b.hours <= 0 || b.hours > 24) out.push("Give the arming length in hours (up to 24).");
+  return out;
+}
+
 /** The wall clock at the moment a call is sent (an event handler's read, never a render's). */
 export function sentNow(): number {
   return Date.now();

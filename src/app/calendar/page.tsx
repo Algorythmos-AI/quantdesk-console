@@ -6,6 +6,7 @@ import { Explain } from "@/components/ui/explain";
 import { loadDesk } from "@/lib/desk-data";
 import { beforeClose, EXEC_LIMITS } from "@/lib/exec-limits";
 import { words } from "@/lib/format";
+import { checkReading } from "@/lib/health";
 import { nyDate } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
@@ -45,7 +46,8 @@ export default async function CalendarPage() {
   const todayRow = calendar.ok ? calendar.data.days.find((x) => x.date === today) : undefined;
   const todayClose = hhmm(todayRow?.close ?? null);
   const md = d.health.ok ? d.health.data.services.find((s) => s.service === "market-data") : undefined;
-  const cal = md?.checks?.find((c) => c.name === "calendar");
+  // A service that is not ok (STALE, CONTRACT_MISMATCH, down) still carries its last checks: never read as OK (rule 7).
+  const cal = md ? checkReading(md, "calendar") : null;
   // Every account's row of every engine, never only the first: a contract held on a second account expires too.
   const held = d.engines.flatMap((e) => {
     const { rows } = accountRows(d.snapshots[e]);
@@ -101,8 +103,13 @@ export default async function CalendarPage() {
             <ReadFailed what="Health" r={d.health} source={SOURCES["market-data"]} />
           ) : !md ? (
             <Badge tone="neutral" unknown>market-data has not reported</Badge>
-          ) : !cal ? (
+          ) : !cal || cal.kind === "missing" ? (
             <Badge tone="neutral" unknown>Not reported</Badge>
+          ) : cal.kind === "unknown" ? (
+            <>
+              <Badge tone="warn" unknown>{cal.words}</Badge>
+              <span className="text-muted-foreground text-xs">last said {cal.last.status === "ok" ? "OK" : cal.last.status}{cal.last.code ? `, ${words(cal.last.code)}` : ""}</span>
+            </>
           ) : (
             <>
               <StatusBadge s={cal.status} />

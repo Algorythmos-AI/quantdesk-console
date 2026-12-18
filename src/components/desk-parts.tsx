@@ -1,3 +1,4 @@
+import { Sourced } from "@/components/client/ages";
 import { NotReported, ReadFailed } from "@/components/notices";
 import { ProtectedWord, TimelineList } from "@/components/order-parts";
 import { Badge } from "@/components/ui/badge";
@@ -6,9 +7,28 @@ import { Card, CardTitle } from "@/components/ui/card";
 import type { ApiResult } from "@/lib/api";
 import { num, usd } from "@/lib/format";
 import { notCleanWords, progressView } from "@/lib/progress-strip";
-import { label, type SafetyTile } from "@/lib/safety";
+import { isStale, type Freshness } from "@/lib/freshness";
+import { CONTROL_LATE_AFTER_S, label, type SafetyTile } from "@/lib/safety";
+import { stampNow } from "@/lib/stamp";
 import { SOURCES } from "@/lib/sources";
 import type { ArmRecord, Counted, OrderEvent } from "@/lib/types";
+
+/**
+ * "Armed" or "Not armed", as the control document said it, judged by that document's own age (`controlFreshness`):
+ * past its limit it is an old answer, said "but late"; with no usable time, "age unknown"; and a current one turns late
+ * in the browser when no new draw arrives (rule 7). Live and Risk say it the same way, with `ArmNote` under it.
+ */
+export function ArmWord({ word, tone, cf }: { word: string; tone: "info" | "neutral"; cf: Freshness | null }) {
+  if (cf === null || cf.state === "unknown") return <Badge tone="warn" unknown>{word}, age unknown</Badge>;
+  if (isStale(cf)) return <Badge tone="warn">{word}, but late</Badge>;
+  return <Sourced f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}><Badge tone={tone}>{word}</Badge></Sourced>;
+}
+
+/** The sentence under an arming word whose control document is late or of an age not known; nothing while current. */
+export function ArmNote({ cf }: { cf: Freshness | null }) {
+  const note = cf === null || cf.state === "unknown" ? "The control state carries no usable time, so it is not known how old this is." : isStale(cf) ? "The control state is late: this may no longer hold." : null;
+  return note ? <p className="text-warn mt-1 text-xs" data-testid="armed-late">{note}</p> : null;
+}
 
 /** One safety tile as a badge and its detail: the same word, tone and dispute rule as the safety panel (#707). */
 export function TileBadge({ tile, missing }: { tile: SafetyTile | undefined; missing: string }) {
