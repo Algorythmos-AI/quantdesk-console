@@ -52,6 +52,7 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   BROKER_VIEW_STALE: "Execution's view of the broker was out of date.",
   ENGINE_HEARTBEAT_LOST: "The engine's heartbeat was lost.",
   CALENDAR_NOT_COVERED: "The market calendar did not cover today.",
+  CALENDAR_STALE: "The market calendar was not fetched today, so execution would not arm on it.",
   OUTCOME_UNKNOWN: "An earlier order's outcome is still unknown.",
   ALREADY_HELD: "The account already holds this contract.",
   ENTRY_NOT_A_BUY: "An entry must be a buy.",

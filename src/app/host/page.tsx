@@ -33,6 +33,9 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
       { name: "stream", label: "Trade updates stream" },
       { name: "lease", label: "Account lease" },
       { name: "calendar", label: "Calendar" },
+      // Today's calendar fetch: degraded CALENDAR_STALE while the calendar held was not fetched on today's New York day,
+      // so execution arms nothing (execution #45).
+      { name: "calendar_fresh", label: "Calendar fetched today" },
     ],
   },
 ];

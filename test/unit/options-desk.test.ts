@@ -42,6 +42,12 @@ describe("options day: legs, funnel, refusals, fills", () => {
     expect(refusalWords("LATCH_DAY_LOSS")).toContain("day loss");
     expect(refusalWords(null)).toBe("No reason code was given.");
   });
+  it("words CALENDAR_STALE (execution #45: no arming on a calendar not fetched today) in a plain sentence", () => {
+    const w = refusalWords("CALENDAR_STALE");
+    expect(w).not.toContain("no plain sentence");
+    expect(w).toMatch(/calendar/i);
+    expect(w).toMatch(/today/i);
+  });
   it("finds the expiry in an OCC code", () => {
     expect(occExpiry("SPY261207C00600000")).toBe("2026-12-07");
     expect(occExpiry("bad")).toBeNull();
