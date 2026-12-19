@@ -158,11 +158,12 @@ describe("#726 the server-error gate", () => {
 });
 
 describe("health read", () => {
-  it("leaves out a check that does not fit, and still draws the service", () => {
+  it("keeps a check that does not fit as an unnamed check with Unknown status, and still draws the service", () => {
     const h = structuredClone(fx.health) as { services: { checks: unknown[] }[] };
     h.services[0]!.checks.push(null, { name: 5 });
     const p = parseHealth(h)!;
-    expect(p.services[0]!.checks).toHaveLength(9);
+    expect(p.services[0]!.checks).toHaveLength(11);
+    expect(p.services[0]!.checks!.slice(9).map((c) => c.status)).toEqual(["unknown", "unknown"]);
   });
 });
 

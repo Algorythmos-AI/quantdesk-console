@@ -2,7 +2,7 @@ import { Age, NotReported, PageTitle, ReadFailed, Skipped, StatusBadge } from "@
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { apiFailingCodes, failingCodes } from "@/lib/health";
+import { apiFailingCodes, apiShownStatus, failingCodes } from "@/lib/health";
 import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
 import { SOURCES } from "@/lib/sources";
@@ -43,7 +43,7 @@ export default async function OperationsPage() {
             <p className="mt-1 text-sm">Overall: <StatusBadge s={h.data.status} /></p>
             {/* One tile per app: its state in word and icon first, then when it was last heard, its version and any failing check. */}
             <ul aria-label="Health per app and deploy versions" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <AppTile id="api" status={<StatusBadge s={h.data.api.status} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
+              <AppTile id="api" status={<StatusBadge s={apiShownStatus(h.data.api)} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
               {h.data.services.map((s) => (
                 <AppTile
                   key={s.service}

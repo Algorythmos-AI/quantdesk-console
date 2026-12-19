@@ -24,6 +24,14 @@ export function apiFailingCodes(api: { status: HealthService["status"]; checks: 
 }
 
 /**
+ * The api's word as a page shows it: its own status, except that an api which says ok while one of its own checks has a
+ * status the console cannot read (or no name) is shown as Unknown status, never OK (rule 7).
+ */
+export function apiShownStatus(api: { status: HealthService["status"]; checks: { status: HealthCheck["status"] }[] }): HealthCheck["status"] {
+  return api.status === "ok" && api.checks.some((c) => c.status === "unknown") ? "unknown" : api.status;
+}
+
+/**
  * One check of a service as a page draws it: what the service sent for it, that it sent nothing, or that what it last
  * sent is not known to hold. The api (quantdesk-api health.py) gives a service its heartbeat's own status, so a current
  * heartbeat that says degraded or down is a current answer and each of its checks is drawn as sent: a failing check

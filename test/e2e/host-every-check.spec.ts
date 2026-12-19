@@ -64,4 +64,16 @@ test.describe("Host: every check a service sends", () => {
     }
     await expect(page.getByTestId("check-execution-reconcile")).toContainText("OK");
   });
+
+  test("a check with no name and an api check with an unknown status are shown as Unknown, never OK", async ({ page, scenario }) => {
+    await scenario("unnamed_checks");
+    await page.goto("/host");
+    const unnamed = page.getByTestId("check-execution-unnamed_check_1");
+    await expect(unnamed.locator('[data-slot="badge"]')).toContainText("Unknown status");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "9 of 10 checks read OK");
+    await page.goto("/operations");
+    const api = page.getByTestId("app-api");
+    await expect(api.locator('[data-slot="badge"]').first()).toContainText("Unknown status");
+    await expect(api).toContainText("PAGE_LOST");
+  });
 });

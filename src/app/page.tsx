@@ -14,7 +14,7 @@ import { usd } from "@/lib/format";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
-import { apiFailingCodes, failingCodes } from "@/lib/health";
+import { apiFailingCodes, apiShownStatus, failingCodes } from "@/lib/health";
 import { protectionOf } from "@/lib/now-state";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
@@ -228,7 +228,7 @@ function DeskHealth({ d }: { d: Desk }) {
             <ul className="mt-2 space-y-1 text-sm" data-testid="health-reasons">
               {apiBad.length > 0 ? (
                 <li key="api">
-                  <strong>api</strong>: {d.health.ok && d.health.data.api.status === "down" ? "down" : "degraded"} ({apiBad.join(", ")}).
+                  <strong>api</strong>: {d.health.ok ? { down: "down", degraded: "degraded", unknown: "status unknown", ok: "a check is not OK" }[apiShownStatus(d.health.data.api)] : "degraded"} ({apiBad.join(", ")}).
                 </li>
               ) : null}
               {notOk.map((s) => {
