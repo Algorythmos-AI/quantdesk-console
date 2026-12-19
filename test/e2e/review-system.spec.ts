@@ -40,7 +40,7 @@ test.describe("review and system pages at a glance", () => {
     const md = page.getByTestId("checks-market-data").getByRole("meter", { name: "Checks that read OK" });
     await expect(md).toHaveAttribute("aria-valuetext", /^\d of 8 checks read OK$/);
     const ex = page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" });
-    await expect(ex).toHaveAttribute("aria-valuetext", /^\d of 5 checks read OK$/);
+    await expect(ex).toHaveAttribute("aria-valuetext", /^\d of 6 checks read OK$/);
     const notSent = await page.locator('[data-testid^="check-execution-"]').filter({ hasText: "Not reported" }).count();
     if (notSent > 0) await expect(page.getByTestId("checks-execution")).toContainText(`${notSent} not reported, so not known to be OK.`);
     expect(await scan(page)).toEqual([]);

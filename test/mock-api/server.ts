@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -208,6 +208,18 @@ function view(): Fixtures {
     const ex = h.services.find((x) => x.service === "execution")!;
     Object.assign(ex, { status: "down", code: "UNKNOWN_POSITION" });
     ex.checks = ex.checks.map((c) => (c.name === "reconcile" ? { ...c, status: "down", code: "UNKNOWN_POSITION" } : c));
+  }
+  if (scenario === "calendar_stale") {
+    // quantdesk-execution #45: today's calendar fetch failed and yesterday's is kept (calendar_fresh, CALENDAR_STALE),
+    // and the kept one does not cover today either (calendar, CALENDAR_NOT_COVERED). The api's summary code names only
+    // the first; both checks are in the heartbeat and both must be named.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "degraded";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    Object.assign(ex, { status: "degraded", code: "CALENDAR_NOT_COVERED" });
+    ex.checks = ex.checks.map((c) =>
+      c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_NOT_COVERED" } : c.name === "calendar_fresh" ? { ...c, status: "degraded", code: "CALENDAR_STALE" } : c,
+    );
   }
   if (scenario === "tape_headroom_low" || scenario === "no_tape_headroom") {
     // quantdesk-market-data #56: the tape's buffer reached half its bound, so a current heartbeat sends `tape_headroom`

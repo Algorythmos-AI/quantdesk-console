@@ -162,7 +162,7 @@ describe("health read", () => {
     const h = structuredClone(fx.health) as { services: { checks: unknown[] }[] };
     h.services[0]!.checks.push(null, { name: 5 });
     const p = parseHealth(h)!;
-    expect(p.services[0]!.checks).toHaveLength(6);
+    expect(p.services[0]!.checks).toHaveLength(7);
   });
 });
 
