@@ -97,6 +97,25 @@ describe("NyTime", () => {
     expect(out).toContain("10:30 New York");
     expect(out).toContain('dateTime="2026-12-19T15:30:00Z"');
   });
+  it.each([
+    ["Z, no fraction (the mock's iso())", "2026-12-19T15:30:00Z"],
+    ["Z, milliseconds (JavaScript toISOString)", "2026-12-19T15:30:00.123Z"],
+    ["Z, microseconds (the api's page-lost ...ffffffZ)", "2026-12-19T15:30:00.123456Z"],
+    ["Z, nanoseconds (the contracts allow 1 to 9 digits)", "2026-12-19T15:30:00.123456789Z"],
+    ["+00:00, microseconds (Python isoformat, the api's iso_utc)", "2026-12-19T15:30:00.123456+00:00"],
+    ["+00:00, no fraction (Python isoformat)", "2026-12-19T15:30:00+00:00"],
+    ["-05:00 offset", "2026-12-19T10:30:00-05:00"],
+    ["seconds left out", "2026-12-19T15:30Z"],
+  ])("reads every form our producers send: %s", (_what, iso) => {
+    const out = html(h(NyTime, { iso }));
+    expect(out).toContain("10:30 New York");
+    expect(out).not.toContain("unknown time");
+  });
+  it("draws a session day as that day", () => {
+    const out = html(h(NyTime, { iso: "2026-12-18" }));
+    expect(out).toContain("Dec 18");
+    expect(out).not.toContain("unknown time");
+  });
   it("never prints a string it cannot read: an icon and the words unknown time, no raw string anywhere", () => {
     const out = html(h(NyTime, { iso: "garbage-<b>2026" }));
     expect(out).toContain("unknown time");
