@@ -55,3 +55,9 @@ export function intentDay(intentId: string): string | null {
   const m = /^qd-[a-z][a-z0-9_]{1,23}-(\d{4})(\d{2})(\d{2})-[0-9a-f]{16}$/.exec(intentId);
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
+
+/** What a "last arrival" string is: none, a session day (`YYYY-MM-DD`, drawn as a day), or an instant (drawn in New York). */
+export function arrivalKind(last: string | null): "never" | "day" | "instant" {
+  if (!last) return "never";
+  return /^\d{4}-\d{2}-\d{2}$/.test(last) ? "day" : "instant";
+}
