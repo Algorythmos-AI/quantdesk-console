@@ -23,7 +23,8 @@ export type NonnegOrNull = (number | null)
  * Per-engine state for the console. Numbers, booleans and codes only: every string has a pattern, an enum or a const, so no free text and no headline can travel in it.
  */
 export interface DeskSnapshot {
-schema: "quantdesk/snapshot@1"
+schema: "quantdesk/snapshot@2"
+env: ("live" | "paper")
 as_of: Ts
 account_ref: AccountRef
 armed: boolean

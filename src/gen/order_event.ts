@@ -19,6 +19,11 @@ broker_status: (string | null)
 qty_filled: (number | null)
 avg_price: (Price | null)
 reason_code: (ReasonCode | null)
+/**
+ * @minItems 1
+ * @maxItems 16
+ */
+reason_codes?: ReasonCode[]
 raw: (string | null)
 ts: Ts
 }
