@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allClear, apiFailingCodes, checkReading, checksTally, failingCodes, unlistedChecks } from "@/lib/health";
+import { allClear, apiFailingCodes, apiShownStatus, checkReading, overallShownStatus, shownStatus, checksTally, failingCodes, unlistedChecks } from "@/lib/health";
 import { parseHealth } from "@/lib/reads";
 import type { HealthService } from "@/lib/types";
 
@@ -104,5 +104,66 @@ describe("audit follow-ups on Host's count (rule 7)", () => {
     expect(checksTally(s, ["journal", "pager"])).toEqual({ ok: 1, unknown: 0, missing: 0, total: 2 });
     const down = svc({ status: "down", code: "X", checks: [{ name: "pager", status: "degraded", code: "A" }, { name: "pager", status: "down", code: "B" }, { name: "pager", status: "unknown" as never, code: "C" }] });
     expect(checkReading(down, "pager")).toEqual({ kind: "sent", status: "down", code: "B" });
+  });
+  it("keeps a check entry with no name as an unnamed check with Unknown status, counted as not OK", () => {
+    const h = {
+      as_of: "2026-12-01T15:00:00Z",
+      status: "ok",
+      api: { status: "ok", contracts_sha256: "x", checks: [] },
+      services: [{ service: "execution", status: "ok", code: null, expected: true, age_s: 1, version: "0.1.0", checks: [{ name: "journal", status: "ok", code: null }, { status: "ok", code: null }, "junk", { name: "", status: "down", code: "X" }] }],
+    };
+    const svc = parseHealth(h)!.services[0]!;
+    expect(svc.checks).toEqual([
+      { name: "journal", status: "ok", code: null },
+      { name: "unnamed_check_1", status: "unknown", code: null },
+      { name: "unnamed_check_2", status: "unknown", code: null },
+      { name: "unnamed_check_3", status: "unknown", code: "X" },
+    ]);
+    expect(checksTally(svc, ["journal"])).toEqual({ ok: 1, unknown: 0, missing: 0, total: 4 });
+    expect(unlistedChecks(svc, ["journal"]).map((u) => u.reading)).toEqual([
+      { kind: "sent", status: "unknown", code: null },
+      { kind: "sent", status: "unknown", code: null },
+      { kind: "sent", status: "unknown", code: "X" },
+    ]);
+    expect(allClear(svc, ["journal"])).toBe(false);
+  });
+  it("keeps the api's own checks with an unknown status or no name, as Unknown, never dropped", () => {
+    const h = {
+      as_of: "2026-12-01T15:00:00Z",
+      status: "ok",
+      api: { status: "ok", contracts_sha256: "x", checks: [{ name: "db", status: "ok", code: null, observed_at: "2026-12-01T15:00:00Z" }, { name: "pager", status: "stale", code: "PAGE_LOST", observed_at: "2026-12-01T15:00:00Z" }, { status: "ok" }] },
+      services: [],
+    };
+    const api = parseHealth(h)!.api;
+    expect(api.checks).toEqual([
+      { name: "db", status: "ok", code: null, observed_at: "2026-12-01T15:00:00Z" },
+      { name: "pager", status: "unknown", code: "PAGE_LOST", observed_at: "2026-12-01T15:00:00Z" },
+      { name: "unnamed_check_1", status: "unknown", code: null, observed_at: "" },
+    ]);
+    expect(apiFailingCodes(api)).toEqual(["PAGE_LOST", "unnamed_check_1"]);
+    expect(apiShownStatus(api)).toBe("unknown");
+    expect(apiShownStatus({ status: "ok", checks: [{ status: "ok" as const }] })).toBe("ok");
+    expect(apiShownStatus({ status: "degraded", checks: [{ status: "unknown" as const }] })).toBe("unknown");
+  });
+  it("folds every app's checks into its badge and the overall word: never OK over a check that is not", () => {
+    const h = {
+      as_of: "2026-12-01T15:00:00Z",
+      status: "ok",
+      api: { status: "ok", contracts_sha256: "x", checks: [{ name: "db", status: "ok", code: null, observed_at: "2026-12-01T15:00:00Z" }] },
+      services: [
+        { service: "market-data", status: "ok", code: null, expected: true, age_s: 1, version: "0.1.0", checks: [{ name: "tape", status: "ok", code: null }] },
+        { service: "execution", status: "ok", code: null, expected: true, age_s: 1, version: "0.1.0", checks: [{ name: "journal", status: "ok", code: null }, { status: "ok" }] },
+      ],
+    };
+    const v = parseHealth(h)!;
+    expect(shownStatus(v.services[0]!)).toBe("ok");
+    expect(shownStatus(v.services[1]!)).toBe("unknown");
+    expect(failingCodes(v.services[1]!)).toEqual(["unnamed_check_1"]);
+    expect(overallShownStatus(v)).toBe("unknown");
+    expect(shownStatus({ status: "ok", checks: [{ status: "degraded" }] })).toBe("degraded");
+    expect(shownStatus({ status: "degraded", checks: [{ status: "down" }] })).toBe("down");
+    expect(shownStatus({ status: "down", checks: [{ status: "ok" }] })).toBe("down");
+    expect(overallShownStatus({ ...v, services: [v.services[0]!] })).toBe("ok");
+    expect(overallShownStatus({ ...v, services: [v.services[0]!], api: { status: "ok", checks: [{ status: "degraded" }] } })).toBe("degraded");
   });
 });

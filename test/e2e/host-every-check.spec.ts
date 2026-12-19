@@ -64,4 +64,31 @@ test.describe("Host: every check a service sends", () => {
     }
     await expect(page.getByTestId("check-execution-reconcile")).toContainText("OK");
   });
+
+  test("a check with no name and an api check with an unknown status are shown as Unknown, never OK", async ({ page, scenario }) => {
+    await scenario("unnamed_checks");
+    await page.goto("/host");
+    const unnamed = page.getByTestId("check-execution-unnamed_check_1");
+    await expect(unnamed.locator('[data-slot="badge"]')).toContainText("Unknown status");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "9 of 10 checks read OK");
+    await page.goto("/operations");
+    const api = page.getByTestId("app-api");
+    await expect(api.locator('[data-slot="badge"]').first()).toContainText("Unknown status");
+    await expect(api).toContainText("PAGE_LOST");
+    // The overall word folds in every app's checks: never OK while one of them is not.
+    const overall = page.locator("p", { hasText: "Overall:" });
+    await expect(overall.locator('[data-slot="badge"]')).not.toContainText("OK");
+    await expect(overall.locator('[data-slot="badge"]')).toContainText("Unknown status");
+    await expect(page.getByTestId("app-execution").locator('[data-slot="badge"]').first()).toContainText("Unknown status");
+    await expect(page.getByTestId("app-execution")).toContainText("unnamed_check_1");
+    // Home: Desk health and execution's own badge are not OK, and the reason line names the check.
+    await page.goto("/");
+    const desk = page.getByRole("region", { name: "Desk health" });
+    await expect(desk.locator('[data-slot="badge"]').first()).toContainText("Unknown status");
+    const execution = page.getByTestId("health-apps").locator("li", { hasText: "execution" });
+    await expect(execution.locator('[data-slot="badge"]')).toContainText("Unknown status");
+    const reasons = page.getByTestId("health-reasons");
+    await expect(reasons.locator("li", { hasText: "execution" })).toContainText("unnamed_check_1");
+    await expect(reasons.locator("li", { hasText: "api" }).first()).toContainText("PAGE_LOST");
+  });
 });

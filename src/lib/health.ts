@@ -23,6 +23,29 @@ export function apiFailingCodes(api: { status: HealthService["status"]; checks: 
   return failingCodes({ status: api.status, code: null, checks: api.checks });
 }
 
+type Shown = HealthCheck["status"];
+const RANK: Record<Shown, number> = { down: 3, unknown: 2, degraded: 1, ok: 0 };
+const worse = (a: Shown, b: Shown): Shown => (RANK[b] > RANK[a] ? b : a);
+
+/**
+ * An app's word as every badge shows it: the worst of its own status and each check it sent. A service or api that
+ * says ok while one of its checks is degraded, down or of a status the console cannot read (or has no name) is never
+ * shown OK (rule 7); the reason line names that check (`failingCodes`).
+ */
+export function shownStatus(x: { status: HealthService["status"]; checks?: { status: Shown }[] | undefined }): Shown {
+  return (x.checks ?? []).reduce<Shown>((w, c) => worse(w, c.status), x.status);
+}
+
+/** The api's word as a page shows it: `shownStatus` of the api and its own checks. */
+export function apiShownStatus(api: { status: HealthService["status"]; checks: { status: Shown }[] }): Shown {
+  return shownStatus(api);
+}
+
+/** The desk's overall word: the worst of the api's top-level status, the api as shown, and every app as shown. */
+export function overallShownStatus(h: { status: HealthService["status"]; api: { status: HealthService["status"]; checks: { status: Shown }[] }; services: { status: HealthService["status"]; checks?: { status: Shown }[] | undefined }[] }): Shown {
+  return h.services.reduce<Shown>((w, s) => worse(w, shownStatus(s)), worse(h.status, apiShownStatus(h.api)));
+}
+
 /**
  * One check of a service as a page draws it: what the service sent for it, that it sent nothing, or that what it last
  * sent is not known to hold. The api (quantdesk-api health.py) gives a service its heartbeat's own status, so a current

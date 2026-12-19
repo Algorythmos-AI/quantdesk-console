@@ -2,7 +2,7 @@ import { Age, NotReported, PageTitle, ReadFailed, Skipped, StatusBadge } from "@
 import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { apiFailingCodes, failingCodes } from "@/lib/health";
+import { apiFailingCodes, apiShownStatus, failingCodes, overallShownStatus, shownStatus } from "@/lib/health";
 import { readAudit, readHealth, readReadiness } from "@/lib/reads";
 import { nyTime } from "@/lib/ny";
 import { SOURCES } from "@/lib/sources";
@@ -40,15 +40,15 @@ export default async function OperationsPage() {
           <div className="mt-2"><ReadFailed what="Health" r={h} /></div>
         ) : (
           <>
-            <p className="mt-1 text-sm">Overall: <StatusBadge s={h.data.status} /></p>
+            <p className="mt-1 text-sm">Overall: <StatusBadge s={overallShownStatus(h.data)} /></p>
             {/* One tile per app: its state in word and icon first, then when it was last heard, its version and any failing check. */}
             <ul aria-label="Health per app and deploy versions" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <AppTile id="api" status={<StatusBadge s={h.data.api.status} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
+              <AppTile id="api" status={<StatusBadge s={apiShownStatus(h.data.api)} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
               {h.data.services.map((s) => (
                 <AppTile
                   key={s.service}
                   id={s.service}
-                  status={<StatusBadge s={s.status} />}
+                  status={<StatusBadge s={shownStatus(s)} />}
                   heard={s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}
                   version={s.version ?? "—"}
                   failing={s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || "—")}

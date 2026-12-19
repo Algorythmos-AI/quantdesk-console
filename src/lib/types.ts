@@ -94,7 +94,7 @@ export interface HealthService {
 export interface HealthView {
   as_of: string;
   status: Status;
-  api: { status: Status; contracts_sha256: string; checks: { name: string; status: Status; code: string | null; observed_at: string }[] };
+  api: { status: Status; contracts_sha256: string; checks: { name: string; status: CheckStatus; code: string | null; observed_at: string }[] };
   services: HealthService[];
 }
 
