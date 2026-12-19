@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -48,7 +48,7 @@ const STREAM_MARK = "e2e-stream-mark-7c1e";
 /** A whole snapshot document, as execution posts it and the api's stream carries it. */
 function snapshotDoc(over: Record<string, unknown> = {}): Record<string, unknown> {
   const now = Date.now();
-  return { schema: "quantdesk/snapshot@1", as_of: iso(now), account_ref: ACCOUNT, armed: true, arm_expires_at: iso(now + 3_600_000), kill_state: 0, engines: ENGINES.map((e) => engineState(e)), ...over };
+  return { schema: "quantdesk/snapshot@2", env: "live", as_of: iso(now), account_ref: ACCOUNT, armed: true, arm_expires_at: iso(now + 3_600_000), kill_state: 0, engines: ENGINES.map((e) => engineState(e)), ...over };
 }
 
 /**
@@ -136,6 +136,11 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** D-032: the owner's own paper account, as its snapshots and the control state name it. */
+const PAPER_ACCOUNT = "paper-main";
+const PAPER_SCENARIOS: ReadonlySet<Scenario> = new Set(["env_paper", "env_paper_late", "env_mismatch"]);
+const ENV_SCENARIOS: ReadonlySet<Scenario> = new Set([...PAPER_SCENARIOS, "env_v1"]);
+
 function view(): Fixtures {
   const f: Fixtures = structuredClone(fx);
   const now = Date.now();
@@ -143,10 +148,13 @@ function view(): Fixtures {
     const row = (v as { snapshots: Record<string, unknown>[] }).snapshots[0]!;
     // "aging": a snapshot three seconds short of its 30 s limit and not flagged stale, the same on every read, so
     // only the browser's own count can take it past the limit.
-    const age = scenario === "stale" ? 200 : scenario === "aging" ? 72 : 3;
+    const age = scenario === "stale" || scenario === "env_paper_late" ? 200 : scenario === "aging" ? 72 : 3;
     row.as_of = iso(now - age * 1000);
     row.age_s = age;
-    row.stale = scenario === "stale";
+    row.stale = scenario === "stale" || scenario === "env_paper_late";
+    // D-032: the api serves a snapshot@2's env beside the row and none for an old execution's @1.
+    if (PAPER_SCENARIOS.has(scenario)) Object.assign(row, { env: "paper", account_ref: PAPER_ACCOUNT });
+    if (scenario === "env_v1") delete row.env;
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
     // "zero_budget": every engine armed with an explicit budget of US$0, which the arm form and the schema accept.
@@ -276,6 +284,10 @@ function view(): Fixtures {
   // the whole document, and the pages draw the control state as unknown.
   // "huge_limits": every dollar limit at the largest figure the control schema allows.
   // "zero_caps": the arming record allows no position and no gross exposure (both valid), with positions still held.
+  // The env scenarios start disarmed, so the arm dialog can be walked through to its send.
+  if (ENV_SCENARIOS.has(scenario)) {
+    (f.control as { arms: unknown[] }).arms = [{ account_ref: PAPER_SCENARIOS.has(scenario) ? PAPER_ACCOUNT : ACCOUNT, armed: false, record: null, seq: null }];
+  }
   if (scenario === "zero_caps") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { max_positions: 0, max_gross_usd: 0 });
   if (scenario === "huge_limits") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { per_trade_max_loss_usd: 100_000_000, per_day_max_loss_usd: 100_000_000, per_week_max_loss_usd: 100_000_000, max_gross_usd: 100_000_000 });
   if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
@@ -303,7 +315,7 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
-  if (scenario === "options_trade" || scenario === "old_mark" || scenario === "overnight") {
+  if (scenario === "options_trade" || scenario === "old_mark" || scenario === "overnight" || scenario === "oto_stop_fill" || scenario === "refusal_codes") {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
     // "overnight": the same contract, entered two days ago, with more than a page of events since (below).
     const now2 = Date.now();
@@ -322,6 +334,15 @@ function view(): Fixtures {
       ev(4, { event: "fill", client_order_id: `${id}-e2`, broker_order_id: "b-oe", broker_status: "filled", qty_filled: 1, avg_price: 1.1 }),
       ev(5, { event: "protected", client_order_id: `${id}-p1`, broker_order_id: "b-ostop" }),
     ];
+    // Execution #47: the broker-made OTO stop leg filled. Its rows carry no client order id of ours, the leg's broker
+    // id, and the broker's order in raw (here with a mark the browser test looks for and must never find).
+    if (scenario === "oto_stop_fill") {
+      const raw = JSON.stringify({ id: "b-ostop", symbol: "SPY", status: "filled", filled_at: `${STREAM_MARK}-raw` });
+      add.push(ev(6, { event: "partial_fill", client_order_id: null, broker_order_id: "b-ostop", broker_status: "partially_filled", qty_filled: 1, avg_price: 0.8, raw }));
+      add.push(ev(7, { event: "fill", client_order_id: null, broker_order_id: "b-ostop", broker_status: "filled", qty_filled: 1, avg_price: 0.8, raw }));
+    }
+    // Core 0.4.0: a refusal with every code execution journalled; the second is a fault in the desk.
+    if (scenario === "refusal_codes") add[1] = ev(2, { event: "rejected", client_order_id: `${id}-e1`, reason_code: "DISARMED_LATCH", reason_codes: ["DISARMED_LATCH", "LATCH_UNREADABLE"] });
     f.orders.unshift(...add.reverse().map((event, i) => ({ id: 5000 - i, event })));
     if (scenario === "overnight") {
       // Newest first: three events of today, then 550 of yesterday, then the entry above. So the first page of 500
@@ -399,8 +420,10 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
     if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
     const arm = ctl.arms[0]!;
-    if (arm.armed) return send(res, 422, { error: "ARM_REFUSED", codes: ["ALREADY_ARMED"] });
-    const record = { schema: "quantdesk/control@1", type: "arm", env: "live", issued_at: iso(Date.now()), actor: "owner", ...doc };
+    // As the api does: an arming whose dialog showed another environment than api.json's is an audited refusal.
+    if (scenario === "env_mismatch") return send(res, 422, { error: "ARM_REFUSED", codes: ["ENV_MISMATCH"] });
+    if (arm.armed && !ENV_SCENARIOS.has(scenario)) return send(res, 422, { error: "ARM_REFUSED", codes: ["ALREADY_ARMED"] });
+    const record = { schema: "quantdesk/control@1", type: "arm", issued_at: iso(Date.now()), actor: "owner", ...doc, env: PAPER_SCENARIOS.has(scenario) ? "paper" : "live" };
     arm.armed = true;
     arm.record = record;
     return send(res, 200, { record, audit: entry() });
