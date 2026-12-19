@@ -5,7 +5,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, type Fixtures } from "../fixtures/data.ts";
+import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, todayMs, type Fixtures } from "../fixtures/data.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
 const port = Number(process.env.MOCK_API_PORT ?? 8100);
@@ -307,7 +307,7 @@ function view(): Fixtures {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
     // "overnight": the same contract, entered two days ago, with more than a page of events since (below).
     const now2 = Date.now();
-    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : now2 - 30 * 60_000;
+    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : todayMs(now2, 30 * 60_000);
     const id = intentId("options_clone", at, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
@@ -326,7 +326,7 @@ function view(): Fixtures {
     if (scenario === "overnight") {
       // Newest first: three events of today, then 550 of yesterday, then the entry above. So the first page of 500
       // reaches back before today and does not reach the entry fill; the second page does.
-      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", now2 - (i + 1) * 60_000, 30_000 - i, 0x78, {}) }));
+      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", todayMs(now2, (i + 1) * 60_000), 30_000 - i, 0x78, {}) }));
       const filler = Array.from({ length: 550 }, (_, i) => ({ id: -1, event: orderEvent("options_clone", now2 - 86_400_000 - i * 1000, 20_000 - i, 0x79, {}) }));
       f.orders.unshift(...late, ...filler);
       f.orders.forEach((o, i) => (o.id = f.orders.length - i));
