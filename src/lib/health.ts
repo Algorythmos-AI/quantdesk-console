@@ -11,7 +11,7 @@ export function failingCodes(s: Pick<HealthService, "status" | "code" | "checks"
     if (c && !out.includes(c)) out.push(c);
   };
   const checks = s.checks ?? [];
-  for (const want of ["down", "degraded"] as const) {
+  for (const want of ["down", "unknown", "degraded"] as const) {
     for (const c of checks) if (c.status === want) add(c.code ?? c.name);
   }
   if (s.status !== "ok") add(s.code);
@@ -49,8 +49,11 @@ export function serviceDoubt(svc: Pick<HealthService, "status" | "code">): strin
   return `${svc.status}, ${svc.code}`;
 }
 
+/** Worst first: a check name sent more than once reads as its worst entry, never the first (rule 7). */
+const WORST: Record<HealthCheck["status"], number> = { down: 3, unknown: 2, degraded: 1, ok: 0 };
+
 export function checkReading(svc: Pick<HealthService, "status" | "code" | "checks">, name: string): CheckReading {
-  const found = svc.checks?.find((x) => x.name === name);
+  const found = (svc.checks ?? []).filter((x) => x.name === name).reduce<HealthCheck | undefined>((w, x) => (w === undefined || WORST[x.status] > WORST[w.status] ? x : w), undefined);
   if (!found) return { kind: "missing" };
   const doubt = serviceDoubt(svc);
   if (doubt !== null) return { kind: "unknown", words: `Not known (service ${doubt})`, last: { status: found.status, code: found.code } };

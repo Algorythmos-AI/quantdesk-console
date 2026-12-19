@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import type { Freshness } from "@/lib/freshness";
 import { stampNow } from "@/lib/stamp";
 import type { Tone } from "@/lib/safety";
-import type { Status } from "@/lib/types";
+import type { CheckStatus, Status } from "@/lib/types";
 
 export { AccountsSkipped, NotReported, ReadFailed, Skipped } from "@/components/notices";
 
@@ -20,7 +20,9 @@ export function Age({ ageS }: { ageS: number | null }) {
 }
 
 export const statusTone = (s: Status): Tone => (s === "ok" ? "good" : s === "degraded" ? "warn" : "bad");
-export function StatusBadge({ s }: { s: Status }) {
+export function StatusBadge({ s }: { s: CheckStatus }) {
+  // A status that is not one of core's words is never drawn as OK: an icon and the words, like any unknown (rule 7).
+  if (s === "unknown") return <Badge tone="warn" unknown>Unknown status</Badge>;
   return <Badge tone={statusTone(s)}>{s === "ok" ? "OK" : s === "degraded" ? "Degraded" : "Down"}</Badge>;
 }
 

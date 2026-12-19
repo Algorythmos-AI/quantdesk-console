@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { allClear, apiFailingCodes, checksTally, failingCodes, unlistedChecks } from "@/lib/health";
+import { allClear, apiFailingCodes, checkReading, checksTally, failingCodes, unlistedChecks } from "@/lib/health";
+import { parseHealth } from "@/lib/reads";
 import type { HealthService } from "@/lib/types";
 
 const svc = (over: Partial<HealthService> = {}): HealthService => ({
@@ -78,5 +79,30 @@ describe("Host's count of checks: every check the heartbeat sends, not only the 
     expect(allClear(svc({ status: "degraded", code: null, checks: [ok("journal")] }), ["journal"])).toBe(false);
     expect(allClear(svc({ status: "ok", code: null, checks: [ok("journal")] }), ["journal"])).toBe(true);
     expect(allClear(svc({ status: "ok", code: null, checks: [ok("journal")] }), ["journal", "lease"])).toBe(false);
+  });
+});
+
+describe("audit follow-ups on Host's count (rule 7)", () => {
+  const ok = (name: string) => ({ name, status: "ok" as const, code: null });
+  it("keeps a check whose status is not a word the console knows, as Unknown status, never dropped", () => {
+    const h = {
+      as_of: "2026-12-01T15:00:00Z",
+      status: "degraded",
+      api: { status: "ok", contracts_sha256: "x", checks: [] },
+      services: [{ service: "execution", status: "degraded", code: null, expected: true, age_s: 1, version: "0.1.0", checks: [{ name: "journal", status: "ok", code: null }, { name: "pager", status: "stale", code: "PAGE_LOST" }] }],
+    };
+    const svc = parseHealth(h)!.services[0]!;
+    expect(svc.checks).toEqual([{ name: "journal", status: "ok", code: null }, { name: "pager", status: "unknown", code: "PAGE_LOST" }]);
+    expect(checksTally(svc, ["journal"])).toEqual({ ok: 1, unknown: 0, missing: 0, total: 2 });
+    expect(unlistedChecks(svc, ["journal"])).toEqual([{ name: "pager", reading: { kind: "sent", status: "unknown", code: "PAGE_LOST" } }]);
+    expect(failingCodes(svc)).toContain("PAGE_LOST");
+    expect(allClear(svc, ["journal"])).toBe(false);
+  });
+  it("reads the worst of a check name sent twice, not the first", () => {
+    const s = svc({ status: "degraded", code: "PAGE_LOST", checks: [ok("pager"), { name: "pager", status: "degraded", code: "PAGE_LOST" }, ok("journal")] });
+    expect(checkReading(s, "pager")).toEqual({ kind: "sent", status: "degraded", code: "PAGE_LOST" });
+    expect(checksTally(s, ["journal", "pager"])).toEqual({ ok: 1, unknown: 0, missing: 0, total: 2 });
+    const down = svc({ status: "down", code: "X", checks: [{ name: "pager", status: "degraded", code: "A" }, { name: "pager", status: "down", code: "B" }, { name: "pager", status: "unknown" as never, code: "C" }] });
+    expect(checkReading(down, "pager")).toEqual({ kind: "sent", status: "down", code: "B" });
   });
 });

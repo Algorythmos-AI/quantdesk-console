@@ -111,8 +111,9 @@ function ChecksSummary({ svc, spec }: { svc: HealthService; spec: (typeof WANTED
   const { ok, unknown, missing, total } = checksTally(svc, named);
   const clear = allClear(svc, named);
   const notes = [
-    // The service's own status is not ok though every check it sent reads OK: never drawn all green (rule 7).
-    svc.status !== "ok" && unknown === 0 && ok === total ? `${spec.service} says it is ${svc.status}${svc.code ? ` (${words(svc.code)})` : ""}, though every check it sent reads OK.` : null,
+    // The service's own status, whenever it is not ok and its heartbeat is current (a heartbeat that is not current has
+    // its own note below): never drawn all green (rule 7).
+    svc.status !== "ok" && serviceDoubt(svc) === null ? `${spec.service} says it is ${svc.status}${svc.code ? ` (${words(svc.code)})` : ""}${ok === total ? ", though every check it sent reads OK" : ""}.` : null,
     unknown > 0 ? `${unknown} not known: the service is ${serviceDoubt(svc)}.` : null,
     missing > 0 ? `${missing} not reported, so not known to be OK.` : null,
   ].filter((x): x is string => x !== null);

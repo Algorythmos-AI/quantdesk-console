@@ -24,7 +24,28 @@ test.describe("Host: every check a service sends", () => {
       expect(Number(okN)).toBeLessThan(Number(totalN));
       await expect(meter).toHaveAttribute("data-tone", "warn");
     }
+    // The service's own status is degraded, so it says so even though checks fail too.
+    await expect(page.getByTestId("checks-market-data")).toContainText("market-data says it is degraded");
     expect(await scan(page)).toEqual([]);
+  });
+
+  test("a check whose status is a word the console does not know reads Unknown status and counts against the service", async ({ page, scenario }) => {
+    await scenario("unknown_status_check");
+    await page.goto("/host");
+    const pager = page.getByTestId("check-execution-pager");
+    await expect(pager.locator('[data-slot="badge"]')).toContainText("Unknown status");
+    await expect(pager.locator('[data-slot="badge"] svg')).toHaveCount(1);
+    await expect(pager).toContainText("page lost");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "8 of 9 checks read OK");
+  });
+
+  test("a check name sent twice shows the worst of the two, not the first", async ({ page, scenario }) => {
+    await scenario("duplicate_check");
+    await page.goto("/host");
+    const pager = page.getByTestId("check-execution-pager");
+    await expect(pager).toHaveCount(1);
+    await expect(pager.locator('[data-slot="badge"]')).toContainText("Degraded");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "8 of 9 checks read OK");
   });
 
   test("a service that says it is degraded while every check reads ok is not drawn all green", async ({ page, scenario }) => {

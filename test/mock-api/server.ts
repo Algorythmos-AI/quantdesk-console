@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -248,6 +248,16 @@ function view(): Fixtures {
       Object.assign(md, { status: "degraded", code: "DATA_ROUTE_FORBIDDEN_403" });
       md.checks = [...md.checks, { name: "route_bars", status: "degraded", code: "DATA_ROUTE_FORBIDDEN_403" }];
     } else Object.assign(md, { status: "degraded", code: null });
+  }
+  if (scenario === "unknown_status_check" || scenario === "duplicate_check") {
+    // A check whose status is a word the console does not know (never dropped: "Unknown status"), and a check name
+    // sent twice in one heartbeat, ok first and failing second (the worst is shown, not the first).
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "degraded";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    Object.assign(ex, { status: "degraded", code: "PAGE_LOST" });
+    if (scenario === "unknown_status_check") ex.checks = ex.checks.map((c) => (c.name === "pager" ? { ...c, status: "stale", code: "PAGE_LOST" } : c));
+    else ex.checks = [...ex.checks, { name: "pager", status: "degraded", code: "PAGE_LOST" }];
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.
