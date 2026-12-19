@@ -23,6 +23,8 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
       { name: "budget", label: "REST rate budget" },
       { name: "calendar", label: "Calendar" },
       { name: "tape", label: "Tape recorder" },
+      // The tape's buffer reached half its bound: degraded TAPE_HEADROOM_LOW until it is back under a tenth (market-data #56).
+      { name: "tape_headroom", label: "Tape headroom" },
     ],
   },
   {
@@ -71,7 +73,8 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
                 <span className="text-muted-foreground text-xs">last said {found.last.status === "ok" ? "OK" : found.last.status}{found.last.code ? `, ${words(found.last.code)}` : ""}</span>
               </span>
             ) : (
-              <span className="text-muted-foreground text-xs">Not reported</span>
+              // Not sent (a heartbeat from before the check existed): an icon and the words, never OK (rule 7).
+              <Badge tone="neutral" unknown>Not reported</Badge>
             )}
           </li>
         );
