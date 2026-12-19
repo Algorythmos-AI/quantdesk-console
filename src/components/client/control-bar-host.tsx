@@ -7,7 +7,7 @@ import { ControlBar } from "./control-bar";
 import { controlBarShown } from "./control-outcome";
 import { NOT_CURRENT_AFTER_S, useAgeS, useOlderThan } from "./currency";
 
-type Lists = Required<Pick<ComponentProps<typeof ControlBar>, "accounts" | "engines" | "deliveries">>;
+type Lists = Required<Pick<ComponentProps<typeof ControlBar>, "accounts" | "engines" | "deliveries" | "envs">>;
 /** The lists, and the stamp of the server draw that last confirmed them (lib/stamp.ts); null before any read. */
 interface Held {
   lists: Lists;
@@ -21,7 +21,7 @@ interface Held {
 // The lists are replaced only when a draw completes, so while a read is pending or the refresh has stalled the bar
 // still shows the ones before. Each is kept with the stamp of the draw it came from: the bar counts their age from
 // it on the page's shared clock and says when they are older than a page may be (NOT_CURRENT_AFTER_S).
-const EMPTY: Held = { lists: { accounts: [], engines: [...KNOWN_ENGINES], deliveries: null }, stamp: null };
+const EMPTY: Held = { lists: { accounts: [], engines: [...KNOWN_ENGINES], deliveries: null, envs: {} }, stamp: null };
 let held: Held = EMPTY;
 let listsKey = JSON.stringify(EMPTY.lists);
 const listeners = new Set<() => void>();
@@ -43,7 +43,7 @@ export const controlListsNow = (): Held => held;
  */
 export function setControlLists(next: Lists, stamp: number): void {
   if (held.stamp !== null && stamp < held.stamp) return;
-  const key = JSON.stringify({ accounts: next.accounts, engines: next.engines, deliveries: next.deliveries });
+  const key = JSON.stringify({ accounts: next.accounts, engines: next.engines, deliveries: next.deliveries, envs: next.envs });
   if (key === listsKey && stamp === held.stamp) return;
   held = { lists: key === listsKey ? held.lists : (JSON.parse(key) as Lists), stamp };
   listsKey = key;
@@ -63,12 +63,12 @@ export function ControlBarHost() {
   const late = useOlderThan(h.stamp, NOT_CURRENT_AFTER_S);
   // While this bar is on the page it says the answers to the control calls, and the strip at the top does not.
   useEffect(() => controlBarShown(), []);
-  return <ControlBar accounts={h.lists.accounts} engines={h.lists.engines} deliveries={h.lists.deliveries} listsLate={late} listsAge={late && h.stamp !== null ? <ListsAge stamp={h.stamp} /> : null} />;
+  return <ControlBar accounts={h.lists.accounts} engines={h.lists.engines} deliveries={h.lists.deliveries} envs={h.lists.envs} listsLate={late} listsAge={late && h.stamp !== null ? <ListsAge stamp={h.stamp} /> : null} />;
 }
 
 /** Hands the lists of the latest read, with the stamp of its draw, to the control bar. Draws nothing. */
 export function ControlListsSync({ stamp, ...next }: Lists & { stamp: number }) {
-  const key = JSON.stringify({ accounts: next.accounts, engines: next.engines, deliveries: next.deliveries });
+  const key = JSON.stringify({ accounts: next.accounts, engines: next.engines, deliveries: next.deliveries, envs: next.envs });
   useEffect(() => {
     setControlLists(JSON.parse(key) as Lists, stamp);
   }, [key, stamp]);

@@ -32,6 +32,8 @@ async function open(page: Page, path: string): Promise<void> {
   await page.waitForFunction(() => document.title.trim().length > 0);
   // Every streamed pane has arrived: no pane still says it is being read.
   await expect(page.getByText(/: being read\./)).toHaveCount(0);
+  // The environment in the strip has its answer (D-032): a picture never catches it before the read.
+  await expect(page.locator('[data-testid="desk-env"][data-read="true"]')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
   // The console drew the page at the frozen instant, not at today's date: a run whose server clock was not frozen
   // would pass on the day its pictures were made and fail on every day after.
@@ -69,6 +71,27 @@ test.describe("Today when the desk is not all clear", () => {
       await scenario(name);
       await open(page, "/");
       await shot(page, `today-${name}`);
+    });
+  }
+});
+
+// D-032: the environment in the strip, and the arm dialog in each of its three states.
+test.describe("the environment", () => {
+  for (const name of ["env_paper", "env_v1"]) {
+    test(`strip ${name}`, async ({ page, scenario }) => {
+      await scenario(name);
+      await open(page, "/");
+      await shot(page, `today-${name.replace("_", "-")}`);
+    });
+  }
+  for (const [name, account] of [["default", "live-main"], ["env_paper", "paper-main"], ["env_v1", "live-main"]] as const) {
+    test(`arm dialog ${name}`, async ({ page, scenario }) => {
+      await scenario(name);
+      await open(page, "/live");
+      await page.getByRole("button", { name: "Arm…" }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.getByLabel("Account").selectOption(account);
+      await expect(dlg).toHaveScreenshot(`arm-dialog-${name.replace("_", "-")}.png`);
     });
   }
 });

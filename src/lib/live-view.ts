@@ -5,7 +5,7 @@ import type { AccountLabels, Fail, LiveOrder, OrdersAnswer, PositionView, Snapsh
 import { ladder } from "./now-state";
 import { intentDay } from "./ny";
 import { positionFacts } from "./options-day";
-import type { Counted, OrderEvent, SnapshotRow } from "./types";
+import { ownStopsOf, stopLegOf, type Counted, type OrderEvent, type SnapshotRow } from "./types";
 
 // What the server hands the browser's live layer (lib/live-store.ts) of one engine: today's order events and the
 // positions of its snapshot, as figures the panels draw. Worked out here, on the server, by the draw of a page and by
@@ -18,8 +18,9 @@ export type SnapshotRead = ApiResult<Counted<SnapshotRow>>;
 const failOf = (r: { reason: string; code: string | null }): Fail => ({ reason: r.reason, code: r.code });
 
 /** The fields of an order event the page draws from. */
-export function orderFacts(e: OrderEvent & { id: number }): LiveOrder {
-  return { id: e.id, event: e.event, seq: e.seq, intent_id: e.intent_id, engine: e.engine, client_order_id: e.client_order_id, qty_filled: e.qty_filled, avg_price: e.avg_price, reason_code: e.reason_code, ts: e.ts };
+export function orderFacts(e: OrderEvent & { id: number }, own: ReadonlySet<string>): LiveOrder {
+  // Codes and the stop-leg mark only when the event has them; never raw, the broker id or the broker's status.
+  return { id: e.id, event: e.event, seq: e.seq, intent_id: e.intent_id, engine: e.engine, client_order_id: e.client_order_id, qty_filled: e.qty_filled, avg_price: e.avg_price, reason_code: e.reason_code, ts: e.ts, ...(e.reason_codes ? { reason_codes: [...e.reason_codes] } : {}), ...(stopLegOf(e, own) ? { stop_leg: true } : {}) };
 }
 
 /** `startedAt`: the console's clock when the read was started; `stamp`: when its answer is drawn; `today`: the New York day. */
@@ -27,6 +28,7 @@ export function ordersAnswer(r: OrdersRead, startedAt: number, stamp: number, to
   const none = { rows: [], skipped: 0, older: false, read: 0, head: 0, lastTs: null, today, startedAt, stamp };
   if (!r.ok) return { ...none, fail: failOf(r) };
   const all = r.data.rows;
+  const own = ownStopsOf(all); // every row read, so a stop rested before today still names today's stop fill
   let head = 0;
   let lastTs: string | null = null;
   let oldestDay: string | null = null;
@@ -38,7 +40,7 @@ export function ordersAnswer(r: OrdersRead, startedAt: number, stamp: number, to
   }
   return {
     ...none,
-    rows: all.filter((e) => intentDay(e.intent_id) === today).map(orderFacts),
+    rows: all.filter((e) => intentDay(e.intent_id) === today).map((e) => orderFacts(e, own)),
     skipped: r.data.skipped,
     // Today's list is short of rows only when the read stopped at its cap before it reached an earlier day.
     older: r.data.older && (oldestDay === null || oldestDay >= today),

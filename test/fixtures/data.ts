@@ -221,7 +221,7 @@ export function buildFixtures(nowMs: number): Fixtures {
     audit_head: { seq: 1, hash: "a".repeat(64) },
   };
   const snapshots = Object.fromEntries(
-    ENGINES.map((e) => [e, { snapshots: [{ account_ref: ACCOUNT, engine: e, as_of: iso(nowMs - 3000), age_s: 3, stale: false, state: engineState(e), account: { gross_usd: 10.5, broker_position_count: 1 } }] }]),
+    ENGINES.map((e) => [e, { snapshots: [{ account_ref: ACCOUNT, engine: e, as_of: iso(nowMs - 3000), age_s: 3, stale: false, env: "live", state: engineState(e), account: { gross_usd: 10.5, broker_position_count: 1 } }] }]),
   );
   const audit = {
     head: { seq: 1, hash: "a".repeat(64) },

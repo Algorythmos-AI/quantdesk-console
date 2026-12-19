@@ -69,11 +69,22 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LATCH_UNREADABLE: "A latch file could not be read (fault, entries refused).",
 };
 
-/** Refusals that mean the desk itself is at fault, not a limit doing its job: drawn with the fault icon and word. */
-const FAULT_CODES: ReadonlySet<string> = new Set(["LATCH_UNREADABLE"]);
+/**
+ * The refusal codes that are a limit doing its job: the owner's arming, kills, budgets and loss latches, the broker's
+ * buying power, the entry windows and the quote checks. Exactly the explained refusals of research's registry
+ * (quantdesk-research 44cd3db, `explained_refusals`); copied, never read at run time. Every other code, one this
+ * console has never seen included, is a fault in the desk and is drawn with the fault icon and word (rule 7).
+ */
+export const LIMIT_CODES: ReadonlySet<string> = new Set([
+  "NOT_ARMED", "ARM_NOT_STARTED", "ARM_EXPIRED", "KILL_2", "KILL_3",
+  "SIZE_ZERO", "MAX_POSITIONS", "CONCENTRATION", "MARGIN_DEFICIT", "ALREADY_HELD",
+  "LATCH_DAY", "LATCH_WEEK", "LATCH_CORRELATED", "LATCH_STOP_SLIPPAGE", "LATCH_ENGINE", "DISARMED_LATCH",
+  "OUTSIDE_ENTRY_WINDOW", "EXPIRY_NO_OPENINGS", "QUOTE_CROSSED_OR_LOCKED", "SPREAD_TOO_WIDE", "PRICE_COLLAR",
+]); // prettier-ignore
 
+/** A refusal code that is not an explained limit, or no code at all, is a fault: never read as a limit on a guess. */
 export function isFault(code: string | null): boolean {
-  return code !== null && FAULT_CODES.has(code);
+  return code === null || !LIMIT_CODES.has(code);
 }
 
 export function refusalWords(code: string | null): string {
@@ -88,9 +99,23 @@ export interface Refusal {
   time: string;
   leg: Leg | null;
   code: string | null;
+  /** Every code of the refusal, in execution's order (core 0.4.0 `reason_codes`; `[reason_code]` for an @1 event). */
+  codes: string[];
+  /** Each code in words, joined: the first one's is first. */
   words: string;
-  /** A fault in the desk (e.g. LATCH_UNREADABLE), not a limit: shown with the fault icon and word. */
+  /** Any of its codes is not an explained limit (or it has none): a fault in the desk, shown with the fault icon and word. */
   fault: boolean;
+}
+
+/** The codes of a refusal: `reason_codes` when execution sent them, else `reason_code` alone; empty when neither. */
+export function codesOf(e: Pick<OrderFacts, "reason_code" | "reason_codes">): string[] {
+  if (Array.isArray(e.reason_codes) && e.reason_codes.length > 0) return [...e.reason_codes];
+  return e.reason_code ? [e.reason_code] : [];
+}
+
+/** The leg of an event: from its client id, or the protective stop for a fill of a broker-made OTO stop leg. */
+export function legOfEvent(e: Pick<OrderFacts, "client_order_id" | "stop_leg">): Leg | null {
+  return legOf(e.client_order_id) ?? (e.stop_leg === true ? "protect" : null);
 }
 
 export interface Funnel {
@@ -115,7 +140,18 @@ export function funnel(events: readonly OrderFacts[], day: string): Funnel {
     refusals: ev
       .filter((e) => e.event === "rejected")
       .sort((a, b) => a.seq - b.seq)
-      .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), code: e.reason_code, words: refusalWords(e.reason_code), fault: isFault(e.reason_code) })),
+      .map((e) => {
+        const codes = codesOf(e);
+        return {
+          id: `${e.intent_id}-${e.seq}`,
+          time: nyTime(e.ts),
+          leg: legOf(e.client_order_id),
+          code: codes[0] ?? null,
+          codes,
+          words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "),
+          fault: codes.length === 0 || codes.some(isFault),
+        };
+      }),
   };
 }
 
@@ -128,12 +164,15 @@ export interface FillRow {
   partial: boolean;
 }
 
-/** Today's fills, oldest first. A fill event carries the order's running quantity and average price. */
+/**
+ * Today's fills, oldest first. A fill event carries the order's running quantity and average price. A fill of a
+ * broker-made OTO stop leg (no client order id of ours) is the trade's stop fill: leg "protect".
+ */
 export function fillsToday(events: readonly OrderFacts[], day: string): FillRow[] {
   return todays(events, day)
     .filter((e) => e.event === "fill" || e.event === "partial_fill")
     .sort((a, b) => a.seq - b.seq)
-    .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), qty: e.qty_filled, price: e.avg_price, partial: e.event === "partial_fill" }));
+    .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOfEvent(e), qty: e.qty_filled, price: e.avg_price, partial: e.event === "partial_fill" }));
 }
 
 /** The expiry date inside an OCC code (`ROOT` + YYMMDD + C/P + strike), as YYYY-MM-DD, or null. */
