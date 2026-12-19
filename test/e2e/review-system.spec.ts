@@ -38,7 +38,7 @@ test.describe("review and system pages at a glance", () => {
   test("Host: each service's checks as a figure and meter; one not sent is not counted as OK", async ({ page }) => {
     await page.goto("/host");
     const md = page.getByTestId("checks-market-data").getByRole("meter", { name: "Checks that read OK" });
-    await expect(md).toHaveAttribute("aria-valuetext", /^\d of 7 checks read OK$/);
+    await expect(md).toHaveAttribute("aria-valuetext", /^\d of 8 checks read OK$/);
     const ex = page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" });
     await expect(ex).toHaveAttribute("aria-valuetext", /^\d of 6 checks read OK$/);
     const notSent = await page.locator('[data-testid^="check-execution-"]').filter({ hasText: "Not reported" }).count();

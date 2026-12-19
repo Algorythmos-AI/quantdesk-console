@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "calendar_stale";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -220,6 +220,18 @@ function view(): Fixtures {
     ex.checks = ex.checks.map((c) =>
       c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_NOT_COVERED" } : c.name === "calendar_fresh" ? { ...c, status: "degraded", code: "CALENDAR_STALE" } : c,
     );
+  }
+  if (scenario === "tape_headroom_low" || scenario === "no_tape_headroom") {
+    // quantdesk-market-data #56: the tape's buffer reached half its bound, so a current heartbeat sends `tape_headroom`
+    // degraded TAPE_HEADROOM_LOW; or a heartbeat from before #56, which does not send the check at all.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    const md = h.services.find((x) => x.service === "market-data")!;
+    if (scenario === "no_tape_headroom") md.checks = md.checks.filter((c) => c.name !== "tape_headroom");
+    else {
+      h.status = "degraded";
+      Object.assign(md, { status: "degraded", code: "TAPE_HEADROOM_LOW" });
+      md.checks = md.checks.map((c) => (c.name === "tape_headroom" ? { ...c, status: "degraded", code: "TAPE_HEADROOM_LOW" } : c));
+    }
   }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.
