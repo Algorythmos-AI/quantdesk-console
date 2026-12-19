@@ -11,7 +11,7 @@ test.describe("execution's calendar freshness", () => {
     await expect(t).toContainText("Calendar fetched today");
     await expect(t.locator('[data-slot="badge"]')).toHaveAttribute("data-tone", "good");
     await expect(t.locator('[data-slot="badge"] svg')).toHaveCount(1);
-    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "6 of 6 checks read OK");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "9 of 9 checks read OK");
   });
 
   test("Host: a stale calendar reads Degraded with its code beside the uncovered calendar, neither OK", async ({ page, scenario }) => {
@@ -23,7 +23,7 @@ test.describe("execution's calendar freshness", () => {
     await expect(fresh.locator('[data-slot="badge"] svg')).toHaveCount(1);
     await expect(fresh).toContainText("calendar stale");
     await expect(page.getByTestId("check-execution-calendar")).toContainText("calendar not covered");
-    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "4 of 6 checks read OK");
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "7 of 9 checks read OK");
     expect(await scan(page)).toEqual([]);
   });
 

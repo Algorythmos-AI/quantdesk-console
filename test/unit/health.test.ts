@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiFailingCodes, failingCodes } from "@/lib/health";
+import { allClear, apiFailingCodes, checksTally, failingCodes, unlistedChecks } from "@/lib/health";
 import type { HealthService } from "@/lib/types";
 
 const svc = (over: Partial<HealthService> = {}): HealthService => ({
@@ -54,5 +54,29 @@ describe("failing checks", () => {
     ];
     expect(apiFailingCodes({ status: "down", checks })).toEqual(["DB_AHEAD_OF_IMAGE", "JWKS_STALE"]);
     expect(apiFailingCodes({ status: "ok", checks: [checks[0]!] })).toEqual([]);
+  });
+});
+
+describe("Host's count of checks: every check the heartbeat sends, not only the ones Host names (rule 7)", () => {
+  const ok = (name: string) => ({ name, status: "ok" as const, code: null });
+  it("counts a failing check Host does not name, so a degraded service is never all OK", () => {
+    const s = svc({ service: "execution", status: "degraded", code: "PAGE_LOST", checks: [ok("journal"), ok("lease"), { name: "pager", status: "degraded", code: "PAGE_LOST" }] });
+    expect(checksTally(s, ["journal", "lease"])).toEqual({ ok: 2, unknown: 0, missing: 0, total: 3 });
+    expect(unlistedChecks(s, ["journal", "lease"])).toEqual([{ name: "pager", reading: { kind: "sent", status: "degraded", code: "PAGE_LOST" } }]);
+  });
+  it("counts an unnamed check that reads OK without drawing it, and a named one that is missing as not OK", () => {
+    const s = svc({ status: "ok", code: null, checks: [ok("journal"), ok("route_bars")] });
+    expect(checksTally(s, ["journal", "lease"])).toEqual({ ok: 2, unknown: 0, missing: 1, total: 3 });
+    expect(unlistedChecks(s, ["journal", "lease"])).toEqual([]);
+  });
+  it("draws every unnamed check of a heartbeat that is not current as not known", () => {
+    const s = svc({ status: "down", code: "STALE", checks: [ok("journal"), ok("pager")] });
+    expect(checksTally(s, ["journal"])).toEqual({ ok: 0, unknown: 2, missing: 0, total: 2 });
+    expect(unlistedChecks(s, ["journal"]).map((c) => c.reading.kind)).toEqual(["unknown"]);
+  });
+  it("never reads a service whose own status is not ok as all OK, even when every check it sent is ok", () => {
+    expect(allClear(svc({ status: "degraded", code: null, checks: [ok("journal")] }), ["journal"])).toBe(false);
+    expect(allClear(svc({ status: "ok", code: null, checks: [ok("journal")] }), ["journal"])).toBe(true);
+    expect(allClear(svc({ status: "ok", code: null, checks: [ok("journal")] }), ["journal", "lease"])).toBe(false);
   });
 });

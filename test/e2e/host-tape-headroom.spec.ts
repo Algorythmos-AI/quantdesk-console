@@ -14,7 +14,7 @@ test.describe("Host: market-data's tape headroom", () => {
     await expect(t.locator('[data-slot="badge"]')).toHaveAttribute("data-tone", "good");
     await expect(t.locator('[data-slot="badge"]')).toContainText("OK");
     await expect(t.locator('[data-slot="badge"] svg')).toHaveCount(1);
-    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "8 of 8 checks read OK");
+    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "9 of 9 checks read OK");
     expect(await scan(page)).toEqual([]);
   });
 
@@ -26,7 +26,7 @@ test.describe("Host: market-data's tape headroom", () => {
     await expect(t.locator('[data-slot="badge"]')).toContainText("Degraded");
     await expect(t.locator('[data-slot="badge"] svg')).toHaveCount(1);
     await expect(t).toContainText("tape headroom low");
-    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "7 of 8 checks read OK");
+    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "8 of 9 checks read OK");
     expect(await scan(page)).toEqual([]);
   });
 
@@ -38,7 +38,7 @@ test.describe("Host: market-data's tape headroom", () => {
     await expect(t.locator('[data-slot="badge"]')).toHaveText("Not reported");
     await expect(t.locator('[data-slot="badge"] svg')).toHaveCount(1);
     await expect(t.locator('[data-slot="badge"][data-tone="good"]')).toHaveCount(0);
-    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "7 of 8 checks read OK");
+    await expect(page.getByTestId(meter).getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", "8 of 9 checks read OK");
     await expect(page.getByTestId(meter)).toContainText("1 not reported, so not known to be OK.");
     expect(await scan(page)).toEqual([]);
   });

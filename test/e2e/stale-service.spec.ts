@@ -133,6 +133,6 @@ test.describe("a service that is not ok, and a room left from a late snapshot", 
     await page.goto("/host");
     await expect(page.getByTestId("doubt-execution")).toHaveCount(0);
     await expect(page.getByTestId("check-execution-journal")).toContainText("OK");
-    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", /^[1-9] of 6 checks read OK$/);
+    await expect(page.getByTestId("checks-execution").getByRole("meter", { name: "Checks that read OK" })).toHaveAttribute("aria-valuetext", /^[1-9] of 9 checks read OK$/);
   });
 });
