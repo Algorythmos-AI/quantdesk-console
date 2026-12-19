@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nyDayBefore } from "@/lib/ny";
+import { nyDayBefore, arrivalKind } from "@/lib/ny";
 
 describe("nyDayBefore: whole New York calendar days back, never 24-hour blocks", () => {
   it("counts back on the calendar across the spring clock change", () => {
@@ -15,5 +15,14 @@ describe("nyDayBefore: whole New York calendar days back, never 24-hour blocks",
     expect(nyDayBefore(Date.parse("2026-11-08T04:30:00Z"), 7)).toBe("2026-10-31");
     expect(nyDayBefore(Date.parse("2027-01-02T15:00:00Z"), 2)).toBe("2026-12-31");
     expect(nyDayBefore(Date.parse("2026-12-16T15:00:00Z"), 0)).toBe("2026-12-16");
+  });
+});
+
+describe("a last arrival is drawn by what it is (never a raw ISO instant)", () => {
+  it("draws an instant in New York time, keeps a session day a day, and says never for none", () => {
+    expect(arrivalKind("2026-12-19T04:59:12Z")).toBe("instant");
+    expect(arrivalKind("2026-12-18")).toBe("day");
+    expect(arrivalKind(null)).toBe("never");
+    expect(arrivalKind("")).toBe("never");
   });
 });
