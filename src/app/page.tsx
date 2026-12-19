@@ -14,7 +14,7 @@ import { usd } from "@/lib/format";
 import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
-import { apiFailingCodes, apiShownStatus, failingCodes } from "@/lib/health";
+import { apiFailingCodes, apiShownStatus, failingCodes, overallShownStatus, shownStatus } from "@/lib/health";
 import { protectionOf } from "@/lib/now-state";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
@@ -204,8 +204,11 @@ function EngineLine({ name, snap }: { name: string; snap: SnapshotRow | null }) 
   );
 }
 
+// The word on a reason line, by the app's status as shown (its own and its checks', the worst).
+const SHOWN_WORD = { down: "down", degraded: "degraded", unknown: "status unknown", ok: "a check is not OK" } as const;
+
 function DeskHealth({ d }: { d: Desk }) {
-  const notOk = d.health.ok ? d.health.data.services.filter((s) => s.status !== "ok") : [];
+  const notOk = d.health.ok ? d.health.data.services.filter((s) => shownStatus(s) !== "ok") : [];
   const apiBad = d.health.ok ? apiFailingCodes(d.health.data.api) : [];
   return (
     <Card aria-labelledby="health-h">
@@ -213,14 +216,14 @@ function DeskHealth({ d }: { d: Desk }) {
       {d.health.ok ? (
         <>
           <p className="mt-2 text-sm">
-            <StatusBadge s={d.health.data.status} /> <span className="text-muted-foreground">Worst of every app and the api&apos;s own checks. Detail on Operations.</span>
+            <StatusBadge s={overallShownStatus(d.health.data)} /> <span className="text-muted-foreground">Worst of every app and the api&apos;s own checks. Detail on Operations.</span>
           </p>
           {/* Every app on one line each, its own word beside its name: which part of the desk is unwell, at a glance. */}
           <ul aria-label="Each app" data-testid="health-apps" className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             {d.health.data.services.map((s) => (
               <li key={s.service} className="border-border bg-inset rounded-chip flex items-center justify-between gap-2 border py-1 pr-1 pl-2 text-xs">
                 <span className="truncate font-mono">{s.service}</span>
-                <StatusBadge s={s.status} />
+                <StatusBadge s={shownStatus(s)} />
               </li>
             ))}
           </ul>
@@ -228,7 +231,7 @@ function DeskHealth({ d }: { d: Desk }) {
             <ul className="mt-2 space-y-1 text-sm" data-testid="health-reasons">
               {apiBad.length > 0 ? (
                 <li key="api">
-                  <strong>api</strong>: {d.health.ok ? { down: "down", degraded: "degraded", unknown: "status unknown", ok: "a check is not OK" }[apiShownStatus(d.health.data.api)] : "degraded"} ({apiBad.join(", ")}).
+                  <strong>api</strong>: {d.health.ok ? SHOWN_WORD[apiShownStatus(d.health.data.api)] : "degraded"} ({apiBad.join(", ")}).
                 </li>
               ) : null}
               {notOk.map((s) => {
@@ -236,7 +239,7 @@ function DeskHealth({ d }: { d: Desk }) {
                 return (
                   <li key={s.service}>
                     <strong>{s.service}</strong>:{" "}
-                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{s.status === "down" ? "down" : "degraded"}{failingCodes(s).length ? ` (${failingCodes(s).join(", ")})` : ""}, last heard <Age ageS={s.age_s} />.</>}
+                    {s.code === "NEVER_REPORTED" ? "has never reported." : <>{SHOWN_WORD[shownStatus(s)]}{failingCodes(s).length ? ` (${failingCodes(s).join(", ")})` : ""}, last heard <Age ageS={s.age_s} />.</>}
                     {src && s.code === "NEVER_REPORTED" ? <span className="text-muted-foreground"> {sourceWords(src)}</span> : null}
                   </li>
                 );
