@@ -9,7 +9,7 @@ import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { nyStamp } from "@/lib/ny";
-import { ENV_UNKNOWN, type EnvView } from "@/lib/desk-env";
+import { envGate, type EnvView } from "@/lib/desk-env";
 import { envWords } from "@/lib/env";
 
 /**
@@ -69,9 +69,10 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const [budgets, setBudgets] = useState<Record<string, string>>({});
   // Read against the current list on every draw: an account that is no longer listed is no longer picked.
   const account = pickAccount(form.account, accounts);
-  // D-032: the picked account's environment, from its latest snapshot. Arming is offered only on a known, current one.
-  const envView: EnvView = account ? (envs[account] ?? ENV_UNKNOWN) : ENV_UNKNOWN;
-  const envBlocks = envView.env === "unknown" || envView.late;
+  // D-032: the picked account's environment, from its current snapshots, by the strip badge's own function. Arming is
+  // offered only on a current PAPER or LIVE: never unknown, never on a late snapshot, never on lists that are late.
+  const envView = envGate(account ? (envs[account] ?? null) : null, listsLate);
+  const envBlocks = !envView.armable;
 
   const open = (p: Pending) => {
     // Every kill and every clear opens on "every engine": where an earlier dialog was left is never carried over.
@@ -400,7 +401,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             {pending.kind === "arm" && account !== "" ? (
               envBlocks ? (
                 <p className="text-bad text-sm" data-testid="arm-env-unknown">
-                  {envWords(envView.env, envView.late && envView.env !== "unknown")}: {envView.env === "unknown" ? "no current snapshot of this account names its environment" : "the snapshot that names this account's environment is late"}, so arming is not offered. It opens when a current snapshot says paper or live. Every kill can be sent now.
+                  {envWords(envView.env, envView.late)}: {envView.env === "unknown" ? "no current snapshot of this account names its environment, or two of its snapshots disagree" : "the snapshot that names this account's environment, or this page's last draw, is late"}, so arming is not offered. It opens when a current snapshot says paper or live. Every kill can be sent now.
                 </p>
               ) : (
                 <p className="text-sm" data-testid="arm-env">

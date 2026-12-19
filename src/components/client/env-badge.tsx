@@ -2,7 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { CircleDollarSign, CircleHelp, FlaskConical, type LucideIcon } from "lucide-react";
-import type { EnvView } from "@/lib/desk-env";
+import { envGate, type EnvView } from "@/lib/desk-env";
 import { envWords, type Env } from "@/lib/env";
 import { cn } from "@/lib/utils";
 import { NOT_CURRENT_AFTER_S, useOlderThan } from "./currency";
@@ -46,8 +46,7 @@ export function EnvBadge({ read, stamp }: { read: Promise<EnvView | null>; stamp
     };
   }, [read, stamp]);
   const old = useOlderThan(h?.stamp ?? null, NOT_CURRENT_AFTER_S);
-  const env: Env = h?.view.env ?? "unknown";
-  const late = env !== "unknown" && (h!.view.late || old);
+  const { env, late } = envGate(h?.view ?? null, old);
   const { cls, Icon } = LOOK[env];
   return (
     <span data-testid="desk-env" data-env={env} data-late={late ? "true" : "false"} data-read={h === null ? "false" : "true"} className={cn("rounded-chip inline-flex min-h-8 items-center gap-1.5 border px-2.5 py-1 text-sm font-semibold", cls)}>

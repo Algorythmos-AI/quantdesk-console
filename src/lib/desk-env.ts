@@ -12,19 +12,46 @@ export interface EnvView {
 
 export const ENV_UNKNOWN: EnvView = { env: "unknown", late: false };
 
+type EnvRow = Pick<SnapshotRow, "account_ref" | "age_s" | "stale" | "env">;
+
 /**
- * Each account's environment from that account's latest snapshot row: the youngest over the engines' rows. An older
- * row (an engine no longer snapshotted, an @1 row from before execution sent @2) does not outvote it.
+ * Each account's environment from its current snapshot rows (one per engine): when they all name one environment it
+ * is that one; when two current rows of the account disagree (paper beside live, or beside an @1 row) it is unknown.
+ * A late row does not outvote a current one. With no current row, the youngest late row names it, marked late.
  */
-export function envByAccount(rows: readonly Pick<SnapshotRow, "account_ref" | "age_s" | "stale" | "env">[]): Record<string, EnvView> {
-  const latest: Record<string, Pick<SnapshotRow, "age_s" | "stale" | "env">> = {};
-  for (const r of rows) {
-    const held = latest[r.account_ref];
-    if (held === undefined || r.age_s < held.age_s) latest[r.account_ref] = r;
-  }
+export function envByAccount(rows: readonly EnvRow[]): Record<string, EnvView> {
+  const by: Record<string, EnvRow[]> = {};
+  for (const r of rows) (by[r.account_ref] ??= []).push(r);
   const out: Record<string, EnvView> = {};
-  for (const [a, r] of Object.entries(latest)) out[a] = r.env === "unknown" ? ENV_UNKNOWN : { env: r.env, late: r.stale };
+  for (const [a, rs] of Object.entries(by)) {
+    const current = rs.filter((r) => !r.stale);
+    if (current.length > 0) {
+      const envs = new Set(current.map((r) => r.env));
+      const env = envs.size === 1 ? current[0]!.env : "unknown";
+      out[a] = env === "unknown" ? ENV_UNKNOWN : { env, late: false };
+    } else {
+      const youngest = rs.reduce((x, r) => (r.age_s < x.age_s ? r : x));
+      out[a] = youngest.env === "unknown" ? ENV_UNKNOWN : { env: youngest.env, late: true };
+    }
+  }
   return out;
+}
+
+/** What the environment reads as, and whether arming may be offered on it. */
+export interface EnvGate extends EnvView {
+  /** Only a current PAPER or LIVE: never unknown, never late. */
+  armable: boolean;
+}
+
+/**
+ * The one decision the strip's badge and the arm form both draw from, so the two never disagree: `notCurrent` is the
+ * draw that brought the view being older than the console's limit (the badge's own timer; the arm form's late lists).
+ * Late when the snapshot is late or the draw no longer current; unknown stays unknown whatever its age.
+ */
+export function envGate(view: EnvView | null, notCurrent: boolean): EnvGate {
+  const env = view?.env ?? "unknown";
+  const late = env !== "unknown" && (view!.late || notCurrent);
+  return { env, late, armable: env !== "unknown" && !late };
 }
 
 /**

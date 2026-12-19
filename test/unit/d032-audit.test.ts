@@ -52,6 +52,6 @@ describe("arming is offered only on a current PAPER or LIVE, by the badge's own 
   it("the badge and the arm form both decide by envGate", () => {
     const src = (f: string) => readFileSync(join(__dirname, "../../src/components/client", f), "utf8");
     expect(src("env-badge.tsx")).toMatch(/envGate\(/);
-    expect(src("control-bar.tsx")).toMatch(/envGate\([^)]*listsLate\)/);
+    expect(src("control-bar.tsx")).toMatch(/envGate\(.*, listsLate\)/);
   });
 });

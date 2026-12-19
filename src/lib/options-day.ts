@@ -69,11 +69,22 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   LATCH_UNREADABLE: "A latch file could not be read (fault, entries refused).",
 };
 
-/** Refusals that mean the desk itself is at fault, not a limit doing its job: drawn with the fault icon and word. */
-const FAULT_CODES: ReadonlySet<string> = new Set(["LATCH_UNREADABLE"]);
+/**
+ * The refusal codes that are a limit doing its job: the owner's arming, kills, budgets and loss latches, the broker's
+ * buying power, the entry windows and the quote checks. Exactly the explained refusals of research's registry
+ * (quantdesk-research 44cd3db, `explained_refusals`); copied, never read at run time. Every other code, one this
+ * console has never seen included, is a fault in the desk and is drawn with the fault icon and word (rule 7).
+ */
+export const LIMIT_CODES: ReadonlySet<string> = new Set([
+  "NOT_ARMED", "ARM_NOT_STARTED", "ARM_EXPIRED", "KILL_2", "KILL_3",
+  "SIZE_ZERO", "MAX_POSITIONS", "CONCENTRATION", "MARGIN_DEFICIT", "ALREADY_HELD",
+  "LATCH_DAY", "LATCH_WEEK", "LATCH_CORRELATED", "LATCH_STOP_SLIPPAGE", "LATCH_ENGINE", "DISARMED_LATCH",
+  "OUTSIDE_ENTRY_WINDOW", "EXPIRY_NO_OPENINGS", "QUOTE_CROSSED_OR_LOCKED", "SPREAD_TOO_WIDE", "PRICE_COLLAR",
+]); // prettier-ignore
 
+/** A refusal code that is not an explained limit, or no code at all, is a fault: never read as a limit on a guess. */
 export function isFault(code: string | null): boolean {
-  return code !== null && FAULT_CODES.has(code);
+  return code === null || !LIMIT_CODES.has(code);
 }
 
 export function refusalWords(code: string | null): string {
@@ -92,7 +103,7 @@ export interface Refusal {
   codes: string[];
   /** Each code in words, joined: the first one's is first. */
   words: string;
-  /** Any of its codes is a fault in the desk (e.g. LATCH_UNREADABLE), not a limit: shown with the fault icon and word. */
+  /** Any of its codes is not an explained limit (or it has none): a fault in the desk, shown with the fault icon and word. */
   fault: boolean;
 }
 
@@ -138,7 +149,7 @@ export function funnel(events: readonly OrderFacts[], day: string): Funnel {
           code: codes[0] ?? null,
           codes,
           words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "),
-          fault: codes.some(isFault),
+          fault: codes.length === 0 || codes.some(isFault),
         };
       }),
   };

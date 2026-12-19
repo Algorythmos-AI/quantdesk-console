@@ -1,7 +1,7 @@
 import { CURSOR } from "./cursor";
 import { findDenied } from "./denylist";
 import { isAccountRef, isOrderEvent, isSnapshotDoc } from "./schemas";
-import { stopLegOf, type OrderEvent } from "./types";
+import { ownStopsOf, stopLegOf, type OrderEvent } from "./types";
 
 // What the browser gets of the api's event stream. The api's `/sse` carries whole order events and whole snapshot
 // documents. Of an order event the relay sends on the fields the page's panels draw from, so the page can put it in
@@ -131,15 +131,19 @@ function time(v: unknown): string | null {
  * What is sent on of each type of event, after its document has been checked: the fields the page reads, and no
  * other. A type that is not in this table is not sent on at all.
  */
-const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, now: number) => Record<string, unknown> | null }> = {
+const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, now: number, own: Set<string>) => Record<string, unknown> | null }> = {
   order: {
     fits: isOrderEvent,
     // The fields the page's panels draw from (lib/types.ts, OrderFacts), each checked by the contract: no broker id,
     // no broker status, no raw text, no account label. `seen` is this console's clock when it sent the event on.
-    keep: (d, now) => {
+    // `own`: the trades' stops this stream has named so far (a protected row seen before the stream opened is not in
+    // it, so that stop's fill is sent with no stop mark and drawn as unknown until the page reads it again).
+    keep: (d, now, own) => {
       const at = time(d.ts);
       if (at === null) return null;
-      const order = { event: d.event, seq: d.seq, intent_id: d.intent_id, engine: d.engine, client_order_id: d.client_order_id, qty_filled: d.qty_filled, avg_price: d.avg_price, reason_code: d.reason_code, ts: at, ...(Array.isArray(d.reason_codes) ? { reason_codes: [...(d.reason_codes as string[])] } : {}), ...(stopLegOf(d as unknown as OrderEvent) ? { stop_leg: true } : {}) };
+      const e = d as unknown as OrderEvent;
+      ownStopsOf([e], own);
+      const order = { event: d.event, seq: d.seq, intent_id: d.intent_id, engine: d.engine, client_order_id: d.client_order_id, qty_filled: d.qty_filled, avg_price: d.avg_price, reason_code: d.reason_code, ts: at, ...(Array.isArray(d.reason_codes) ? { reason_codes: [...(d.reason_codes as string[])] } : {}), ...(stopLegOf(e, own) ? { stop_leg: true } : {}) };
       return { at, engine: d.engine, seen: now, order };
     },
   },
@@ -155,7 +159,7 @@ const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, no
 
 
 /** One event of the api's, as the browser gets it: a frame built here from checked values, or the reason it is dropped. */
-export function trimEvent(raw: { id: string | null; event: string | null; data: string }, now: number = Date.now()): { ok: true; frame: string } | { ok: false; why: DropReason } {
+export function trimEvent(raw: { id: string | null; event: string | null; data: string }, now: number = Date.now(), own: Set<string> = new Set()): { ok: true; frame: string } | { ok: false; why: DropReason } {
   // The type sent on is this table's own key, found by comparing: the api's text for it is never written out.
   const type = Object.keys(FORWARD).find((k) => k === raw.event);
   const rule = type === undefined ? undefined : FORWARD[type];
@@ -173,7 +177,7 @@ export function trimEvent(raw: { id: string | null; event: string | null; data: 
   if (findDenied(d).length > 0) return { ok: false, why: "denied" };
   if (typeof d.account_ref === "string" && !isAccountRef(d.account_ref)) return { ok: false, why: "account_ref" };
   if (!rule.fits(d) || !isAccountRef(d.account_ref)) return { ok: false, why: "invalid" };
-  const kept = rule.keep(d, now);
+  const kept = rule.keep(d, now, own);
   if (kept === null) return { ok: false, why: "invalid" };
   // The cursor is written from its two numbers and the type from this file's own table.
   const id = `o${BigInt(cur[1]!).toString()};s${BigInt(cur[2]!).toString()}`;
@@ -232,6 +236,7 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const counts = noDrops();
+  const own = new Set<string>(); // the trades' stops named so far on this stream (lib/types.ts ownStopsOf)
   let ended = false;
   let gapAt = -Infinity;
   /** A drop not yet told: the cursor of the last one. */
@@ -300,7 +305,7 @@ export function relayStream(upstream: ReadableStream<Uint8Array>, onDrop?: (coun
               await reader.cancel().catch(() => undefined);
               return;
             }
-            const r = trimEvent(item, now());
+            const r = trimEvent(item, now(), own);
             if (r.ok) {
               const g = heldGap();
               controller.enqueue(encoder.encode(`${g ?? ""}${r.frame}`));
