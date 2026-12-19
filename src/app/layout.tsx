@@ -47,7 +47,9 @@ async function envRead(): Promise<EnvView | null> {
     const control = await readControlState();
     const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
     const reads = await Promise.all(engines.map((e) => readSnapshot(e)));
-    return deskEnv(envByAccount(reads.flatMap((r) => (r.ok ? r.data.rows : []))));
+    // The accounts the control state names: an account it no longer names (the one before a move) is not the desk's.
+    const accounts = control.ok ? [...new Set(control.data.arms.map((a) => a.account_ref))] : null;
+    return deskEnv(envByAccount(reads.flatMap((r) => (r.ok ? r.data.rows : []))), accounts);
   } catch {
     return null;
   }

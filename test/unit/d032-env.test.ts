@@ -31,11 +31,19 @@ describe("the desk's environment from its account's snapshots (D-032)", () => {
     expect(deskEnv(envByAccount([row("paper-main", "paper", 9), row("paper-main", "paper", 3)]))).toEqual({ env: "paper", late: false });
     expect(deskEnv(envByAccount([row("paper-main", "paper", 200, true)]))).toEqual({ env: "paper", late: true });
   });
-  it("is unknown with no row, an @1 row, or rows that name two environments", () => {
+  it("is unknown with no row, an @1 latest row, or accounts that name two environments", () => {
     expect(deskEnv(envByAccount([]))).toEqual({ env: "unknown", late: false });
     expect(deskEnv(envByAccount([row("live-main", "unknown")]))).toEqual({ env: "unknown", late: false });
-    expect(deskEnv(envByAccount([row("live-main", "live"), row("live-main", "paper")]))).toEqual({ env: "unknown", late: false });
     expect(deskEnv(envByAccount([row("live-main", "live"), row("paper-main", "paper")]))).toEqual({ env: "unknown", late: false });
+    expect(deskEnv(envByAccount([row("live-main", "live")]), ["paper-main"])).toEqual({ env: "unknown", late: false });
+  });
+  it("an older row of the same account does not outvote its latest (an @1 row of an engine no longer snapshotted)", () => {
+    expect(deskEnv(envByAccount([row("paper-main", "unknown", 900, true), row("paper-main", "paper", 3)]))).toEqual({ env: "paper", late: false });
+    expect(envByAccount([row("live-main", "live", 9), row("live-main", "paper", 3)])["live-main"]).toEqual({ env: "paper", late: false });
+  });
+  it("after a move from live to paper, the old account's stale rows are not the desk's", () => {
+    const rows = [row("live-main", "live", 3000, true), row("paper-main", "paper", 3)];
+    expect(deskEnv(envByAccount(rows), ["paper-main"])).toEqual({ env: "paper", late: false });
   });
   it("the api's ENV_MISMATCH is a refusal with its audit line", () => {
     const o = describeOutcome("arm", 422, { error: "ARM_REFUSED", codes: ["ENV_MISMATCH"] });

@@ -19,6 +19,10 @@ deployed console, and no test or script does either except against the local moc
 1. **Real money, no dummies.** Nothing that ships may contain a fixture mode, a demo switch, a seeded data path or a dry-run flag.
    The seeded desk lives only under `test/` (`test/fixtures`, `test/mock-api`), and `pnpm doubles` fails the build on any shipped
    file or folder named `*fake*`, `*stub*`, `*shadow*`, `*sim*`, or a test folder, in `src/` and in the built app.
+   No setting, flag or default selects an environment. The owner's account policy may name `env: paper` for the one
+   paper account he opened for QuantDesk (D-032); core derives from it only the trading hosts, the key-pair file names
+   and the account-prefix direction, and no code in the order path branches on it (the page prefix, the api's
+   `ENV_MISMATCH` check and the console's label may).
 2. **Keys are the owner's.** The console key is a file under `/run/secrets` (`QD_SECRETS_DIR` may name another folder in tests: a path,
    never a value). No `.env` loading, no secret in an environment variable, no key in a log, a page or a test file (tests make a random one per run).
 3. **Reads only through `src/lib/api.ts`.** One typed client signs every GET. Pages are server components and are all dynamic: read the

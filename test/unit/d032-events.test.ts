@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { orderFacts } from "@/lib/live-view";
 import { fillsToday, funnel } from "@/lib/options-day";
+import { progressView } from "@/lib/progress-strip";
 import { isOrderEvent, isSnapshotDoc } from "@/lib/schemas";
 import { trimEvent } from "@/lib/stream-relay";
 import type { OrderEvent } from "@/lib/types";
@@ -68,5 +69,11 @@ describe("core 0.4.0 order events (execution #47)", () => {
     expect(isSnapshotDoc({ schema: "quantdesk/snapshot@2", ...base })).toBe(false);
     expect(isSnapshotDoc({ schema: "quantdesk/snapshot@1", env: "paper", ...base })).toBe(false);
     expect(isSnapshotDoc({ schema: "quantdesk/snapshot@2", env: "Paper", ...base })).toBe(false);
+  });
+
+  it("a session whose stop leg filled is still clean: the stop fill is not an unprotected entry, not a rejection", () => {
+    const protectedRow = ev({ seq: 4, event: "protected", client_order_id: `${id}-p1`, broker_order_id: "b-stop" });
+    const v = progressView([entry, protectedRow, stop] as unknown as OrderEvent[], 1);
+    expect(v.marks.map((m) => m.reasons)).toEqual([[]]);
   });
 });

@@ -48,8 +48,9 @@ test.describe("the environment on every page and in the arm dialog", () => {
     const review = page.getByTestId("arm-review");
     await expect(review).toContainText("You are arming PAPER trading on paper-main");
     await expect(review).toContainText("Treat every figure as real money.");
-    await dlg.getByLabel(/step-up code/).fill("000000");
+    await dlg.getByLabel(/step-up code/).fill("246810");
     await dlg.getByRole("button", { name: "Arm with these limits" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Armed and audited");
     const posts = (await mockLog()).filter((l) => l.path === "/control/arm");
     expect(JSON.parse(posts.at(-1)!.body).env).toBe("paper");
   });
@@ -78,7 +79,8 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await dlg.getByLabel("Most gross exposure (US$)").fill("100");
     await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
-    await dlg.getByLabel(/step-up code/).fill("000000");
+    // A valid code: the api checks the step-up before anything else, so ENV_MISMATCH is the answer to a proven owner.
+    await dlg.getByLabel(/step-up code/).fill("246810");
     await dlg.getByRole("button", { name: "Arm with these limits" }).click();
     const result = page.getByTestId("control-result");
     await expect(result).toContainText("ENV_MISMATCH");
