@@ -39,7 +39,15 @@ describe("the desk's environment from its account's snapshots (D-032)", () => {
   });
   it("an older row of the same account does not outvote its latest (an @1 row of an engine no longer snapshotted)", () => {
     expect(deskEnv(envByAccount([row("paper-main", "unknown", 900, true), row("paper-main", "paper", 3)]))).toEqual({ env: "paper", late: false });
-    expect(envByAccount([row("live-main", "live", 9), row("live-main", "paper", 3)])["live-main"]).toEqual({ env: "paper", late: false });
+    // a stale row of another environment does not outvote a current one either
+    expect(envByAccount([row("live-main", "live", 900, true), row("live-main", "paper", 3)])["live-main"]).toEqual({ env: "paper", late: false });
+  });
+  it("two current rows of one account that name different environments are unknown (D-032 audit)", () => {
+    expect(envByAccount([row("live-main", "live", 9), row("live-main", "paper", 3)])["live-main"]).toEqual({ env: "unknown", late: false });
+    expect(envByAccount([row("paper-main", "unknown", 9), row("paper-main", "paper", 3)])["paper-main"]).toEqual({ env: "unknown", late: false });
+    expect(envByAccount([row("paper-main", "paper", 9), row("paper-main", "paper", 3)])["paper-main"]).toEqual({ env: "paper", late: false });
+    // with no current row, the youngest stale one names it, late
+    expect(envByAccount([row("paper-main", "live", 900, true), row("paper-main", "paper", 300, true)])["paper-main"]).toEqual({ env: "paper", late: true });
   });
   it("after a move from live to paper, the old account's stale rows are not the desk's", () => {
     const rows = [row("live-main", "live", 3000, true), row("paper-main", "paper", 3)];

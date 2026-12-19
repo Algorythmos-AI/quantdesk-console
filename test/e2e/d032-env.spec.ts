@@ -31,6 +31,23 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await expect(page.getByTestId("desk-env")).toContainText("PAPER, late");
   });
 
+  test("arming is not offered once the lists are late, though the snapshot is current, and the dialog says PAPER, late", async ({ page, scenario }) => {
+    await page.clock.install();
+    await scenario("env_paper");
+    await page.goto("/live");
+    await expect(page.getByTestId("desk-env")).toContainText("PAPER");
+    await page.route(/_rsc=/, () => undefined); // the redraws never answer
+    await page.clock.runFor(45_000);
+    await expect(page.getByTestId("lists-late")).toContainText("These lists are late");
+    await expect(page.getByTestId("desk-env")).toContainText("PAPER, late");
+    const dlg = page.getByRole("dialog");
+    await page.getByRole("button", { name: "Arm…" }).click();
+    await dlg.getByLabel("Account").selectOption("paper-main");
+    await expect(dlg.getByTestId("arm-env-unknown")).toContainText("PAPER, late");
+    await expect(dlg.getByTestId("arm-env-unknown")).toContainText("arming is not offered");
+    await expect(dlg.getByTestId("arm-env")).toHaveCount(0);
+  });
+
   test("the arm review on paper names PAPER and the request carries env paper", async ({ page, scenario }) => {
     await scenario("env_paper");
     await page.goto("/live");
