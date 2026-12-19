@@ -73,9 +73,12 @@ export interface DecisionsView {
 
 /** `GET /health` */
 export type Status = "ok" | "degraded" | "down";
+/** A service check's status: one of core's three words, or "unknown" for any other value the heartbeat sent (rule 7:
+ * kept and counted as not OK, never dropped). */
+export type CheckStatus = Status | "unknown";
 export interface HealthCheck {
   name: string;
-  status: Status;
+  status: CheckStatus;
   code: string | null;
 }
 export interface HealthService {
@@ -91,7 +94,7 @@ export interface HealthService {
 export interface HealthView {
   as_of: string;
   status: Status;
-  api: { status: Status; contracts_sha256: string; checks: { name: string; status: Status; code: string | null; observed_at: string }[] };
+  api: { status: Status; contracts_sha256: string; checks: { name: string; status: CheckStatus; code: string | null; observed_at: string }[] };
   services: HealthService[];
 }
 

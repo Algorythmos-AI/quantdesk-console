@@ -5,7 +5,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, type Fixtures } from "../fixtures/data.ts";
+import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, todayMs, type Fixtures } from "../fixtures/data.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
 const port = Number(process.env.MOCK_API_PORT ?? 8100);
@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -209,6 +209,69 @@ function view(): Fixtures {
     Object.assign(ex, { status: "down", code: "UNKNOWN_POSITION" });
     ex.checks = ex.checks.map((c) => (c.name === "reconcile" ? { ...c, status: "down", code: "UNKNOWN_POSITION" } : c));
   }
+  if (scenario === "calendar_stale") {
+    // quantdesk-execution #45: today's calendar fetch failed and yesterday's is kept (calendar_fresh, CALENDAR_STALE),
+    // and the kept one does not cover today either (calendar, CALENDAR_NOT_COVERED). The api's summary code names only
+    // the first; both checks are in the heartbeat and both must be named.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "degraded";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    Object.assign(ex, { status: "degraded", code: "CALENDAR_NOT_COVERED" });
+    ex.checks = ex.checks.map((c) =>
+      c.name === "calendar" ? { ...c, status: "degraded", code: "CALENDAR_NOT_COVERED" } : c.name === "calendar_fresh" ? { ...c, status: "degraded", code: "CALENDAR_STALE" } : c,
+    );
+  }
+  if (scenario === "tape_headroom_low" || scenario === "no_tape_headroom") {
+    // quantdesk-market-data #56: the tape's buffer reached half its bound, so a current heartbeat sends `tape_headroom`
+    // degraded TAPE_HEADROOM_LOW; or a heartbeat from before #56, which does not send the check at all.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    const md = h.services.find((x) => x.service === "market-data")!;
+    if (scenario === "no_tape_headroom") md.checks = md.checks.filter((c) => c.name !== "tape_headroom");
+    else {
+      h.status = "degraded";
+      Object.assign(md, { status: "degraded", code: "TAPE_HEADROOM_LOW" });
+      md.checks = md.checks.map((c) => (c.name === "tape_headroom" ? { ...c, status: "degraded", code: "TAPE_HEADROOM_LOW" } : c));
+    }
+  }
+  if (scenario === "unlisted_failing" || scenario === "status_only_degraded") {
+    // Host named only some checks, so a failing one it did not name was invisible and the meter read "8 of 8" in
+    // green: execution's pager (PAGE_LOST, entries off; now named) and market-data's route_* (a data route answering
+    // 403, sent only while it lasts, so never named: it shows by its own name).
+    // "status_only_degraded": a service that says it is degraded while every check it sent reads ok.
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "degraded";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    const md = h.services.find((x) => x.service === "market-data")!;
+    if (scenario === "unlisted_failing") {
+      Object.assign(ex, { status: "degraded", code: "PAGE_LOST" });
+      ex.checks = ex.checks.map((c) => (c.name === "pager" ? { ...c, status: "degraded", code: "PAGE_LOST" } : c));
+      Object.assign(md, { status: "degraded", code: "DATA_ROUTE_FORBIDDEN_403" });
+      md.checks = [...md.checks, { name: "route_bars", status: "degraded", code: "DATA_ROUTE_FORBIDDEN_403" }];
+    } else Object.assign(md, { status: "degraded", code: null });
+  }
+  if (scenario === "unknown_status_check" || scenario === "duplicate_check") {
+    // A check whose status is a word the console does not know (never dropped: "Unknown status"), and a check name
+    // sent twice in one heartbeat, ok first and failing second (the worst is shown, not the first).
+    const h = f.health as { status: string; services: { service: string; checks: { name: string; status: string; code: string | null }[] }[] & Record<string, unknown>[] };
+    h.status = "degraded";
+    const ex = h.services.find((x) => x.service === "execution")!;
+    Object.assign(ex, { status: "degraded", code: "PAGE_LOST" });
+    if (scenario === "unknown_status_check") ex.checks = ex.checks.map((c) => (c.name === "pager" ? { ...c, status: "stale", code: "PAGE_LOST" } : c));
+    else ex.checks = [...ex.checks, { name: "pager", status: "degraded", code: "PAGE_LOST" }];
+  }
+  if (scenario === "no_events_today") {
+    // Older sessions only, none today (each morning before the first intent): the empty state says when the last
+    // order event arrived. Deterministic: not tied to the minute after New York midnight.
+    const now = Date.now();
+    f.orders = (f.orders as { id: number; event: { ts: string } }[]).filter((o) => Date.parse(o.event.ts) < now - 6 * 3_600_000);
+  }
+  if (scenario === "unnamed_checks") {
+    // A heartbeat check entry with no name, and an api check whose status is a word the console does not know: both
+    // are kept as Unknown status (never dropped, never OK).
+    const h = f.health as { api: { checks: Record<string, unknown>[] }; services: { service: string; checks: Record<string, unknown>[] }[] };
+    h.services.find((x) => x.service === "execution")!.checks.push({ status: "ok", code: null });
+    h.api.checks.push({ name: "pager", status: "stale", code: "PAGE_LOST", observed_at: new Date().toISOString() });
+  }
   // "bad_budget": an arming record whose budgets list holds something that is not a budget. The control read refuses
   // the whole document, and the pages draw the control state as unknown.
   // "huge_limits": every dollar limit at the largest figure the control schema allows.
@@ -244,7 +307,7 @@ function view(): Fixtures {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.
     // "overnight": the same contract, entered two days ago, with more than a page of events since (below).
     const now2 = Date.now();
-    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : now2 - 30 * 60_000;
+    const at = scenario === "overnight" ? now2 - 2 * 86_400_000 : todayMs(now2, 30 * 60_000);
     const id = intentId("options_clone", at, 0x77);
     const occ = `SPY${nyDay8(now2).slice(2)}C00600000`;
     const st = (f.snapshots.options_clone as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state;
@@ -263,7 +326,7 @@ function view(): Fixtures {
     if (scenario === "overnight") {
       // Newest first: three events of today, then 550 of yesterday, then the entry above. So the first page of 500
       // reaches back before today and does not reach the entry fill; the second page does.
-      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", now2 - (i + 1) * 60_000, 30_000 - i, 0x78, {}) }));
+      const late = [0, 1, 2].map((i) => ({ id: -1, event: orderEvent("options_clone", todayMs(now2, (i + 1) * 60_000), 30_000 - i, 0x78, {}) }));
       const filler = Array.from({ length: 550 }, (_, i) => ({ id: -1, event: orderEvent("options_clone", now2 - 86_400_000 - i * 1000, 20_000 - i, 0x79, {}) }));
       f.orders.unshift(...late, ...filler);
       f.orders.forEach((o, i) => (o.id = f.orders.length - i));

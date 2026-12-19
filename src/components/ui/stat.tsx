@@ -52,6 +52,7 @@ export function Stat({ label, value, sub, meter, size = "md", className, testId 
               aria-valuemax={meter.max}
               aria-valuenow={now}
               aria-valuetext={meter.text}
+              data-tone={meter.tone ?? "neutral"}
               className="bg-muted h-1.5 overflow-hidden rounded-full"
             >
               <div className={cn("h-full rounded-full", BAR[meter.tone ?? "neutral"])} style={{ width: `${meterPercent(meter.value!, min, meter.max)}%` }} />

@@ -252,23 +252,39 @@ export async function pageOrders(
 export const readOrdersAll = (engine: string, opts: { since?: string; signal?: AbortSignal } = {}) =>
   pageOrders((beforeId) => (opts.signal?.aborted ? Promise.resolve({ ok: false as const, reason: "unavailable" as const, status: null, code: null }) : readOrders(engine, ORDER_PAGE, beforeId, opts.signal)), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
 
+/**
+ * Every check entry a body sent, none dropped (rule 7). A status that is not a word core defines reads "unknown"; an
+ * entry with no name (or not an object) is kept as "unnamed check N" with status "unknown", so it counts as not OK.
+ */
+function parseChecks(list: unknown[]): HealthCheck[] {
+  let unnamed = 0;
+  return list.map((c) => {
+    if (!isObj(c) || !isStr(c.name) || c.name === "") {
+      unnamed += 1;
+      return { name: `unnamed_check_${unnamed}`, status: "unknown" as const, code: isObj(c) && isStr(c.code) ? c.code : null };
+    }
+    return { name: c.name, status: (STATUSES.includes(c.status as string) ? c.status : "unknown") as HealthCheck["status"], code: isStr(c.code) ? c.code : null };
+  });
+}
+
 export function parseHealth(b: unknown): HealthView | null {
   if (!isObj(b) || !isStr(b.as_of) || !STATUSES.includes(b.status as string) || !isObj(b.api) || !Array.isArray(b.services)) return null;
   const api = b.api;
   if (!isStr(api.contracts_sha256) || !Array.isArray(api.checks) || !STATUSES.includes(api.status as string)) return null;
-  const apiChecks = api.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string));
+  const apiRaw: unknown[] = api.checks;
+  const apiChecks = parseChecks(apiRaw).map((c, i) => {
+    const raw = apiRaw[i];
+    return { ...c, observed_at: isObj(raw) && isStr(raw.observed_at) ? raw.observed_at : "" };
+  });
   const services: HealthView["services"] = [];
   for (const s of b.services) {
     if (!isObj(s) || !isStr(s.service) || !STATUSES.includes(s.status as string)) return null;
     // An age below zero is not an age, and the whole read is refused: "no age sent" is a different statement.
     if (isNum(s.age_s) && s.age_s < 0) return null;
-    // A check that does not fit is left out, never read: a service with a bad entry still draws, without it.
-    const checks = Array.isArray(s.checks)
-      ? s.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string)).map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))
-      : undefined;
+    const checks = Array.isArray(s.checks) ? parseChecks(s.checks) : undefined;
     services.push({
       service: s.service,
-      status: s.status as HealthCheck["status"],
+      status: s.status as HealthView["status"],
       code: isStr(s.code) ? s.code : null,
       expected: s.expected === true,
       age_s: isNum(s.age_s) ? s.age_s : null,
@@ -280,7 +296,7 @@ export function parseHealth(b: unknown): HealthView | null {
   return {
     as_of: b.as_of,
     status: b.status as HealthView["status"],
-    api: { status: api.status as HealthView["status"], contracts_sha256: api.contracts_sha256, checks: apiChecks.map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null, observed_at: isStr(c.observed_at) ? c.observed_at : "" })) },
+    api: { status: api.status as HealthView["status"], contracts_sha256: api.contracts_sha256, checks: apiChecks },
     services,
   };
 }

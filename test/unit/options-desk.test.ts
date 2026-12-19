@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import committed from "@/data/readiness.json";
 import { MAX_ASK_USD, MAX_ENTRY_USD } from "@/lib/capital";
-import { duration, fillsToday, funnel, legOf, occExpiry, positionFacts, refusalWords } from "@/lib/options-day";
+import { duration, fillsToday, funnel, isFault, legOf, occExpiry, positionFacts, refusalWords } from "@/lib/options-day";
 import { COMMITTED_READINESS, parseReadiness, summarise } from "@/lib/readiness";
 import type { EngineState, OrderEvent } from "@/lib/types";
 import { engineState, intentId, orderEvent } from "../fixtures/data";
@@ -41,6 +41,24 @@ describe("options day: legs, funnel, refusals, fills", () => {
     expect(refusalWords("SOMETHING_NEW")).toContain("something new");
     expect(refusalWords("LATCH_DAY_LOSS")).toContain("day loss");
     expect(refusalWords(null)).toBe("No reason code was given.");
+  });
+  it("words LATCH_UNREADABLE (execution #48) as a fault, never as a dollar latch that was on", () => {
+    const w = refusalWords("LATCH_UNREADABLE");
+    expect(w).not.toMatch(/dollar latch was on/i);
+    expect(w).toMatch(/could not be read/i);
+    expect(w).toMatch(/fault/i);
+    expect(isFault("LATCH_UNREADABLE")).toBe(true);
+    expect(isFault("LATCH_DAY_LOSS")).toBe(false);
+    expect(isFault(null)).toBe(false);
+    const id = intentId("options_clone", NOW, 7);
+    const f = funnel([ev({ seq: 1, event: "intent_received", client_order_id: null }), ev({ seq: 2, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_UNREADABLE" }), ev({ seq: 3, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_DAY_LOSS" })], DAY);
+    expect(f.refusals.map((r) => r.fault)).toEqual([true, false]);
+  });
+  it("words CALENDAR_STALE (execution #45: no arming on a calendar not fetched today) in a plain sentence", () => {
+    const w = refusalWords("CALENDAR_STALE");
+    expect(w).not.toContain("no plain sentence");
+    expect(w).toMatch(/calendar/i);
+    expect(w).toMatch(/today/i);
   });
   it("finds the expiry in an OCC code", () => {
     expect(occExpiry("SPY261207C00600000")).toBe("2026-12-07");
