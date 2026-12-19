@@ -240,6 +240,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
                   <span className="flex flex-wrap items-center gap-2">
                     <time className="text-muted-foreground font-mono text-xs tabular-nums">{x.time}</time>
                     <Badge tone="bad">Refused{x.leg ? `, ${x.leg}` : ""}</Badge>
+                    {x.fault ? <span data-testid="refusal-fault"><Badge tone="warn">Fault</Badge></span> : null}
                     {x.code ? <code className="text-xs">{x.code}</code> : null}
                   </span>
                   {/* The reason in a few words; how it was worked out is behind Explain. */}

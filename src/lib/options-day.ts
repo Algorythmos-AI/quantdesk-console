@@ -65,7 +65,16 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   CONCENTRATION: "Too much of the gross limit in one name.",
   STOP_NOT_RAISED: "The stop was already at or above the asked level, so it stands.",
   DNE_REFUSED: "The broker refused the do-not-exercise instruction.",
+  // Execution #48: a latch file it could not read. A fault in the desk, not a loss limit reached (that is LATCH_<name>).
+  LATCH_UNREADABLE: "A latch file could not be read (fault, entries refused).",
 };
+
+/** Refusals that mean the desk itself is at fault, not a limit doing its job: drawn with the fault icon and word. */
+const FAULT_CODES: ReadonlySet<string> = new Set(["LATCH_UNREADABLE"]);
+
+export function isFault(code: string | null): boolean {
+  return code !== null && FAULT_CODES.has(code);
+}
 
 export function refusalWords(code: string | null): string {
   if (!code) return "No reason code was given.";
@@ -80,6 +89,8 @@ export interface Refusal {
   leg: Leg | null;
   code: string | null;
   words: string;
+  /** A fault in the desk (e.g. LATCH_UNREADABLE), not a limit: shown with the fault icon and word. */
+  fault: boolean;
 }
 
 export interface Funnel {
@@ -104,7 +115,7 @@ export function funnel(events: readonly OrderFacts[], day: string): Funnel {
     refusals: ev
       .filter((e) => e.event === "rejected")
       .sort((a, b) => a.seq - b.seq)
-      .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), code: e.reason_code, words: refusalWords(e.reason_code) })),
+      .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), code: e.reason_code, words: refusalWords(e.reason_code), fault: isFault(e.reason_code) })),
   };
 }
 
