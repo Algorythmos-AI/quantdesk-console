@@ -123,7 +123,8 @@ test.describe("reports and operations", () => {
     await expect(page.getByTestId("api-ready")).toContainText("Ready");
     await page.goto("/host");
     await expect(page.getByTestId("check-market-data-entitlement")).toContainText("OK");
-    await expect(page.getByTestId("check-execution-reconcile")).toHaveCount(0);
+    // Reconcile is one of execution's checks: Host names it, so a failing one is never invisible (rule 7).
+    await expect(page.getByTestId("check-execution-reconcile")).toContainText("OK");
   });
 });
 

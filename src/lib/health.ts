@@ -11,7 +11,7 @@ export function failingCodes(s: Pick<HealthService, "status" | "code" | "checks"
     if (c && !out.includes(c)) out.push(c);
   };
   const checks = s.checks ?? [];
-  for (const want of ["down", "degraded"] as const) {
+  for (const want of ["down", "unknown", "degraded"] as const) {
     for (const c of checks) if (c.status === want) add(c.code ?? c.name);
   }
   if (s.status !== "ok") add(s.code);
@@ -49,8 +49,11 @@ export function serviceDoubt(svc: Pick<HealthService, "status" | "code">): strin
   return `${svc.status}, ${svc.code}`;
 }
 
+/** Worst first: a check name sent more than once reads as its worst entry, never the first (rule 7). */
+const WORST: Record<HealthCheck["status"], number> = { down: 3, unknown: 2, degraded: 1, ok: 0 };
+
 export function checkReading(svc: Pick<HealthService, "status" | "code" | "checks">, name: string): CheckReading {
-  const found = svc.checks?.find((x) => x.name === name);
+  const found = (svc.checks ?? []).filter((x) => x.name === name).reduce<HealthCheck | undefined>((w, x) => (w === undefined || WORST[x.status] > WORST[w.status] ? x : w), undefined);
   if (!found) return { kind: "missing" };
   const doubt = serviceDoubt(svc);
   if (doubt !== null) return { kind: "unknown", words: `Not known (service ${doubt})`, last: { status: found.status, code: found.code } };
@@ -58,15 +61,41 @@ export function checkReading(svc: Pick<HealthService, "status" | "code" | "check
 }
 
 /**
- * How many of the wanted checks read OK, how many are not known because the api holds no current heartbeat, and how
- * many the service did not send. Only a check of a current heartbeat counts as OK.
+ * Every check Host counts for a service: the ones it names, in its order, then every other check the heartbeat sent,
+ * in the order sent. A check Host has no line for is still a check of the service (rule 7): a failing one must count
+ * against it and be seen, or the count reads "8 of 8" while the service is degraded.
  */
-export function checksTally(svc: Pick<HealthService, "status" | "code" | "checks">, names: readonly string[]): { ok: number; unknown: number; missing: number; total: number } {
-  const readings = names.map((n) => checkReading(svc, n));
+function counted(svc: Pick<HealthService, "checks">, named: readonly string[]): string[] {
+  const out = [...named];
+  for (const c of svc.checks ?? []) if (!out.includes(c.name)) out.push(c.name);
+  return out;
+}
+
+/**
+ * How many of a service's checks read OK, how many are not known because the api holds no current heartbeat, and how
+ * many named ones the service did not send. Every check the heartbeat sent is counted, named or not. Only a check of a
+ * current heartbeat counts as OK.
+ */
+export function checksTally(svc: Pick<HealthService, "status" | "code" | "checks">, named: readonly string[]): { ok: number; unknown: number; missing: number; total: number } {
+  const readings = counted(svc, named).map((n) => checkReading(svc, n));
   return {
     ok: readings.filter((r) => r.kind === "sent" && r.status === "ok").length,
     unknown: readings.filter((r) => r.kind === "unknown").length,
     missing: readings.filter((r) => r.kind === "missing").length,
-    total: names.length,
+    total: readings.length,
   };
+}
+
+/** The checks a heartbeat sent that Host has no line for and that do not read OK: each is drawn by its own name. */
+export function unlistedChecks(svc: Pick<HealthService, "status" | "code" | "checks">, named: readonly string[]): { name: string; reading: CheckReading }[] {
+  return counted(svc, named)
+    .slice(named.length)
+    .map((name) => ({ name, reading: checkReading(svc, name) }))
+    .filter(({ reading }) => !(reading.kind === "sent" && reading.status === "ok"));
+}
+
+/** All clear only when every counted check reads OK and the service's own status is ok: never green on a guess. */
+export function allClear(svc: Pick<HealthService, "status" | "code" | "checks">, named: readonly string[]): boolean {
+  const t = checksTally(svc, named);
+  return svc.status === "ok" && t.ok === t.total;
 }

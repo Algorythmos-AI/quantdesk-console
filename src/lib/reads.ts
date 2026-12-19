@@ -262,13 +262,16 @@ export function parseHealth(b: unknown): HealthView | null {
     if (!isObj(s) || !isStr(s.service) || !STATUSES.includes(s.status as string)) return null;
     // An age below zero is not an age, and the whole read is refused: "no age sent" is a different statement.
     if (isNum(s.age_s) && s.age_s < 0) return null;
-    // A check that does not fit is left out, never read: a service with a bad entry still draws, without it.
+    // A check with a name is always kept: one whose status is not a word core defines reads "unknown" and counts as
+    // not OK (rule 7), so a failing check is never dropped from the count. An entry with no name cannot be drawn.
     const checks = Array.isArray(s.checks)
-      ? s.checks.filter((c): c is Obj => isObj(c) && isStr(c.name) && STATUSES.includes(c.status as string)).map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))
+      ? s.checks
+          .filter((c): c is Obj => isObj(c) && isStr(c.name))
+          .map((c) => ({ name: c.name as string, status: (STATUSES.includes(c.status as string) ? c.status : "unknown") as HealthCheck["status"], code: isStr(c.code) ? c.code : null }))
       : undefined;
     services.push({
       service: s.service,
-      status: s.status as HealthCheck["status"],
+      status: s.status as HealthView["status"],
       code: isStr(s.code) ? s.code : null,
       expected: s.expected === true,
       age_s: isNum(s.age_s) ? s.age_s : null,
@@ -280,7 +283,7 @@ export function parseHealth(b: unknown): HealthView | null {
   return {
     as_of: b.as_of,
     status: b.status as HealthView["status"],
-    api: { status: api.status as HealthView["status"], contracts_sha256: api.contracts_sha256, checks: apiChecks.map((c) => ({ name: c.name as string, status: c.status as HealthCheck["status"], code: isStr(c.code) ? c.code : null, observed_at: isStr(c.observed_at) ? c.observed_at : "" })) },
+    api: { status: api.status as HealthView["status"], contracts_sha256: api.contracts_sha256, checks: apiChecks.map((c) => ({ name: c.name as string, status: c.status as HealthView["status"], code: isStr(c.code) ? c.code : null, observed_at: isStr(c.observed_at) ? c.observed_at : "" })) },
     services,
   };
 }
