@@ -1,7 +1,7 @@
 import type { Delivery, EngineState } from "@/gen/snapshot";
 import type { MarketCalendar as Calendar } from "@/gen/calendar";
 import type { OrderEvent } from "@/gen/order_event";
-import type { Env } from "./schemas";
+import type { Env } from "./env";
 
 export type { Calendar, Delivery, EngineState, OrderEvent };
 

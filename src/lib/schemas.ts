@@ -37,28 +37,9 @@ export const isEngineState = (v: unknown): v is EngineState => engineStateCheck(
  */
 export const isSnapshotDoc = (v: unknown): v is DeskSnapshot | DeskSnapshotV1 => snapshotCheck(v) === true || snapshotV1Check(v) === true;
 
-/** The account's environment as a snapshot names it (D-032); "unknown" when it names none or a word that is not one. */
-export type Env = "live" | "paper" | "unknown";
-
-/**
- * The environment a snapshot (or the api's row of one) names: exactly `live` or `paper`, its top-level `env`. A
- * snapshot@1, one with no env, another word, another case or not an object is "unknown", never live (rule 7).
- */
-export function snapshotEnv(v: unknown): Env {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return "unknown";
-  const env = (v as { env?: unknown }).env;
-  return env === "live" || env === "paper" ? env : "unknown";
-}
-
-/**
- * The environment in words, as the banner and the arm dialog say it: `PAPER`, `LIVE` or "Environment unknown". A late
- * snapshot says so beside its word; an unknown one is unknown whatever its age.
- */
-export function envWords(env: Env, late: boolean): string {
-  if (env === "unknown") return "Environment unknown";
-  const word = env === "paper" ? "PAPER" : "LIVE";
-  return late ? `${word}, late` : word;
-}
+// The environment helpers are in env.ts, which imports nothing: the browser's components use them, and this file
+// (ajv and every contract) is for the server only. Re-exported here for the server's reads.
+export { envWords, snapshotEnv, type Env } from "./env";
 /** A delivery as the snapshot carries it: an id, never a symbol. */
 export const isDelivery = (v: unknown): v is Delivery => deliveryCheck(v) === true;
 /**

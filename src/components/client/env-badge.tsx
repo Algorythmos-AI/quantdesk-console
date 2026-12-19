@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { CircleDollarSign, CircleHelp, FlaskConical, type LucideIcon } from "lucide-react";
 import type { EnvView } from "@/lib/desk-env";
-import { envWords, type Env } from "@/lib/schemas";
+import { envWords, type Env } from "@/lib/env";
 import { cn } from "@/lib/utils";
 import { NOT_CURRENT_AFTER_S, useOlderThan } from "./currency";
 

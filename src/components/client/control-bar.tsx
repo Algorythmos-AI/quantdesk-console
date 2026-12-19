@@ -10,7 +10,7 @@ import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { nyStamp } from "@/lib/ny";
 import { ENV_UNKNOWN, type EnvView } from "@/lib/desk-env";
-import { envWords } from "@/lib/schemas";
+import { envWords } from "@/lib/env";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries

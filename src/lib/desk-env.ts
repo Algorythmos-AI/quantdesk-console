@@ -1,4 +1,4 @@
-import type { Env } from "./schemas";
+import type { Env } from "./env";
 import type { SnapshotRow } from "./types";
 
 // D-032: which environment the desk's account is in, from the snapshots alone (snapshot@2's `env`), never from a
