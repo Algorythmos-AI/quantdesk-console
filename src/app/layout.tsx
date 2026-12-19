@@ -1,11 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { DeskBanner } from "@/components/client/desk-banner";
+import { deskEnv, envByAccount, type EnvView } from "@/lib/desk-env";
+import { KNOWN_ENGINES } from "@/lib/engines";
 import { LiveLink } from "@/components/client/live-link";
 import { NavTabs } from "@/components/client/nav-tabs";
 import { deskStateOf, type DeskStateRead } from "@/lib/desk-state";
 import { marketPlan, type MarketPlan } from "@/lib/market-phase";
-import { readCalendarAhead, readControlState } from "@/lib/reads";
+import { readCalendarAhead, readControlState, readSnapshot } from "@/lib/reads";
 import { stampNow } from "@/lib/stamp";
 import { mono, sans } from "./fonts";
 import "./globals.css";
@@ -36,6 +38,22 @@ async function deskRead(stamp: number): Promise<DeskStateRead | null> {
 }
 
 /**
+ * The account's environment for the strip (D-032), from the engines' latest snapshots: the same reads the pages make,
+ * asked once per draw (lib/reads.ts). Never rejects: a failed read is null, which the strip says as "Environment
+ * unknown", never live.
+ */
+async function envRead(): Promise<EnvView | null> {
+  try {
+    const control = await readControlState();
+    const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
+    const reads = await Promise.all(engines.map((e) => readSnapshot(e)));
+    return deskEnv(envByAccount(reads.flatMap((r) => (r.ok ? r.data.rows : []))));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The market phase of this draw, from the session calendar, worked out against the draw's own time (`stamp`, the
  * console's clock) so the browser counts on from the same moment as every other age on the page. Null when the
  * calendar cannot be read: the strip says the market hours are not known. Never rejects.
@@ -58,6 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const stamp = stampNow();
   const desk = deskRead(stamp);
   const market = marketRead(stamp);
+  const env = envRead();
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body className="min-h-screen">
@@ -73,7 +92,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <NavTabs />
           </div>
         </header>
-        <DeskBanner read={desk} market={market} stamp={stamp} />
+        <DeskBanner read={desk} market={market} env={env} stamp={stamp} />
         <main id="main" className="mx-auto max-w-6xl space-y-4 px-4 py-4">
           {children}
         </main>

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { describeOutcome } from "@/lib/control-form";
+import { deskEnv, envByAccount } from "@/lib/desk-env";
 import { envWords, snapshotEnv } from "@/lib/schemas";
 
 // D-032: the environment comes only from the snapshot's `env` (quantdesk/snapshot@2), never from a setting. A snapshot
@@ -20,5 +22,25 @@ describe("the snapshot's environment (D-032)", () => {
     expect(envWords("unknown", false)).toBe("Environment unknown");
     expect(envWords("paper", true)).toBe("PAPER, late");
     expect(envWords("unknown", true)).toBe("Environment unknown");
+  });
+});
+
+describe("the desk's environment from its account's snapshots (D-032)", () => {
+  const row = (account_ref: string, env: "live" | "paper" | "unknown", age_s = 3, stale = false) => ({ account_ref, env, age_s, stale });
+  it("is the account's latest row's, late when that row is stale", () => {
+    expect(deskEnv(envByAccount([row("paper-main", "paper", 9), row("paper-main", "paper", 3)]))).toEqual({ env: "paper", late: false });
+    expect(deskEnv(envByAccount([row("paper-main", "paper", 200, true)]))).toEqual({ env: "paper", late: true });
+  });
+  it("is unknown with no row, an @1 row, or rows that name two environments", () => {
+    expect(deskEnv(envByAccount([]))).toEqual({ env: "unknown", late: false });
+    expect(deskEnv(envByAccount([row("live-main", "unknown")]))).toEqual({ env: "unknown", late: false });
+    expect(deskEnv(envByAccount([row("live-main", "live"), row("live-main", "paper")]))).toEqual({ env: "unknown", late: false });
+    expect(deskEnv(envByAccount([row("live-main", "live"), row("paper-main", "paper")]))).toEqual({ env: "unknown", late: false });
+  });
+  it("the api's ENV_MISMATCH is a refusal with its audit line", () => {
+    const o = describeOutcome("arm", 422, { error: "ARM_REFUSED", codes: ["ENV_MISMATCH"] });
+    expect(o).toMatchObject({ tone: "bad", headline: "Refused" });
+    expect(o.detail).toContain("ENV_MISMATCH");
+    expect(o.detail).toMatch(/audit log \(arm_refused\)/);
   });
 });

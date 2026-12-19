@@ -9,6 +9,8 @@ import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { nyStamp } from "@/lib/ny";
+import { ENV_UNKNOWN, type EnvView } from "@/lib/desk-env";
+import { envWords } from "@/lib/schemas";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -42,6 +44,8 @@ export interface ControlBarProps {
   listsLate?: boolean;
   /** How long ago that was, in words that keep counting. */
   listsAge?: React.ReactNode;
+  /** Each account's environment from its latest snapshot (D-032); an account not in it is unknown. */
+  envs?: Record<string, EnvView>;
 }
 
 type Pending =
@@ -53,7 +57,7 @@ type Pending =
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 
-export function ControlBar({ accounts, engines, deliveries = null, listsLate = false, listsAge = null }: ControlBarProps) {
+export function ControlBar({ accounts, engines, deliveries = null, listsLate = false, listsAge = null, envs = {} }: ControlBarProps) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -65,6 +69,9 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const [budgets, setBudgets] = useState<Record<string, string>>({});
   // Read against the current list on every draw: an account that is no longer listed is no longer picked.
   const account = pickAccount(form.account, accounts);
+  // D-032: the picked account's environment, from its latest snapshot. Arming is offered only on a known, current one.
+  const envView: EnvView = account ? (envs[account] ?? ENV_UNKNOWN) : ENV_UNKNOWN;
+  const envBlocks = envView.env === "unknown" || envView.late;
 
   const open = (p: Pending) => {
     // Every kill and every clear opens on "every engine": where an earlier dialog was left is never carried over.
@@ -93,6 +100,8 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
   const armBody = (startMs: number) => ({
     account_ref: account,
+    // What this dialog showed: the api refuses an arming whose env is not its own (ENV_MISMATCH).
+    env: envView.env,
     budgets: engines.filter((e) => (budgets[e] ?? "") !== "").map((e) => ({ engine: e, usd: num(budgets[e] ?? "") })),
     per_trade_max_loss_usd: num(form.trade),
     per_day_max_loss_usd: num(form.day),
@@ -114,6 +123,8 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     // Never a call naming no account, and never a close picked from a list that is late or no longer holds it: asked
     // again here, against the lists as they are now.
     if (refusalOf(pending) !== null) return;
+    // Never an arming on an environment that is not known and current now (D-032).
+    if (pending.kind === "arm" && envBlocks) return;
     const key = keyOf(pending);
     // At once, not at the next draw: this same call is on its way already. A kill is held back by nothing else.
     const scoped = pending.kind === "kill" || pending.kind === "kill_clear";
@@ -283,7 +294,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             onSubmit={(e) => {
               e.preventDefault();
               if (pending.kind === "arm" && !review) {
-                if (armProblems().length === 0) {
+                if (armProblems().length === 0 && !envBlocks) {
                   setReviewedAt(sentNow());
                   setReview(true);
                 }
@@ -386,6 +397,17 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 ) : null}
               </label>
             ) : null}
+            {pending.kind === "arm" && account !== "" ? (
+              envBlocks ? (
+                <p className="text-bad text-sm" data-testid="arm-env-unknown">
+                  {envWords(envView.env, envView.late && envView.env !== "unknown")}: {envView.env === "unknown" ? "no current snapshot of this account names its environment" : "the snapshot that names this account's environment is late"}, so arming is not offered. It opens when a current snapshot says paper or live. Every kill can be sent now.
+                </p>
+              ) : (
+                <p className="text-sm" data-testid="arm-env">
+                  Environment of {account}: <strong>{envWords(envView.env, false)}</strong>
+                </p>
+              )
+            ) : null}
             {pending.kind === "arm" && !review ? (
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">Dollar limits (no defaults: type each one)</legend>
@@ -424,7 +446,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null}>
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null || (pending.kind === "arm" && envBlocks)}>
                 {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>
@@ -437,6 +459,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
 
 interface ArmBody {
   account_ref: string;
+  env: "live" | "paper" | "unknown";
   budgets: { engine: string; usd: number }[];
   per_trade_max_loss_usd: number;
   per_day_max_loss_usd: number;
@@ -450,7 +473,13 @@ function ArmReview({ body }: { body: ArmBody }) {
   const total = body.budgets.reduce((a, b) => a + b.usd, 0);
   return (
     <div className="bg-muted space-y-1 rounded-md p-3 text-sm" data-testid="arm-review">
-      <p className="font-medium">You are arming real-money trading on {body.account_ref}:</p>
+      {body.env === "paper" ? (
+        <p className="font-medium">
+          You are arming <strong>PAPER</strong> trading on {body.account_ref}: the broker&apos;s paper account. Treat every figure as real money.
+        </p>
+      ) : (
+        <p className="font-medium">You are arming real-money trading on {body.account_ref}:</p>
+      )}
       <ul className="list-disc pl-5">
         {body.budgets.map((b) => (
           <li key={b.engine}>Budget, {b.engine.replaceAll("_", " ")}: {usd(b.usd)}</li>

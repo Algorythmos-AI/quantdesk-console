@@ -7,7 +7,7 @@ import { findDenied } from "./denylist";
 import { intentDay, nyDate } from "./ny";
 import { stampNow } from "./stamp";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
-import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent } from "./schemas";
+import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent, snapshotEnv } from "./schemas";
 import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
@@ -110,12 +110,17 @@ export function parseSnapshots(b: unknown): Counted<SnapshotRow> | null {
     if (isObj(s) && isAccountRef(s.account_ref) && isStr(s.engine) && isStr(s.as_of) && isAge(s.age_s) && typeof s.stale === "boolean" && isEngineState(s.state)) {
       const acct = isObj(s.account) ? s.account : {};
       const account = { grossUsd: isNum(acct.gross_usd) && acct.gross_usd >= 0 ? acct.gross_usd : null, brokerPositionCount: isNum(acct.broker_position_count) && Number.isInteger(acct.broker_position_count) && acct.broker_position_count >= 0 ? acct.broker_position_count : null };
-      rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account });
+      rows.push({ account_ref: s.account_ref, engine: s.engine, as_of: s.as_of, age_s: s.age_s, stale: s.stale, state: s.state, account, env: snapshotEnv(s) });
     } else skipped += 1;
   }
   return { rows, skipped };
 }
-export const readSnapshot = (engine: string, signal?: AbortSignal) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots, signal);
+const snapshotOnce = cache((engine: string) => read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots));
+/**
+ * `GET /snapshot/{engine}`. Without a signal it is asked once per draw (React's per-request `cache`): the frame's
+ * environment badge and the page's own panels share one read. A read with a signal (the live layer's) is its own.
+ */
+export const readSnapshot = (engine: string, signal?: AbortSignal) => (signal ? read(`/snapshot/${encodeURIComponent(engine)}`, undefined, parseSnapshots, signal) : snapshotOnce(engine));
 
 /** `GET /deliveries`. One delivery that does not fit fails the whole read: a list to close from is not drawn in part. */
 export function parseDeliveries(b: unknown): DeliveriesView | null {

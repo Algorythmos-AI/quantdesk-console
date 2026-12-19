@@ -88,9 +88,23 @@ export interface Refusal {
   time: string;
   leg: Leg | null;
   code: string | null;
+  /** Every code of the refusal, in execution's order (core 0.4.0 `reason_codes`; `[reason_code]` for an @1 event). */
+  codes: string[];
+  /** Each code in words, joined: the first one's is first. */
   words: string;
-  /** A fault in the desk (e.g. LATCH_UNREADABLE), not a limit: shown with the fault icon and word. */
+  /** Any of its codes is a fault in the desk (e.g. LATCH_UNREADABLE), not a limit: shown with the fault icon and word. */
   fault: boolean;
+}
+
+/** The codes of a refusal: `reason_codes` when execution sent them, else `reason_code` alone; empty when neither. */
+export function codesOf(e: Pick<OrderFacts, "reason_code" | "reason_codes">): string[] {
+  if (Array.isArray(e.reason_codes) && e.reason_codes.length > 0) return [...e.reason_codes];
+  return e.reason_code ? [e.reason_code] : [];
+}
+
+/** The leg of an event: from its client id, or the protective stop for a fill of a broker-made OTO stop leg. */
+export function legOfEvent(e: Pick<OrderFacts, "client_order_id" | "stop_leg">): Leg | null {
+  return legOf(e.client_order_id) ?? (e.stop_leg === true ? "protect" : null);
 }
 
 export interface Funnel {
@@ -115,7 +129,18 @@ export function funnel(events: readonly OrderFacts[], day: string): Funnel {
     refusals: ev
       .filter((e) => e.event === "rejected")
       .sort((a, b) => a.seq - b.seq)
-      .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), code: e.reason_code, words: refusalWords(e.reason_code), fault: isFault(e.reason_code) })),
+      .map((e) => {
+        const codes = codesOf(e);
+        return {
+          id: `${e.intent_id}-${e.seq}`,
+          time: nyTime(e.ts),
+          leg: legOf(e.client_order_id),
+          code: codes[0] ?? null,
+          codes,
+          words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "),
+          fault: codes.some(isFault),
+        };
+      }),
   };
 }
 
@@ -128,12 +153,15 @@ export interface FillRow {
   partial: boolean;
 }
 
-/** Today's fills, oldest first. A fill event carries the order's running quantity and average price. */
+/**
+ * Today's fills, oldest first. A fill event carries the order's running quantity and average price. A fill of a
+ * broker-made OTO stop leg (no client order id of ours) is the trade's stop fill: leg "protect".
+ */
 export function fillsToday(events: readonly OrderFacts[], day: string): FillRow[] {
   return todays(events, day)
     .filter((e) => e.event === "fill" || e.event === "partial_fill")
     .sort((a, b) => a.seq - b.seq)
-    .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOf(e.client_order_id), qty: e.qty_filled, price: e.avg_price, partial: e.event === "partial_fill" }));
+    .map((e) => ({ id: `${e.intent_id}-${e.seq}`, time: nyTime(e.ts), leg: legOfEvent(e), qty: e.qty_filled, price: e.avg_price, partial: e.event === "partial_fill" }));
 }
 
 /** The expiry date inside an OCC code (`ROOT` + YYMMDD + C/P + strike), as YYYY-MM-DD, or null. */

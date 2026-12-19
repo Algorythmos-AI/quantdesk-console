@@ -1,11 +1,23 @@
 import type { Delivery, EngineState } from "@/gen/snapshot";
 import type { MarketCalendar as Calendar } from "@/gen/calendar";
 import type { OrderEvent } from "@/gen/order_event";
+import type { Env } from "./schemas";
 
 export type { Calendar, Delivery, EngineState, OrderEvent };
 
 /** An order event as the pages draw from it: no broker id or status, no raw text, no account label. */
-export type OrderFacts = Pick<OrderEvent, "event" | "seq" | "intent_id" | "engine" | "client_order_id" | "qty_filled" | "avg_price" | "reason_code" | "ts">;
+export type OrderFacts = Pick<OrderEvent, "event" | "seq" | "intent_id" | "engine" | "client_order_id" | "qty_filled" | "avg_price" | "reason_code" | "reason_codes" | "ts"> & {
+  /**
+   * A fill of a broker-made OTO stop leg (execution #47): no client order id of ours, the leg named by its broker id.
+   * Worked out on the server (`stopLegOf`), so the broker id itself never reaches the browser.
+   */
+  stop_leg?: boolean;
+};
+
+/** Whether an order event is a fill of a broker-made OTO stop leg: a fill row with no client order id but a broker id. */
+export function stopLegOf(e: Pick<OrderEvent, "event" | "client_order_id" | "broker_order_id">): boolean {
+  return (e.event === "fill" || e.event === "partial_fill") && e.client_order_id === null && typeof e.broker_order_id === "string" && e.broker_order_id !== "";
+}
 
 /** `GET /control/state` */
 export interface KillFile {
@@ -50,6 +62,8 @@ export interface SnapshotRow {
   state: EngineState;
   /** The account-level figures of the snapshot this row came from; each null when execution did not send it. */
   account: { grossUsd: number | null; brokerPositionCount: number | null };
+  /** The account's environment as the snapshot names it (snapshot@2's env, D-032); "unknown" for an @1 one. */
+  env: Env;
 }
 
 /** `GET /deliveries`: the latest snapshot's deliveries by id, and per account whether the snapshot carried them. */

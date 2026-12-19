@@ -52,12 +52,12 @@ describe("core 0.4.0 order events (execution #47)", () => {
   });
 
   it("the stream sends the same on, and never raw or a broker id", () => {
-    const r = trimEvent({ kind: "event", id: "o5;s1", event: "order", data: JSON.stringify(stop) }, 1);
+    const r = trimEvent({ id: "o5;s1", event: "order", data: JSON.stringify(stop) }, 1);
     expect(r.ok).toBe(true);
     const order = JSON.parse((r as { frame: string }).frame.split("data: ")[1]!).order as Record<string, unknown>;
     expect(order.stop_leg).toBe(true);
     for (const never of NEVER) expect((r as { frame: string }).frame).not.toContain(never);
-    const codes = trimEvent({ kind: "event", id: "o6;s1", event: "order", data: JSON.stringify(ev({ event: "rejected", client_order_id: null, reason_code: "DISARMED_LATCH", reason_codes: ["DISARMED_LATCH", "LATCH_UNREADABLE"] })) }, 1);
+    const codes = trimEvent({ id: "o6;s1", event: "order", data: JSON.stringify(ev({ event: "rejected", client_order_id: null, reason_code: "DISARMED_LATCH", reason_codes: ["DISARMED_LATCH", "LATCH_UNREADABLE"] })) }, 1);
     expect(JSON.parse((codes as { frame: string }).frame.split("data: ")[1]!).order.reason_codes).toEqual(["DISARMED_LATCH", "LATCH_UNREADABLE"]);
   });
 

@@ -5,7 +5,7 @@ import type { AccountLabels, Fail, LiveOrder, OrdersAnswer, PositionView, Snapsh
 import { ladder } from "./now-state";
 import { intentDay } from "./ny";
 import { positionFacts } from "./options-day";
-import type { Counted, OrderEvent, SnapshotRow } from "./types";
+import { stopLegOf, type Counted, type OrderEvent, type SnapshotRow } from "./types";
 
 // What the server hands the browser's live layer (lib/live-store.ts) of one engine: today's order events and the
 // positions of its snapshot, as figures the panels draw. Worked out here, on the server, by the draw of a page and by
@@ -19,7 +19,8 @@ const failOf = (r: { reason: string; code: string | null }): Fail => ({ reason: 
 
 /** The fields of an order event the page draws from. */
 export function orderFacts(e: OrderEvent & { id: number }): LiveOrder {
-  return { id: e.id, event: e.event, seq: e.seq, intent_id: e.intent_id, engine: e.engine, client_order_id: e.client_order_id, qty_filled: e.qty_filled, avg_price: e.avg_price, reason_code: e.reason_code, ts: e.ts };
+  // Codes and the stop-leg mark only when the event has them; never raw, the broker id or the broker's status.
+  return { id: e.id, event: e.event, seq: e.seq, intent_id: e.intent_id, engine: e.engine, client_order_id: e.client_order_id, qty_filled: e.qty_filled, avg_price: e.avg_price, reason_code: e.reason_code, ts: e.ts, ...(e.reason_codes ? { reason_codes: [...e.reason_codes] } : {}), ...(stopLegOf(e) ? { stop_leg: true } : {}) };
 }
 
 /** `startedAt`: the console's clock when the read was started; `stamp`: when its answer is drawn; `today`: the New York day. */

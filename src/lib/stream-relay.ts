@@ -1,6 +1,7 @@
 import { CURSOR } from "./cursor";
 import { findDenied } from "./denylist";
 import { isAccountRef, isOrderEvent, isSnapshotDoc } from "./schemas";
+import { stopLegOf, type OrderEvent } from "./types";
 
 // What the browser gets of the api's event stream. The api's `/sse` carries whole order events and whole snapshot
 // documents. Of an order event the relay sends on the fields the page's panels draw from, so the page can put it in
@@ -138,7 +139,7 @@ const FORWARD: Record<string, { fits: (doc: Doc) => boolean; keep: (doc: Doc, no
     keep: (d, now) => {
       const at = time(d.ts);
       if (at === null) return null;
-      const order = { event: d.event, seq: d.seq, intent_id: d.intent_id, engine: d.engine, client_order_id: d.client_order_id, qty_filled: d.qty_filled, avg_price: d.avg_price, reason_code: d.reason_code, ts: at };
+      const order = { event: d.event, seq: d.seq, intent_id: d.intent_id, engine: d.engine, client_order_id: d.client_order_id, qty_filled: d.qty_filled, avg_price: d.avg_price, reason_code: d.reason_code, ts: at, ...(Array.isArray(d.reason_codes) ? { reason_codes: [...(d.reason_codes as string[])] } : {}), ...(stopLegOf(d as unknown as OrderEvent) ? { stop_leg: true } : {}) };
       return { at, engine: d.engine, seen: now, order };
     },
   },
