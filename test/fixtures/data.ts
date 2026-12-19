@@ -167,7 +167,7 @@ export function buildFixtures(nowMs: number): Fixtures {
     api: { status: "ok", contracts_sha256: "0".repeat(64), checks: [{ name: "database", status: "ok", code: null, observed_at: iso(nowMs) }] },
     services: [
       { service: "execution", status: "ok", code: null, expected: true, age_s: 4, version: "0.1.0", reported_at: iso(nowMs - 4000), checks: ["journal", "broker_view", "reconcile", "lease", "stream", "calendar"].map((x) => check(x)) },
-      { service: "market-data", status: "ok", code: null, expected: true, age_s: 6, version: "0.1.0", reported_at: iso(nowMs - 6000), checks: ["entitlement", "stream_sip", "stream_opra", "halts", "budget", "calendar", "tape"].map((x) => check(x)) },
+      { service: "market-data", status: "ok", code: null, expected: true, age_s: 6, version: "0.1.0", reported_at: iso(nowMs - 6000), checks: ["entitlement", "stream_sip", "stream_opra", "halts", "budget", "calendar", "tape", "tape_headroom"].map((x) => check(x)) },
     ],
   };
 
