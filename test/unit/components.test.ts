@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { CardTitle } from "@/components/ui/card";
 import { Explain } from "@/components/ui/explain";
 import { meterPercent, Stat } from "@/components/ui/stat";
+import { NyTime } from "@/components/ny-time";
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -87,5 +88,20 @@ describe("Explain", () => {
     expect(out).toContain("Why held");
     expect(out).toContain("No heartbeat since the open.");
     expect(html(h(Explain, { open: true, children: "x" }))).toContain('open=""');
+  });
+});
+
+describe("NyTime", () => {
+  it("draws a readable instant in New York time, with the ISO only in dateTime and title", () => {
+    const out = html(h(NyTime, { iso: "2026-12-19T15:30:00Z" }));
+    expect(out).toContain("10:30 New York");
+    expect(out).toContain('dateTime="2026-12-19T15:30:00Z"');
+  });
+  it("never prints a string it cannot read: an icon and the words unknown time, no raw string anywhere", () => {
+    const out = html(h(NyTime, { iso: "garbage-<b>2026" }));
+    expect(out).toContain("unknown time");
+    expect(out).toContain("<svg");
+    expect(out).not.toContain("garbage");
+    expect(out).not.toContain("<time");
   });
 });
