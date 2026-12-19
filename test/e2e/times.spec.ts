@@ -20,3 +20,15 @@ test("arming says until when in New York, with a countdown", async ({ page }) =>
   const armed = page.getByText(/until \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York, in \d/);
   await expect(armed.first()).toBeVisible();
 });
+
+test("no order event today: the last arrival is New York time, never a raw ISO instant", async ({ page, scenario }) => {
+  await scenario("no_events_today");
+  for (const path of ["/options"]) {
+    await page.goto(path);
+    const empty = page.getByTestId("not-reported").filter({ hasText: "Order events today" });
+    await expect(empty.first()).toContainText("Last arrival:");
+    await expect(empty.first().locator("time")).toHaveCount(1);
+    const text = await page.locator("body").innerText();
+    expect(text.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/g) ?? []).toEqual([]);
+  }
+});

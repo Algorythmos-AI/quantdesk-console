@@ -89,16 +89,19 @@ export interface Fixtures {
 }
 
 export function buildFixtures(nowMs: number): Fixtures {
-  // Entries at 09:45 New York are not needed: today's events sit a few minutes before now so they fall on today's date.
+  // Entries at 09:45 New York are not needed: today's session sits a minute before now, moved later when that minute is
+  // still yesterday in New York (the minute after midnight), so it always falls on today's New York date.
   const events: Record<string, unknown>[] = [];
   let seq = 1;
   let n = 1;
+  let todayAt = nowMs - 60_000;
+  while (nyDay8(todayAt) !== nyDay8(nowMs)) todayAt += 1_000;
   for (const engine of ENGINES) {
     for (const back of [3, 2, 1]) {
       events.push(...cleanSession(engine, nowMs - back * DAY, n++, seq));
       seq += 4;
     }
-    events.push(...cleanSession(engine, nowMs - 60_000, n++, seq));
+    events.push(...cleanSession(engine, todayAt, n++, seq));
     seq += 4;
   }
   const orders = events.map((event, i) => ({ id: i + 1, event })).reverse();
