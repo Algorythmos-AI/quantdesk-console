@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { CardTitle } from "@/components/ui/card";
 import { Explain } from "@/components/ui/explain";
 import { meterPercent, Stat } from "@/components/ui/stat";
+import { NyTime } from "@/components/ny-time";
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -87,5 +88,39 @@ describe("Explain", () => {
     expect(out).toContain("Why held");
     expect(out).toContain("No heartbeat since the open.");
     expect(html(h(Explain, { open: true, children: "x" }))).toContain('open=""');
+  });
+});
+
+describe("NyTime", () => {
+  it("draws a readable instant in New York time, with the ISO only in dateTime and title", () => {
+    const out = html(h(NyTime, { iso: "2026-12-19T15:30:00Z" }));
+    expect(out).toContain("10:30 New York");
+    expect(out).toContain('dateTime="2026-12-19T15:30:00Z"');
+  });
+  it.each([
+    ["Z, no fraction (the mock's iso())", "2026-12-19T15:30:00Z"],
+    ["Z, milliseconds (JavaScript toISOString)", "2026-12-19T15:30:00.123Z"],
+    ["Z, microseconds (the api's page-lost ...ffffffZ)", "2026-12-19T15:30:00.123456Z"],
+    ["Z, nanoseconds (the contracts allow 1 to 9 digits)", "2026-12-19T15:30:00.123456789Z"],
+    ["+00:00, microseconds (Python isoformat, the api's iso_utc)", "2026-12-19T15:30:00.123456+00:00"],
+    ["+00:00, no fraction (Python isoformat)", "2026-12-19T15:30:00+00:00"],
+    ["-05:00 offset", "2026-12-19T10:30:00-05:00"],
+    ["seconds left out", "2026-12-19T15:30Z"],
+  ])("reads every form our producers send: %s", (_what, iso) => {
+    const out = html(h(NyTime, { iso }));
+    expect(out).toContain("10:30 New York");
+    expect(out).not.toContain("unknown time");
+  });
+  it("draws a session day as that day", () => {
+    const out = html(h(NyTime, { iso: "2026-12-18" }));
+    expect(out).toContain("Dec 18");
+    expect(out).not.toContain("unknown time");
+  });
+  it("never prints a string it cannot read: an icon and the words unknown time, no raw string anywhere", () => {
+    const out = html(h(NyTime, { iso: "garbage-<b>2026" }));
+    expect(out).toContain("unknown time");
+    expect(out).toContain("<svg");
+    expect(out).not.toContain("garbage");
+    expect(out).not.toContain("<time");
   });
 });

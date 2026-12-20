@@ -1,3 +1,5 @@
+import { NyTime } from "@/components/ny-time";
+import { arrivalKind } from "@/lib/ny";
 import { failureWords } from "@/lib/failure-words";
 import { isNoneYet, sourceWords, type Source } from "@/lib/sources";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +20,12 @@ export function ReadFailed({ what, r, source }: { what: string; r: { ok: false; 
   );
 }
 
+/** When anything last arrived: an instant in New York time, a session day as a day, or "never" (never a raw ISO). */
+function LastArrival({ last }: { last: string | null }) {
+  const kind = arrivalKind(last);
+  return kind === "never" ? <>never</> : kind === "day" ? <>{last}</> : <NyTime iso={last!} />;
+}
+
 /**
  * Something the api has not been sent yet. Always one plain sentence of what is missing, who sends it and which phase
  * delivers it, and the last time anything arrived when that is known. Never drawn by colour alone and never as "ok".
@@ -30,7 +38,7 @@ export function NotReported({ what, why, source, last, brief = false }: { what: 
       <div data-testid="not-reported" className="border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm">
         <p>
           <strong className="text-foreground">{what}: not reported yet.</strong>
-          {last !== undefined ? <> Last arrival: {last ?? "never"}.</> : null}
+          {last !== undefined ? <> Last arrival: <LastArrival last={last} />.</> : null}
         </p>
         <Explain className="mt-1" summary="Who sends it">
           <p className="text-xs">{why}{source ? <> {sourceWords(source)}</> : null}</p>
@@ -41,7 +49,7 @@ export function NotReported({ what, why, source, last, brief = false }: { what: 
     <p data-testid="not-reported" className="border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm">
       <strong className="text-foreground">{what}: not reported yet.</strong> {why}
       {source ? <> {sourceWords(source)}</> : null}
-      {last !== undefined ? <> Last arrival: {last ?? "never"}.</> : null}
+      {last !== undefined ? <> Last arrival: <LastArrival last={last} />.</> : null}
     </p>
   );
 }

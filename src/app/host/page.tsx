@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
 import { words } from "@/lib/format";
-import { checkReading, checksTally, serviceDoubt } from "@/lib/health";
+import { allClear, checkReading, checksTally, serviceDoubt, unlistedChecks, type CheckReading } from "@/lib/health";
 import { readHealth } from "@/lib/reads";
 import { serviceSource, sourceWords, SOURCES } from "@/lib/sources";
 import type { HealthService } from "@/lib/types";
@@ -11,7 +11,9 @@ import type { HealthService } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Host" };
 
-// The checks each service's heartbeat is built from (market-data's service health, execution's health_doc).
+// The checks each service always sends, by name and in words (market-data's service health, execution's health_doc).
+// Any other check a heartbeat carries (market-data's recording_window and route_*, sent only while they fail, or a
+// check added later) is still counted and, when it is not OK, drawn by its own name (rule 7).
 const WANTED: { service: string; checks: { name: string; label: string }[] }[] = [
   {
     service: "market-data",
@@ -23,6 +25,9 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
       { name: "budget", label: "REST rate budget" },
       { name: "calendar", label: "Calendar" },
       { name: "tape", label: "Tape recorder" },
+      { name: "tape_encoders", label: "Tape encoders" },
+      // The tape's buffer reached half its bound: degraded TAPE_HEADROOM_LOW until it is back under a tenth (market-data #56).
+      { name: "tape_headroom", label: "Tape headroom" },
     ],
   },
   {
@@ -30,12 +35,42 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
     checks: [
       { name: "journal", label: "Journal" },
       { name: "broker_view", label: "Broker view" },
+      { name: "reconcile", label: "Reconcile" },
       { name: "stream", label: "Trade updates stream" },
       { name: "lease", label: "Account lease" },
       { name: "calendar", label: "Calendar" },
+      // Today's calendar fetch: degraded CALENDAR_STALE while the calendar held was not fetched on today's New York day,
+      // so execution arms nothing (execution #45).
+      { name: "calendar_fresh", label: "Calendar fetched today" },
+      { name: "broker_clock", label: "Broker clock" },
+      // Entries stay off while a page may not reach the owner (PAGER_UNAVAILABLE, PAGE_LOST).
+      { name: "pager", label: "Pager" },
     ],
   },
 ];
+
+function CheckTile({ service, name, label, found }: { service: string; name: string; label: string; found: CheckReading }) {
+  return (
+    <li className="bg-inset border-border rounded-card flex flex-wrap items-center justify-between gap-2 border p-2 text-sm" data-testid={`check-${service}-${name}`}>
+      <span>{label}</span>
+      {found.kind === "sent" ? (
+        <span className="flex items-center gap-2">
+          <StatusBadge s={found.status} />
+          {found.code ? <span className="text-muted-foreground text-xs">{words(found.code)}</span> : null}
+        </span>
+      ) : found.kind === "unknown" ? (
+        // The service itself is not ok: what it last said for this check is not current, so never OK (rule 7).
+        <span className="flex flex-wrap items-center gap-2" data-check="unknown">
+          <Badge tone="warn" unknown>{found.words}</Badge>
+          <span className="text-muted-foreground text-xs">last said {found.last.status === "ok" ? "OK" : found.last.status}{found.last.code ? `, ${words(found.last.code)}` : ""}</span>
+        </span>
+      ) : (
+        // Not sent (a heartbeat from before the check existed): an icon and the words, never OK (rule 7).
+        <Badge tone="neutral" unknown>Not reported</Badge>
+      )}
+    </li>
+  );
+}
 
 function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof WANTED)[number] }) {
   if (!svc) return <NotReported what={spec.service} why="This service has not reported." source={serviceSource(spec.service) ?? undefined} last={null} />;
@@ -54,28 +89,13 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
     ) : null}
     <ChecksSummary svc={svc} spec={spec} />
     <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      {spec.checks.map((c) => {
-        const found = checkReading(svc, c.name);
-        return (
-          <li key={c.name} className="bg-inset border-border rounded-card flex flex-wrap items-center justify-between gap-2 border p-2 text-sm" data-testid={`check-${spec.service}-${c.name}`}>
-            <span>{c.label}</span>
-            {found.kind === "sent" ? (
-              <span className="flex items-center gap-2">
-                <StatusBadge s={found.status} />
-                {found.code ? <span className="text-muted-foreground text-xs">{words(found.code)}</span> : null}
-              </span>
-            ) : found.kind === "unknown" ? (
-              // The service itself is not ok: what it last said for this check is not current, so never OK (rule 7).
-              <span className="flex flex-wrap items-center gap-2" data-check="unknown">
-                <Badge tone="warn" unknown>{found.words}</Badge>
-                <span className="text-muted-foreground text-xs">last said {found.last.status === "ok" ? "OK" : found.last.status}{found.last.code ? `, ${words(found.last.code)}` : ""}</span>
-              </span>
-            ) : (
-              <span className="text-muted-foreground text-xs">Not reported</span>
-            )}
-          </li>
-        );
-      })}
+      {spec.checks.map((c) => (
+        <CheckTile key={c.name} service={spec.service} name={c.name} label={c.label} found={checkReading(svc, c.name)} />
+      ))}
+      {/* Checks Host has no line for, that do not read OK: by their own name, with icon, word and code. */}
+      {unlistedChecks(svc, spec.checks.map((c) => c.name)).map(({ name, reading }) => (
+        <CheckTile key={name} service={spec.service} name={name} label={words(name)} found={reading} />
+      ))}
     </ul>
     </>
   );
@@ -87,8 +107,13 @@ function Checks({ svc, spec }: { svc: HealthService | undefined; spec: (typeof W
  * words beside the figure.
  */
 function ChecksSummary({ svc, spec }: { svc: HealthService; spec: (typeof WANTED)[number] }) {
-  const { ok, unknown, missing, total } = checksTally(svc, spec.checks.map((c) => c.name));
+  const named = spec.checks.map((c) => c.name);
+  const { ok, unknown, missing, total } = checksTally(svc, named);
+  const clear = allClear(svc, named);
   const notes = [
+    // The service's own status, whenever it is not ok and its heartbeat is current (a heartbeat that is not current has
+    // its own note below): never drawn all green (rule 7).
+    svc.status !== "ok" && serviceDoubt(svc) === null ? `${spec.service} says it is ${svc.status}${svc.code ? ` (${words(svc.code)})` : ""}${ok === total ? ", though every check it sent reads OK" : ""}.` : null,
     unknown > 0 ? `${unknown} not known: the service is ${serviceDoubt(svc)}.` : null,
     missing > 0 ? `${missing} not reported, so not known to be OK.` : null,
   ].filter((x): x is string => x !== null);
@@ -99,7 +124,7 @@ function ChecksSummary({ svc, spec }: { svc: HealthService; spec: (typeof WANTED
       label="Checks that read OK"
       value={`${ok} of ${total}`}
       sub={notes.length > 0 ? notes.join(" ") : undefined}
-      meter={{ value: ok, max: total, text: `${ok} of ${total} checks read OK`, tone: ok === total ? "good" : "warn" }}
+      meter={{ value: ok, max: total, text: `${ok} of ${total} checks read OK`, tone: clear ? "good" : "warn" }}
     />
   );
 }

@@ -39,6 +39,29 @@ export function engineState(engine: string, over: Record<string, unknown> = {}):
   };
 }
 
+/** The first millisecond of `nowMs`'s New York day. */
+export function nyDayStart(nowMs: number): number {
+  let lo = nowMs - 2 * 86_400_000;
+  let hi = nowMs; // nyDay8(hi) is today; nyDay8(lo) is not
+  const today = nyDay8(nowMs);
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (nyDay8(mid) === today) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
+/**
+ * An instant `backMs` before now that is still today in New York: `nowMs - backMs`, or just after New York midnight
+ * when that would fall on yesterday. Every fixture event meant as "today" is dated through this, so no test depends on
+ * the minutes after New York midnight (when "a few minutes ago" is yesterday's session).
+ */
+export function todayMs(nowMs: number, backMs: number): number {
+  const at = nowMs - backMs;
+  return at >= nyDayStart(nowMs) ? at : nyDayStart(nowMs) + 1_000;
+}
+
 export function orderEvent(engine: string, ms: number, seq: number, n: number, over: Record<string, unknown>): Record<string, unknown> {
   const intent = intentId(engine, ms, n);
   return {
@@ -89,16 +112,18 @@ export interface Fixtures {
 }
 
 export function buildFixtures(nowMs: number): Fixtures {
-  // Entries at 09:45 New York are not needed: today's events sit a few minutes before now so they fall on today's date.
+  // Entries at 09:45 New York are not needed: today's session sits a minute before now, or just after New York midnight
+  // when that minute is still yesterday (`todayMs`), so it always falls on today's New York date.
   const events: Record<string, unknown>[] = [];
   let seq = 1;
   let n = 1;
+  const todayAt = todayMs(nowMs, 60_000);
   for (const engine of ENGINES) {
     for (const back of [3, 2, 1]) {
       events.push(...cleanSession(engine, nowMs - back * DAY, n++, seq));
       seq += 4;
     }
-    events.push(...cleanSession(engine, nowMs - 60_000, n++, seq));
+    events.push(...cleanSession(engine, todayAt, n++, seq));
     seq += 4;
   }
   const orders = events.map((event, i) => ({ id: i + 1, event })).reverse();
@@ -166,8 +191,8 @@ export function buildFixtures(nowMs: number): Fixtures {
     status: "ok",
     api: { status: "ok", contracts_sha256: "0".repeat(64), checks: [{ name: "database", status: "ok", code: null, observed_at: iso(nowMs) }] },
     services: [
-      { service: "execution", status: "ok", code: null, expected: true, age_s: 4, version: "0.1.0", reported_at: iso(nowMs - 4000), checks: ["journal", "broker_view", "reconcile", "lease", "stream", "calendar"].map((x) => check(x)) },
-      { service: "market-data", status: "ok", code: null, expected: true, age_s: 6, version: "0.1.0", reported_at: iso(nowMs - 6000), checks: ["entitlement", "stream_sip", "stream_opra", "halts", "budget", "calendar", "tape"].map((x) => check(x)) },
+      { service: "execution", status: "ok", code: null, expected: true, age_s: 4, version: "0.1.0", reported_at: iso(nowMs - 4000), checks: ["journal", "broker_view", "reconcile", "lease", "stream", "calendar", "calendar_fresh", "broker_clock", "pager"].map((x) => check(x)) },
+      { service: "market-data", status: "ok", code: null, expected: true, age_s: 6, version: "0.1.0", reported_at: iso(nowMs - 6000), checks: ["entitlement", "stream_sip", "stream_opra", "halts", "budget", "calendar", "tape", "tape_encoders", "tape_headroom"].map((x) => check(x)) },
     ],
   };
 
