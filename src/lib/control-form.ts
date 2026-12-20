@@ -175,7 +175,13 @@ export function describeOutcome(action: string, status: number, body: unknown): 
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
   // Only the api's own refusal (a 4xx) says that nothing changed. A server error, or an error page from the edge
   // (520 to 524), can come after the effect: that is not known from here, and is never worded as a refusal.
-  if (status >= 400 && status < 500) return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.` };
+  if (status >= 400 && status < 500) {
+    // The api writes an audit row for every arming or step-up it refuses once the owner is proven (control.py
+    // `_refuse`: `arm_refused`, `step_up_failed`), ENV_MISMATCH included (D-032). It returns no entry number for it.
+    const audited = b.error === "ARM_REFUSED" || b.error === "STEP_UP_REFUSED";
+    const line = audited ? ` The api recorded the refusal in the audit log (${b.error === "ARM_REFUSED" ? "arm_refused" : "step_up_failed"}); it is on the Operations page.` : "";
+    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Codes: ${codes}.${line}` };
+  }
   return {
     tone: "warn",
     headline: "Outcome unknown",

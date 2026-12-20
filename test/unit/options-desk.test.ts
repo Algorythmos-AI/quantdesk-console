@@ -48,10 +48,10 @@ describe("options day: legs, funnel, refusals, fills", () => {
     expect(w).toMatch(/could not be read/i);
     expect(w).toMatch(/fault/i);
     expect(isFault("LATCH_UNREADABLE")).toBe(true);
-    expect(isFault("LATCH_DAY_LOSS")).toBe(false);
-    expect(isFault(null)).toBe(false);
+    expect(isFault("LATCH_DAY")).toBe(false);
+    expect(isFault(null)).toBe(true);
     const id = intentId("options_clone", NOW, 7);
-    const f = funnel([ev({ seq: 1, event: "intent_received", client_order_id: null }), ev({ seq: 2, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_UNREADABLE" }), ev({ seq: 3, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_DAY_LOSS" })], DAY);
+    const f = funnel([ev({ seq: 1, event: "intent_received", client_order_id: null }), ev({ seq: 2, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_UNREADABLE" }), ev({ seq: 3, event: "rejected", client_order_id: `${id}-e1`, reason_code: "LATCH_DAY" })], DAY);
     expect(f.refusals.map((r) => r.fault)).toEqual([true, false]);
   });
   it("words CALENDAR_STALE (execution #45: no arming on a calendar not fetched today) in a plain sentence", () => {

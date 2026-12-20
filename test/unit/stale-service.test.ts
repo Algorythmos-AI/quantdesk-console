@@ -73,6 +73,7 @@ const row = (over: Partial<SnapshotRow> = {}): SnapshotRow => ({
   stale: false,
   state: engineState("options_clone") as unknown as SnapshotRow["state"],
   account: { grossUsd: 10.5, brokerPositionCount: 1 },
+  env: "live",
   ...over,
 });
 

@@ -19,13 +19,18 @@ deployed console, and no test or script does either except against the local moc
 1. **Real money, no dummies.** Nothing that ships may contain a fixture mode, a demo switch, a seeded data path or a dry-run flag.
    The seeded desk lives only under `test/` (`test/fixtures`, `test/mock-api`), and `pnpm doubles` fails the build on any shipped
    file or folder named `*fake*`, `*stub*`, `*shadow*`, `*sim*`, or a test folder, in `src/` and in the built app.
+   No setting, flag or default selects an environment. The owner's account policy may name `env: paper` for the one
+   paper account he opened for QuantDesk (D-032); core derives from it only the trading hosts, the key-pair file names
+   and the account-prefix direction, and no code in the order path branches on it (the page prefix, the api's
+   `ENV_MISMATCH` check and the console's label may).
 2. **Keys are the owner's.** The console key is a file under `/run/secrets` (`QD_SECRETS_DIR` may name another folder in tests: a path,
    never a value). No `.env` loading, no secret in an environment variable, no key in a log, a page or a test file (tests make a random one per run).
 3. **Reads only through `src/lib/api.ts`.** One typed client signs every GET. Pages are server components and are all dynamic: read the
    route table after `pnpm build`; a data page that is static would show "unavailable" forever.
 4. **Copy, never import, from `trading-lab-research`**, only at `96b66c09` via `git show`. Every ported file starts with
    `// Ported from trading-lab-research@96b66c09 <path>; changes: <one line>`. Nothing RESTRICTED is copied: no `research/specs/**`,
-   `knowledge/**`, hypothesis or decision prose, setup names or headlines. No "paper" wording and no production decision ids in code.
+   `knowledge/**`, hypothesis or decision prose, setup names or headlines. No "paper" wording and no production decision ids in code, except the environment label (`PAPER`) that
+   the console shows from the snapshot's `env` (D-032), in the banner and the arm dialog only.
 5. **D-016.** No `Co-Authored-By` trailer and no AI-tool mention anywhere: commits, PR text, code, docs.
    Author and committer: `skalaliya <skalaliya@gmail.com>`.
 6. **Contracts** are core's. `contracts/` is a verbatim vendored copy with its lock; `src/gen/` is generated from it

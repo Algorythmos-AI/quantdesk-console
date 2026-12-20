@@ -90,7 +90,7 @@ describe("the lists the owner controls offer, and the draw they came from", () =
   beforeEach(freshHost);
   const controlListsNow = () => host.controlListsNow();
   const setControlLists = (...a: Parameters<Host["setControlLists"]>) => host.setControlLists(...a);
-  const lists = { accounts: ["live-main"], engines: ["options_clone"], deliveries: [{ id: "dlv-20261201-0001", qty: 100, kind: "exercise" as const, date: "2026-12-01", closed: false }] };
+  const lists = { accounts: ["live-main"], engines: ["options_clone"], deliveries: [{ id: "dlv-20261201-0001", qty: 100, kind: "exercise" as const, date: "2026-12-01", closed: false }], envs: {} };
 
   it("hold no stamp before the first read", () => {
     expect(controlListsNow().stamp).toBeNull();

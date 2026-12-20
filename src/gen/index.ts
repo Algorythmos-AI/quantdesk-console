@@ -9,3 +9,4 @@ export type * as Intent from "./intent";
 export type * as OrderEvent from "./order_event";
 export type * as Readiness from "./readiness";
 export type * as Snapshot from "./snapshot";
+export type * as SnapshotV1 from "./snapshot_v1";

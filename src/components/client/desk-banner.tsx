@@ -8,6 +8,8 @@ import { deskBanner, heldAfter, type DeskHeld, type DeskStateRead } from "@/lib/
 import { useAgeS } from "./currency";
 import type { MarketPlan } from "@/lib/market-phase";
 import { MarketPhase } from "./market-phase";
+import type { EnvView } from "@/lib/desk-env";
+import { EnvBadge } from "./env-badge";
 import { NyClock, SydneyClock } from "./ny-clock";
 import { StopControl, StopOutcomeDone, StopOutcomeOpen } from "./stop-control";
 
@@ -27,7 +29,7 @@ const heldNow = () => held;
 const nothing = () => null;
 
 /**
- * The strip at the top of every page: armed or not and when the arming ends, any kill the control state holds, and how
+ * The strip at the top of every page: the account's environment (PAPER, LIVE or unknown, D-032; env-badge.tsx), armed or not and when the arming ends, any kill the control state holds, and how
  * old the read behind it is (lib/desk-state.ts); the market phase from the session calendar (market-phase.tsx); the
  * time in New York and Sydney; and Stop (stop-control.tsx). It stays in view while the page scrolls.
  *
@@ -39,7 +41,7 @@ const nothing = () => null;
  *
  * It is not a live region: the age changes every second, and the owner controls announce their own answers.
  */
-export function DeskBanner({ read, market, stamp }: { read: Promise<DeskStateRead | null>; market: Promise<MarketPlan | null>; stamp: number }) {
+export function DeskBanner({ read, market, env, stamp }: { read: Promise<DeskStateRead | null>; market: Promise<MarketPlan | null>; env: Promise<EnvView | null>; stamp: number }) {
   const h = useSyncExternalStore(subscribe, heldNow, nothing);
   useEffect(() => {
     let gone = false;
@@ -62,6 +64,7 @@ export function DeskBanner({ read, market, stamp }: { read: Promise<DeskStateRea
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
           <span aria-hidden className={cn("w-1 self-stretch rounded-full", STRIP[v.tone])} />
           <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <EnvBadge read={env} stamp={stamp} />
             <Badge tone={v.tone} unknown={v.state === "unknown"} size="md">
               {v.word}
             </Badge>
