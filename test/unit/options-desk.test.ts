@@ -91,7 +91,7 @@ describe("readiness checklist", () => {
     const s = summarise(COMMITTED_READINESS!);
     expect(s.total).toBeGreaterThan(9);
     expect(s.done).toBe(1); // only the owner ticks an item: options Level 2, verified 2026-12-05
-    expect(s.current?.id).toBe("P2");
+    expect(s.current?.id).toBe("P3"); // P2 closed 2026-12-16
   });
   it("refuses a document with a bad row, markup or a denylisted key", () => {
     const bad = structuredClone(committed) as { checklist: Record<string, unknown>[] };

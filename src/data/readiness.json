@@ -1,6 +1,6 @@
 {
   "schema": "quantdesk/readiness@1",
-  "as_of": "2026-12-07",
+  "as_of": "2026-12-21",
   "capital_usd": 500,
   "first_engine": "options_clone",
   "phases": [
@@ -25,37 +25,37 @@
     {
       "id": "P2",
       "name": "Market data",
-      "status": "in_progress",
+      "status": "done",
       "owner": "agents",
-      "next": "Session 1 of 5 is 2026-12-07; sessions 2 to 5 follow on the next weekdays. After 20:00 New York, fill each session's row in the P2 record; a session counts only if it is clean.",
-      "evidence": "quantdesk-infra docs/runbooks/p2-record.md",
-      "date": "2026-12-07"
+      "next": "None. Closed on its five sessions, confirmed by the owner.",
+      "evidence": "quantdesk-infra docs/runbooks/p2-record.md (status: closed)",
+      "date": "2026-12-16"
     },
     {
       "id": "P3",
       "name": "Clone readiness",
       "status": "in_progress",
       "owner": "agents",
-      "next": "Accept or amend the proposed research records, then run the clone's replay parity (QD-EXP-0002) on 2026-12-18.",
-      "evidence": "p3-result.md; clone review closed",
-      "date": null
+      "next": "Disarmed rehearsal QD-EXP-0003 on the host. 21 Dec gave no clone evidence: its session job stopped on a calendar read (fix options-clone #38, release #39, in Tuesday's deploy). Repeat after that deploy.",
+      "evidence": "quantdesk-infra docs/handover/state-2026-12-21.md",
+      "date": "2026-12-21"
     },
     {
       "id": "P4",
       "name": "Lab experiments",
-      "status": "not_started",
+      "status": "in_progress",
       "owner": "owner",
-      "next": "Register and run the four option experiments in trading-lab-research: stop rest-and-trigger, kill-3 flatten drill, 404-lag, fill-vs-model slippage.",
+      "next": "Stage 1 (owner, from the Mac, on the D-032 account, not the live one): its second-stop probe with_sell_to_close must pass before any arm. Stage 2 on the live account comes later.",
       "evidence": null,
       "date": null
     },
     {
       "id": "P5",
       "name": "Go-live",
-      "status": "not_started",
+      "status": "in_progress",
       "owner": "owner",
-      "next": "Level 2 is granted. Next: deposit the US$500, decide the dollar numbers, get the broker's support answers, then every checklist item below, then one contract, one session.",
-      "evidence": null,
+      "next": "D-032: the first armed sessions are not on the live account. Deploy from Tue 22 Dec (quantdesk-infra #152); first arm not before Wed 23 Dec, after Pushover, P4 Stage 1 and the arm-window dry run.",
+      "evidence": "quantdesk-infra PR #152 (the 22 Dec deploy runbook)",
       "date": null
     },
     {
@@ -83,7 +83,7 @@
       "item": "P0 to P4 passed.",
       "status": "open",
       "owner": "agents and owner",
-      "next": "Finish P2, P3 and P4 above.",
+      "next": "P0 to P2 done. Finish P3 (rehearsal evidence) and P4 (Stage 1 probe) above.",
       "evidence": null,
       "date": null
     },
@@ -110,7 +110,7 @@
       "item": "The off-host dead-man page verified.",
       "status": "partial",
       "owner": "owner",
-      "next": "After execution deploys, stop it outside a session and receive its page; only the owner ticks it.",
+      "next": "Execution runs on the host. Stop it outside a session and receive its page; only the owner ticks it. Pushover is not yet configured, so only Telegram pages today.",
       "evidence": "P1 acceptance A3 passed (drill check only)",
       "date": "2026-12-05"
     },
