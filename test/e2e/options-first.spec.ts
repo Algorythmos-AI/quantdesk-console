@@ -34,6 +34,8 @@ test.describe("first live day: nothing sent yet", () => {
     await expect(page.getByTestId("fact-entries-off")).toContainText("Not in snapshot");
     await expect(page.getByTestId("fact-arming")).toContainText("Not armed");
     await expect(page.getByTestId("focus")).toContainText("cloud routines");
+    await expect(page.getByTestId("focus")).toContainText("09:25 New York");
+    await expect(page.getByTestId("focus")).not.toContainText("api key");
     await expect(page.getByTestId("fills")).toContainText("quantdesk-research");
     await expect(page.getByTestId("expiry-banner")).toHaveCount(0);
   });
