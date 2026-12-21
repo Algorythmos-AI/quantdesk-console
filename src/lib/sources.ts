@@ -32,9 +32,9 @@ export const SOURCES = {
     phase: "P5 go-live, with the first intent the engine sends",
   },
   focus: {
-    what: "the after-close options edition (focus names and levels)",
-    sender: "the after-close cloud routines (their second send target)",
-    phase: "once the owner gives the routines an api key and an ingest route (pending in the P1 record)",
+    what: "the options edition (focus names and levels)",
+    sender: "the owner's cloud routines, through the api's ingest route (live since 21 Dec 2026)",
+    phase: "when the routines run each session day, before the clone freezes its focus at 09:25 New York",
   },
   tca: {
     what: "execution-quality (TCA) reports",
