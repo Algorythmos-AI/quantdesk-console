@@ -43,7 +43,7 @@ export interface Arm {
 schema: "quantdesk/control@1"
 type: "arm"
 account_ref: AccountRef
-env: "live"
+env: ("live" | "paper")
 /**
  * Dollar budget per engine. An engine not listed has no budget and cannot enter.
  *

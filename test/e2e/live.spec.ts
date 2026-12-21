@@ -73,9 +73,10 @@ const PINNED_READS: Record<string, Record<string, number>> = {
   },
   "/gap-hunter": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/health": 1, "/orders?engine=gap_hunter&limit=500": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   "/calendar": { "/calendar?from=…&to=…": 2, "/control/state": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
-  // Pages with no switch of their own: the control state and the calendar are read for the strip at the top of the frame.
-  "/trades": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/trades?limit=500&since=…": 1 },
-  "/engineering": { "/calendar?from=…&to=…": 1, "/control/state": 1 },
+  // Pages with no switch of their own: the control state, the calendar and the engines' snapshots (the environment,
+  // D-032) are read for the strip at the top of the frame.
+  "/trades": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1, "/trades?limit=500&since=…": 1 },
+  "/engineering": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
 };
 
 test.describe("the live layer", () => {

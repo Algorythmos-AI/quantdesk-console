@@ -50,8 +50,13 @@ describe("the seeded fixtures fit the contracts", () => {
     const es = get("snapshot", "#/$defs/engine_state");
     for (const e of ["gap_hunter", "options_clone"]) expect(es(engineState(e)), JSON.stringify(es.errors)).toBe(true);
     const snap = get("snapshot");
-    const doc = { schema: "quantdesk/snapshot@1", as_of: "2026-12-01T15:00:00Z", account_ref: "live-main", armed: true, arm_expires_at: "2026-12-01T20:00:00Z", kill_state: 0, engines: [engineState("gap_hunter")] };
+    const doc = { schema: "quantdesk/snapshot@2", env: "live", as_of: "2026-12-01T15:00:00Z", account_ref: "live-main", armed: true, arm_expires_at: "2026-12-01T20:00:00Z", kill_state: 0, engines: [engineState("gap_hunter")] };
     expect(snap(doc), JSON.stringify(snap.errors)).toBe(true);
+    // For one release (core 0.4.0) an old execution's @1, without env, against its own frozen contract.
+    const v1 = get("snapshot_v1");
+    const old: Record<string, unknown> = { ...doc, schema: "quantdesk/snapshot@1" };
+    delete old.env;
+    expect(v1(old), JSON.stringify(v1.errors)).toBe(true);
     const ctl = get("control");
     const arm = (fx.control as { arms: { record: unknown }[] }).arms[0]!.record;
     expect(ctl(arm), JSON.stringify(ctl.errors)).toBe(true);

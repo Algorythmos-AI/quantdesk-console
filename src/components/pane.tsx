@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import { ControlBarHost, ControlListsSync } from "@/components/client/control-bar-host";
+import { envByAccount } from "@/lib/desk-env";
 import { PaneBoundary } from "@/components/client/pane-boundary";
 import { SafetyPanelHost, SafetySync } from "@/components/client/safety-panel";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -119,7 +120,9 @@ export function Safety({ desk, compact = false }: { desk: Promise<Desk>; compact
 /** What the owner controls offer, once the desk and the deliveries are read. Started by the page, with its other reads. */
 export async function controlLists(desk: Promise<Desk>) {
   const [d, deliveries] = await Promise.all([desk, deliveryList()]);
-  return { accounts: accountsOf(d), engines: d.engines, deliveries };
+  // D-032: each account's environment from its latest snapshot, for the arm dialog.
+  const envs = envByAccount(Object.values(d.snapshots).flatMap((r) => (r.ok ? r.data.rows : [])));
+  return { accounts: accountsOf(d), engines: d.engines, deliveries, envs };
 }
 
 /**
@@ -131,7 +134,7 @@ export function Controls({ lists }: { lists: ReturnType<typeof controlLists> }) 
     <div data-testid="controls">
       <ControlBarHost />
       <Late name="The lists of the owner controls">
-        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} stamp={stampNow()} />}</When>
+        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} envs={l.envs} stamp={stampNow()} />}</When>
       </Late>
     </div>
   );

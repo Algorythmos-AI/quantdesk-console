@@ -1,11 +1,41 @@
 import type { Delivery, EngineState } from "@/gen/snapshot";
 import type { MarketCalendar as Calendar } from "@/gen/calendar";
 import type { OrderEvent } from "@/gen/order_event";
+import type { Env } from "./env";
 
 export type { Calendar, Delivery, EngineState, OrderEvent };
 
 /** An order event as the pages draw from it: no broker id or status, no raw text, no account label. */
-export type OrderFacts = Pick<OrderEvent, "event" | "seq" | "intent_id" | "engine" | "client_order_id" | "qty_filled" | "avg_price" | "reason_code" | "ts">;
+export type OrderFacts = Pick<OrderEvent, "event" | "seq" | "intent_id" | "engine" | "client_order_id" | "qty_filled" | "avg_price" | "reason_code" | "reason_codes" | "ts"> & {
+  /**
+   * A fill of a broker-made OTO stop leg (execution #47): no client order id of ours, the leg named by its broker id.
+   * Only its own trade's stop (`stopLegOf`). Worked out on the server, so the broker id itself never reaches the browser.
+   */
+  stop_leg?: boolean;
+};
+
+type StopFields = Pick<OrderEvent, "event" | "intent_id" | "client_order_id" | "broker_order_id">;
+const stopKey = (intent: string, broker: string) => `${intent} ${broker}`;
+
+/**
+ * The trades' own stops: execution's `protected` and `rerested` rows name the stop resting for a trade by the stop
+ * order's broker id. Added to `into` (the stream relay keeps one set for its stream); held on the server only.
+ */
+export function ownStopsOf(events: Iterable<Pick<StopFields, "event" | "intent_id" | "broker_order_id">>, into: Set<string> = new Set()): Set<string> {
+  for (const e of events) {
+    if ((e.event === "protected" || e.event === "rerested") && typeof e.broker_order_id === "string" && e.broker_order_id !== "") into.add(stopKey(e.intent_id, e.broker_order_id));
+  }
+  return into;
+}
+
+/**
+ * Whether an order event is a fill of its trade's broker-made OTO stop leg: a fill row with no client order id of
+ * ours whose broker id is the stop that trade's protected row names (`own`, from `ownStopsOf`), as the api books it.
+ * Any other null-cid fill is an orphan: not a stop leg, so its leg is drawn as unknown.
+ */
+export function stopLegOf(e: StopFields, own: ReadonlySet<string>): boolean {
+  return (e.event === "fill" || e.event === "partial_fill") && e.client_order_id === null && typeof e.broker_order_id === "string" && e.broker_order_id !== "" && own.has(stopKey(e.intent_id, e.broker_order_id));
+}
 
 /** `GET /control/state` */
 export interface KillFile {
@@ -50,6 +80,8 @@ export interface SnapshotRow {
   state: EngineState;
   /** The account-level figures of the snapshot this row came from; each null when execution did not send it. */
   account: { grossUsd: number | null; brokerPositionCount: number | null };
+  /** The account's environment as the snapshot names it (snapshot@2's env, D-032); "unknown" for an @1 one. */
+  env: Env;
 }
 
 /** `GET /deliveries`: the latest snapshot's deliveries by id, and per account whether the snapshot carried them. */
