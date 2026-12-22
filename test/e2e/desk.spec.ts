@@ -1,4 +1,4 @@
-import { emit, expect, mockLog, test } from "./fixtures";
+import { emit, expect, mockLog, scan, test } from "./fixtures";
 
 test.describe("today: #707 safety tiles", () => {
   test("reads all clear only from fresh, known sources", async ({ page }) => {
@@ -76,6 +76,24 @@ test.describe("trades: #708 R curve and R bars", () => {
     await expect(page.getByTestId("r-curve")).toBeVisible();
     await expect(page.getByTestId("r-bars")).toBeVisible();
     expect(await page.locator("svg").first().innerHTML()).not.toMatch(/AAA/);
+  });
+  test("lists every booked trade in the blotter, newest first, in dollars and R, with no symbol", async ({ page, scenario }) => {
+    await scenario("closed_today");
+    await page.goto("/trades");
+    const rows = page.getByTestId("blotter-row");
+    await expect(rows).toHaveCount(7);
+    await expect(rows.nth(0)).toContainText("Gap Hunter");
+    await expect(rows.nth(0)).toContainText("Stock");
+    await expect(rows.nth(0)).toContainText("Long");
+    await expect(rows.nth(0)).toContainText("Won");
+    await expect(rows.nth(0)).toContainText("+US$2.25");
+    await expect(rows.nth(0)).toContainText("+1.50R");
+    await expect(rows.nth(1)).toContainText("Option");
+    await expect(rows.nth(1)).toContainText("Lost");
+    await expect(rows.nth(1)).toContainText("−US$20.00");
+    await expect(page.getByTestId("trade-counts")).toContainText("1 row of the answer could not be read");
+    expect(await page.getByTestId("blotter").innerText()).not.toMatch(/AAA|SPY/);
+    expect(await scan(page)).toEqual([]);
   });
   test("draws nothing under two trades", async ({ page, scenario }) => {
     await scenario("few_trades");

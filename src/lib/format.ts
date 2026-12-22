@@ -19,6 +19,12 @@ export function usd(v: number | null | undefined): string {
   const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `${v < 0 ? "−" : ""}US$${s}`;
 }
+/** A gain or a loss in dollars, with its sign: "+US$1.20", "−US$0.50"; a figure that rounds to nothing has no sign. */
+export function usdSigned(v: number | null | undefined): string {
+  if (!isNum(v)) return DASH;
+  const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(s.replace(/,/g, "")) === 0 ? `US$${s}` : `${v > 0 ? "+" : "−"}US$${s}`;
+}
 export function price(v: number | null | undefined): string {
   return isNum(v) ? v.toFixed(2) : DASH;
 }

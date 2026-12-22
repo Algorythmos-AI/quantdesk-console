@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -314,6 +314,21 @@ function view(): Fixtures {
     st.slo.heartbeat_age_s = null;
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
+  if (scenario === "closed_today") {
+    // Two trades closed this session: an option that lost more than the day limit of the arming record (US$15), and a
+    // stock that made a little. One more row has no dollars, so it cannot be read; one trade is open, none unpriced.
+    const now2 = Date.now();
+    const made = (n: number, minutesBack: number, o: Record<string, unknown>) => ({ intent_id: intentId("options_clone", now2, 0x60 + n), engine: "options_clone", max_loss_usd: 20, closed_at: iso(todayMs(now2, minutesBack * 60_000)), ...o });
+    const t = f.trades as { trades: unknown[]; open: number; unpriced: number };
+    t.trades = [
+      made(2, 30, { engine: "gap_hunter", asset_class: "stock", symbol: "AAA", side: "buy", qty: 3, entry_avg: 10.5, exit_avg: 11.25, realised_usd: 2.25, max_loss_usd: 1.5, r: 1.5 }),
+      made(1, 40, { asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.75, exit_avg: 0.55, realised_usd: -20, r: -1 }),
+      made(3, 45, { asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.8, exit_avg: 0.9, realised_usd: null, r: null }),
+      ...t.trades,
+    ];
+    t.open = 1;
+    t.unpriced = 0;
+  }
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
   if (scenario === "options_trade" || scenario === "old_mark" || scenario === "overnight" || scenario === "oto_stop_fill" || scenario === "refusal_codes") {
     // One contract held, expiring today, with its stop resting; an earlier entry refused as too dear to size.

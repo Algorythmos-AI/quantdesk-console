@@ -1,5 +1,6 @@
 import { ArmLimits, ArmNote, ArmWord, TileBadge } from "@/components/desk-parts";
 import { Countdown, Sourced, SourcedBlock } from "@/components/client/ages";
+import { RealisedCard, type LossLimits } from "@/components/realised";
 import { headStart, Pane, When } from "@/components/pane";
 import { AccountsSkipped, FreshBadge, NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { ScrollBox } from "@/components/scroll-box";
@@ -13,6 +14,7 @@ import { EXEC_LIMITS } from "@/lib/exec-limits";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { num, usd } from "@/lib/format";
 import { ACCOUNT_SEP, controlFreshness, label, tilesOf } from "@/lib/safety";
+import { readTrades } from "@/lib/reads";
 import { roomOf } from "@/lib/risk-room";
 import { accountLine, accountRows } from "@/lib/snapshot-rows";
 import { deskSafety } from "@/lib/safety-input";
@@ -55,13 +57,24 @@ function riskOf(d: Desk) {
   return { d, view, live, snaps, openPositions, usedGross, allKnown, acct, fresh };
 }
 
+/** How far back the closed trades are read: the week execution counts (Monday to today) is never longer than this. */
+const TRADE_DAYS_BACK = 8;
+
+/** The loss limits to say beside the closed trades: those of the arming record in force, or why there is none. */
+function lossLimits({ d, live }: ReturnType<typeof riskOf>): LossLimits {
+  if (!d.control.ok) return { state: "unknown" };
+  return live && live.record ? { state: "armed", account: live.account_ref, dayUsd: live.record.per_day_max_loss_usd, weekUsd: live.record.per_week_max_loss_usd } : { state: "not-armed" };
+}
+
 /**
  * Dollar limits, latches, kills and caps in one place: what may stop an entry, and how much room is left. Waits for
  * no read: the read is started and, after a short head start, the frame is returned (components/pane.tsx).
  */
 export default async function RiskPage() {
   const risk = loadDesk().then(riskOf);
-  await headStart(risk);
+  // The closed trades are their own read in their own pane: failing, they say so there and take nothing else down.
+  const realised = Promise.all([readTrades(TRADE_DAYS_BACK), risk]);
+  await headStart(risk, realised);
   return (
     <>
       <PageTitle title="Risk" />
@@ -118,6 +131,10 @@ export default async function RiskPage() {
       </Card>
           )}
         </When>
+      </Pane>
+
+      <Pane name="Made or lost on closed trades">
+        <When p={realised}>{([trades, r]) => <RealisedCard trades={trades} limits={lossLimits(r)} nowMs={r.d.now.getTime()} daysBack={TRADE_DAYS_BACK} />}</When>
       </Pane>
 
       <Pane name="Per engine">
