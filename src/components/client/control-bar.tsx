@@ -66,9 +66,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const [review, setReview] = useState(false);
   const [reviewedAt, setReviewedAt] = useState(0);
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
-  // The form's own clock, to the half minute, for the one rule that depends on the time: an arming ends by 16:30 New
-  // York. Zero while the server draws the page (the dialog is closed then). Asked again at the review and at sending.
-  const formNow = useSyncExternalStore(subscribeEvery(1000), () => Math.floor(Date.now() / 30_000) * 30_000, () => 0);
+  // The form's own clock for the one rule that depends on the time: an arming ends by 16:30 New York. It is the next
+  // half minute, never the last one: what the form shows is then never more lenient than the exact time the review and
+  // the sending ask again with, so neither can refuse an arming the form showed no problem for. Zero while the server
+  // draws the page (the dialog is closed then).
+  const formNow = useSyncExternalStore(subscribeEvery(1000), () => Math.ceil(Date.now() / 30_000) * 30_000, () => 0);
   // Each step-up code has its own field: one typed for clearing a kill is never found filled in when arming.
   const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: "", hours: "", armCode: "", clearCode: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});

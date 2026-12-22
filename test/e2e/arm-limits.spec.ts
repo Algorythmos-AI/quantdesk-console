@@ -89,6 +89,23 @@ test.describe("the arm form and the api's US$1 floor", () => {
     expect((await mockLog()).filter((l) => l.path === "/control/arm")).toHaveLength(0);
   });
 
+  test("an arming reviewed in time and sent too late goes back to the form with the reason, and nothing is sent", async ({ page }) => {
+    await newYorkClock(page, 14, 0);
+    const dlg = await disarmAndOpen(page);
+    await fill(dlg, "2.46");
+    await dlg.getByRole("button", { name: "Review" }).click();
+    await expect(page.getByTestId("arm-review")).toBeVisible();
+    // Ten minutes pass on the review before the code is typed: 14:10 and 2.46 hours ends after 16:30.
+    await newYorkClock(page, 14, 10);
+    await dlg.getByLabel(/step-up code/).fill("246810");
+    await dlg.getByRole("button", { name: "Arm with these limits" }).click();
+    await expect(page.getByTestId("arm-review")).toHaveCount(0);
+    await expect(dlg.getByTestId("arm-problems")).toContainText("That ends after 16:30 New York");
+    await expect(dlg.getByTestId("arm-problems")).toContainText("give 2.3 hours or fewer");
+    await expect(page.getByTestId("control-result")).not.toContainText("Armed and audited");
+    expect((await mockLog()).filter((l) => l.path === "/control/arm")).toHaveLength(0);
+  });
+
   test("past 16:30 New York the form says no arming can be made, and offers no review", async ({ page }) => {
     await newYorkClock(page, 17, 0);
     const dlg = await disarmAndOpen(page);
