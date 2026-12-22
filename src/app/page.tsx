@@ -15,7 +15,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { apiFailingCodes, apiShownStatus, failingCodes, overallShownStatus, shownStatus } from "@/lib/health";
-import { protectionOf } from "@/lib/now-state";
+import { protectionOf } from "@/lib/safety";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";

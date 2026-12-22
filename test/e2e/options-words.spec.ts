@@ -30,7 +30,27 @@ test.describe("options: a page to glance at", () => {
     await expect(banner.getByText("Do-not-exercise is sent on anything still held", { exact: false })).toBeHidden();
     await banner.getByText("The rules in full").click();
     await expect(banner.getByText("Do-not-exercise is sent on anything still held", { exact: false })).toBeVisible();
-    await expect(banner.getByText("three hours earlier", { exact: false })).toBeVisible();
+    await expect(banner.getByText("90 min before the close", { exact: false })).toBeVisible();
+  });
+
+  test("on a half day the times are the half day's own, never a full day's", async ({ page, scenario }) => {
+    await scenario("expiry_half_day");
+    await page.goto("/options");
+    const banner = page.getByTestId("expiry-banner");
+    await expect(banner.getByTestId("expiry-close")).toHaveText("Today closes at 13:00 New York.");
+    const steps = banner.getByRole("list", { name: "Expiry-day rules, New York time" }).getByRole("listitem");
+    for (const t of ["11:30", "11:45", "11:55"]) await expect(steps.filter({ hasText: t })).toBeVisible();
+    await expect(banner).not.toContainText("14:");
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("with no calendar the rules carry no clock time", async ({ page, scenario }) => {
+    await scenario("expiry_no_calendar");
+    await page.goto("/options");
+    const banner = page.getByTestId("expiry-banner");
+    await expect(banner.getByTestId("expiry-close")).toContainText("not known");
+    await expect(banner.getByRole("list", { name: "Expiry-day rules, New York time" })).toContainText("90 min before the close");
+    await expect(banner).not.toContainText(/\d\d:\d\d/);
   });
 
   test("states stay in view: a refusal, the api's count, a missing report and its last arrival", async ({ page, scenario }) => {

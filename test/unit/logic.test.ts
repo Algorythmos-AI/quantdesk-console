@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { findDenied } from "@/lib/denylist";
 import { butStale, describeAge, freshnessOf, isStale, staleReason } from "@/lib/freshness";
-import { hero, ladder, timeline, protectionOf } from "@/lib/now-state";
+import { hero, ladder, timeline } from "@/lib/now-state";
+import { protectionOf } from "@/lib/safety";
 import { intentDay, nyDate } from "@/lib/ny";
 import { CLEAN_NEEDED, progressView } from "@/lib/progress-strip";
 import { drawableCurve, MIN_TRADES, rCurve } from "@/lib/r-curve";
