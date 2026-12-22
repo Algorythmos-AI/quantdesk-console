@@ -92,6 +92,18 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await expect(page.getByTestId("realised").getByText(/Day limit:/)).toHaveCount(0);
   });
 
+  test("Risk: an old control document's limits beside the closed trades are said to be late", async ({ page, scenario }) => {
+    await scenario("control_old");
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised").getByTestId("realised-limits-late")).toContainText("these limits may no longer hold");
+  });
+
+  test("Risk: fresh limits beside the closed trades carry no late note", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised-today")).toContainText("Day limit: US$15.00");
+    await expect(page.getByTestId("realised-limits-late")).toHaveCount(0);
+  });
+
   test("Risk: when the trades cannot be read, only that card says unknown and the limits stay", async ({ page, scenario }) => {
     await scenario("down");
     await page.goto("/risk");

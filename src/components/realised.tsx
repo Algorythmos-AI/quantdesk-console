@@ -11,7 +11,8 @@ import { SOURCES } from "@/lib/sources";
 import type { TradesView } from "@/lib/types";
 
 /** The owner's loss limits of the arming record in force, or why there is none to show. */
-export type LossLimits = { state: "armed"; account: string; dayUsd: number; weekUsd: number } | { state: "not-armed" } | { state: "unknown" };
+/** `late`: the control state they are read from is late, or of an age not known, so they may no longer hold (rule 7). */
+export type LossLimits = { state: "armed"; account: string; dayUsd: number; weekUsd: number; late: boolean } | { state: "not-armed"; late: boolean } | { state: "unknown" };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -67,9 +68,10 @@ export function RealisedCard({ trades, limits, nowMs, daysBack }: { trades: ApiR
             </p>
           ) : null}
           {limits.state === "not-armed" ? <p className="text-muted-foreground mt-2 text-xs" data-testid="realised-no-limit">Not armed: no arming record is in force, so no loss limit is shown beside these figures.</p> : null}
+          {limits.state !== "unknown" && limits.late ? <p className="text-warn mt-2 text-xs" data-testid="realised-limits-late">The control state is late, or its age is not known: {limits.state === "armed" ? "these limits" : "\"not armed\""} may no longer hold.</p> : null}
           {limits.state === "unknown" ? <p className="mt-2 text-xs" data-testid="realised-no-limit"><Badge tone="neutral" unknown>Limits not known</Badge> The arming record could not be read, so no loss limit is shown beside these figures.</p> : null}
           <p className="text-muted-foreground mt-2 text-xs" data-testid="realised-note">
-            These are not the figures execution stops entries on. Execution counts the broker&apos;s own change in account value for the day, which includes open positions and fees, so it can reach a limit before closed trades alone do; its latches are in the table below. Trades of every account the api holds are counted here{limits.state === "armed" ? `, and the limits are those of ${limits.account}` : ""}.
+            These are not the figures execution stops entries on. Execution counts the broker&apos;s own change in account value for the day, which includes open positions and fees, so it can reach a limit before closed trades alone do; its latches are in the table below. The sum is made from the order events the api has received: if that feed is held, a closed trade is missing here and this card cannot tell. Trades of every account the api holds are counted here{limits.state === "armed" ? `, and the limits are those of ${limits.account}` : ""}.
           </p>
         </div>
       ) : (

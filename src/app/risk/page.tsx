@@ -63,7 +63,9 @@ const TRADE_DAYS_BACK = 8;
 /** The loss limits to say beside the closed trades: those of the arming record in force, or why there is none. */
 function lossLimits({ d, live }: ReturnType<typeof riskOf>): LossLimits {
   if (!d.control.ok) return { state: "unknown" };
-  return live && live.record ? { state: "armed", account: live.account_ref, dayUsd: live.record.per_day_max_loss_usd, weekUsd: live.record.per_week_max_loss_usd } : { state: "not-armed" };
+  const cf = controlFreshness(d.control.data.as_of, d.now);
+  const late = isStale(cf) || cf.state === "unknown";
+  return live && live.record ? { state: "armed", account: live.account_ref, dayUsd: live.record.per_day_max_loss_usd, weekUsd: live.record.per_week_max_loss_usd, late } : { state: "not-armed", late };
 }
 
 /**
@@ -73,7 +75,13 @@ function lossLimits({ d, live }: ReturnType<typeof riskOf>): LossLimits {
 export default async function RiskPage() {
   const risk = loadDesk().then(riskOf);
   // The closed trades are their own read in their own pane: failing, they say so there and take nothing else down.
-  const realised = Promise.all([readTrades(TRADE_DAYS_BACK), risk]);
+  // If the desk cannot be worked out, the sum is still drawn, with its limits not known.
+  const drawnAt = stampNow();
+  const beside = risk.then(
+    (r) => ({ limits: lossLimits(r), nowMs: r.d.now.getTime() }),
+    (): { limits: LossLimits; nowMs: number } => ({ limits: { state: "unknown" }, nowMs: drawnAt }),
+  );
+  const realised = Promise.all([readTrades(TRADE_DAYS_BACK), beside]);
   await headStart(risk, realised);
   return (
     <>
@@ -134,7 +142,7 @@ export default async function RiskPage() {
       </Pane>
 
       <Pane name="Made or lost on closed trades">
-        <When p={realised}>{([trades, r]) => <RealisedCard trades={trades} limits={lossLimits(r)} nowMs={r.d.now.getTime()} daysBack={TRADE_DAYS_BACK} />}</When>
+        <When p={realised}>{([trades, b]) => <RealisedCard trades={trades} limits={b.limits} nowMs={b.nowMs} daysBack={TRADE_DAYS_BACK} />}</When>
       </Pane>
 
       <Pane name="Per engine">
