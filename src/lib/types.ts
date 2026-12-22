@@ -159,18 +159,29 @@ export interface Report {
   summary: Record<string, number | string | null>;
 }
 
-/** `GET /trades`: booked trades, newest close first, from order events. `symbol` is deliberately not kept. */
+/** `GET /trades`: booked trades, newest close first, from order events. */
 export interface BookedTrade {
   intentId: string;
   engine: string;
   r: number | null;
   realisedUsd: number;
   closedAt: string;
+  /** The blotter's own columns. Each is null when the api's row does not carry it readably: drawn as a dash, never guessed. */
+  /** The underlying's symbol, for the blotter's table only (owner decision, 22 Dec 2026): no chart is handed it (rule 9). */
+  symbol: string | null;
+  assetClass: "stock" | "option" | null;
+  side: "buy" | "sell" | null;
+  qty: number | null;
+  /** Per unit (a share, or one contract's quoted price): `realisedUsd` already carries an option's hundred. */
+  entryAvg: number | null;
+  exitAvg: number | null;
 }
 export interface TradesView {
   trades: BookedTrade[];
   open: number;
   unpriced: number;
+  /** Rows of the answer that could not be read as a trade: said wherever a total is drawn, never left out unseen. */
+  skipped: number;
 }
 
 /** `GET /api/focus` and `GET /api/edition/{date}`. */
