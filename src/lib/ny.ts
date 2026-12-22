@@ -50,6 +50,25 @@ export function nyDaysSince(dayOrIso: string, nowMs: number): number | null {
   return Math.round((today - d) / 86_400_000);
 }
 
+const wallFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** New York's wall clock at an instant, read as if it were UTC: only differences between two of these are used. */
+function nyWallAsUtc(ms: number): number {
+  const p = Object.fromEntries(wallFmt.formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)])) as Record<string, number>;
+  return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!);
+}
+
+/**
+ * The instant New York's clock reads `hh:mm` on the New York day `day` (YYYY-MM-DD). Worked out from New York's own
+ * clock at a first guess, so it is right on both sides of a clock change (which is at 02:00, before any time asked here).
+ */
+export function nyInstant(day: string, hh: number, mm: number): number {
+  const [y, m, d] = day.split("-").map(Number);
+  const wanted = Date.UTC(y!, m! - 1, d!, hh, mm);
+  const guess = wanted + 5 * 3_600_000;
+  return guess + (wanted - nyWallAsUtc(guess));
+}
+
 /** The session day inside an intent id (`qd-<engine>-YYYYMMDD-<hash>`), as YYYY-MM-DD, or null. */
 export function intentDay(intentId: string): string | null {
   const m = /^qd-[a-z][a-z0-9_]{1,23}-(\d{4})(\d{2})(\d{2})-[0-9a-f]{16}$/.exec(intentId);

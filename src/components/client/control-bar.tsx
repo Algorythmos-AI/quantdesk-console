@@ -5,8 +5,10 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { armExpiry, armProblems as armProblemsOf, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { armEndProblem, armLengthHint } from "@/lib/arm-end";
 import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
+import { subscribeEvery } from "./use-now";
 import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, subscribeControlOutcome } from "./control-outcome";
 import { nyStamp } from "@/lib/ny";
 import { envGate, type EnvView } from "@/lib/desk-env";
@@ -64,6 +66,9 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const [review, setReview] = useState(false);
   const [reviewedAt, setReviewedAt] = useState(0);
   const calls = useSyncExternalStore(subscribeControlOutcome, controlCallsNow, controlCallsNow);
+  // The form's own clock, to the half minute, for the one rule that depends on the time: an arming ends by 16:30 New
+  // York. Zero while the server draws the page (the dialog is closed then). Asked again at the review and at sending.
+  const formNow = useSyncExternalStore(subscribeEvery(1000), () => Math.floor(Date.now() / 30_000) * 30_000, () => 0);
   // Each step-up code has its own field: one typed for clearing a kill is never found filled in when arming.
   const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: "", hours: "", armCode: "", clearCode: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
@@ -111,9 +116,11 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     max_gross_usd: num(form.gross),
     expires_at: armExpiry(startMs, num(form.hours)),
   });
-  const armProblems = (): string[] => {
+  const armProblems = (nowMs: number): string[] => {
     const b = armBody(0);
-    return armProblemsOf({ ...b, account, hours: num(form.hours) });
+    // When it would end, judged at `nowMs`: the form's own clock while it is typed, then the moment of the review, then of sending.
+    const end = nowMs > 0 ? armEndProblem(nowMs, num(form.hours)) : null;
+    return [...armProblemsOf({ ...b, account, hours: num(form.hours) }), ...(end ? [end] : [])];
   };
 
   const keyOf = (p: Pending) => controlKey(p.kind, p.kind === "kill" ? p.state : undefined, form.scope);
@@ -126,6 +133,12 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     if (refusalOf(pending) !== null) return;
     // Never an arming on an environment that is not known and current now (D-032).
     if (pending.kind === "arm" && envBlocks) return;
+    // Never an arming the api would refuse for when it ends: the clock has moved since the review. Back to the form,
+    // which says why.
+    if (pending.kind === "arm" && armProblems(sentNow()).length > 0) {
+      setReview(false);
+      return;
+    }
     const key = keyOf(pending);
     // At once, not at the next draw: this same call is on its way already. A kill is held back by nothing else.
     const scoped = pending.kind === "kill" || pending.kind === "kill_clear";
@@ -157,7 +170,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     void askConsole().then((ok) => (ok ? router.refresh() : undefined));
   };
 
-  const problems = pending?.kind === "arm" ? armProblems() : [];
+  const problems = pending?.kind === "arm" ? armProblems(formNow) : [];
   const refusal = pending ? refusalOf(pending) : null;
   const noAccount = refusal === "no_account";
   const pickOne = refusal === "pick_account";
@@ -295,8 +308,9 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             onSubmit={(e) => {
               e.preventDefault();
               if (pending.kind === "arm" && !review) {
-                if (armProblems().length === 0 && !envBlocks) {
-                  setReviewedAt(sentNow());
+                const at = sentNow();
+                if (armProblems(at).length === 0 && !envBlocks) {
+                  setReviewedAt(at);
                   setReview(true);
                 }
                 return;
@@ -423,7 +437,8 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                 <label className="block text-sm">Most it may lose in a week (US$)<input className={field} inputMode="decimal" value={form.week} onChange={set("week")} /></label>
                 <label className="block text-sm">Most positions at once<input className={field} inputMode="numeric" value={form.positions} onChange={set("positions")} /></label>
                 <label className="block text-sm">Most gross exposure (US$)<input className={field} inputMode="decimal" value={form.gross} onChange={set("gross")} /></label>
-                <label className="block text-sm">Armed for (hours, up to 24)<input className={field} inputMode="decimal" value={form.hours} onChange={set("hours")} /></label>
+                <label className="block text-sm">Armed for (hours)<input className={field} inputMode="decimal" value={form.hours} onChange={set("hours")} aria-describedby="arm-length-hint" /></label>
+                <p id="arm-length-hint" className="text-muted-foreground text-xs" data-testid="arm-length-hint">{formNow > 0 ? armLengthHint(formNow) : "An arming must end by 16:30 New York on the day it is made."}</p>
                 {/* A figure the api would refuse (ARM_ZERO_LIMIT) is said as soon as it is typed; the rest once the length is given. */}
                 {problems.length > 0 && (form.hours !== "" || problems.some((p) => p.includes("ARM_ZERO_LIMIT"))) ? (
                   <ul className="text-bad list-disc pl-5 text-sm" data-testid="arm-problems">{problems.map((p) => <li key={p}>{p}</li>)}</ul>

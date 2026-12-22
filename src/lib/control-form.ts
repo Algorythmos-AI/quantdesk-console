@@ -39,6 +39,7 @@ const ZERO_LIMIT = "the api refuses a zero or anything under US$1 (ARM_ZERO_LIMI
 /**
  * Why the arm form may not go on to its review (and so to the step-up code), in words; none when it may. A figure the
  * api would refuse is said here, before the owner types a code. An engine left empty is not sent, so not refused.
+ * When it would end is a separate question, asked with the clock (lib/arm-end.ts).
  */
 export function armProblems(b: ArmFigures): string[] {
   const out: string[] = [];
