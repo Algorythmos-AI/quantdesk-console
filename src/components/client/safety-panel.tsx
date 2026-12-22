@@ -13,6 +13,7 @@ import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 const OVERALL: Record<SafetyView["overall"] | "held_idle" | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
   rereading: { tone: "warn", word: "Being read again", line: "What is shown is the last answer, from before this page was opened. It is not an all-clear until the new answer is in." },
   on: { tone: "bad", word: "A switch is on", line: "At least one kill or latch is in force." },
+  unprotected: { tone: "bad", word: "Position not protected", line: "A position has no protective stop at the broker." },
   unknown: { tone: "warn", word: "Not known", line: "At least one source is missing or in dispute. This is not an all-clear." },
   degraded: { tone: "warn", word: "Execution reports a problem", line: "No kill or latch is on, but execution's own health is not ok (for example the broker and its journal disagree). The tile says which. This is not an all-clear." },
   stale: { tone: "warn", word: "A source is late", line: "No switch reads on, but a source is late, so this may no longer hold." },
@@ -90,6 +91,14 @@ export function SafetyPanelHost({ stamp, compact = false }: { stamp: number; com
   return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} compact={compact} />;
 }
 
+/** The unprotected positions in a sentence, and what the switches read beside them: never "off" unless all of them are. */
+function unprotectedLine(v: SafetyView): string {
+  const n = v.unprotectedCount;
+  const said = `${n} position${n === 1 ? "" : "s"} ${v.unprotectedLate ? "had" : n === 1 ? "has" : "have"} no protective stop at the broker${v.unprotectedLate ? " when last heard" : ""}.`;
+  if (v.overall === "on") return said;
+  return `${said} ${v.switchesClear ? "Every switch reads off." : "The switches are not all clear either: the tiles say which."}`;
+}
+
 /**
  * The safety tiles: three states, never colour alone, and never "all clear" while a source is stale, unknown or in
  * dispute (#707), nor once the page itself has stopped being redrawn. The sources' ages count on in the browser. A "switch is on" stays shown: a stopped page
@@ -100,13 +109,14 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
   // Every source is as old as the server found it plus the time since: one that passes its limit here turns late here.
   const view = ageSafetyView(drawn, age);
   const stalled = age > NOT_CURRENT_AFTER_S;
-  // A switch that is on, or a state already unknown, is shown as it is. Anything that vouches for the desk is not
+  // A switch that is on, a position without a stop, or a state already unknown, is shown as it is. Anything that vouches for the desk is not
   // repeated from an earlier draw or from a page that has stopped being redrawn.
   const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
-  const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
+  const overall = view.overall === "on" || view.overall === "unprotected" ? view.overall : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
   // Held with no account armed: the arm tiles are all read and all off, so the sentence says which of the two it is.
   const noneArmed = view.tiles.some((t) => t.kind === "arm") && view.tiles.filter((t) => t.kind === "arm").every((t) => t.on === false);
-  const o = overall === "held_idle" && noneArmed ? { ...OVERALL.held_idle, line: "Execution holds new entries, but no account is armed, so no trade is missed. No kill is set: each held tile says why." } : OVERALL[overall];
+  const base = overall === "held_idle" && noneArmed ? { ...OVERALL.held_idle, line: "Execution holds new entries, but no account is armed, so no trade is missed. No kill is set: each held tile says why." } : OVERALL[overall];
+  const o = view.unprotectedCount === 0 ? base : overall === "unprotected" ? { ...base, line: unprotectedLine(view) } : overall === "on" ? { ...base, line: `${base.line} ${unprotectedLine(view)}` } : base;
   // An engine's own page reads at a glance: while entries are only held, the word stays in view and the why folds
   // behind Explain. Today, with the full card, keeps every sentence open.
   const foldWhy = compact && (overall === "held" || overall === "held_idle");

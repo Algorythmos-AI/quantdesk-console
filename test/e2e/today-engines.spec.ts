@@ -10,11 +10,25 @@ test.describe("Today's line for each other engine", () => {
     await expect(row.locator("[data-sourced-block]")).toHaveCount(0);
   });
 
-  test("a position with no stop at the broker is said in red words, even while the switches read all clear", async ({ page, scenario }) => {
+  test("a position with no stop at the broker is said in red words, and the verdict above it is not all clear", async ({ page, scenario }) => {
     await scenario("unprotected");
     await page.goto("/");
     await expect(page.getByTestId("today-engine-gap_hunter")).toContainText("not protected at broker");
     await expect(page.getByTestId("today-engine-gap_hunter").locator('[data-tone="bad"]')).toBeVisible();
+    const panel = page.getByTestId("safety-panel");
+    await expect(panel).toHaveAttribute("data-overall", "unprotected");
+    await expect(panel.locator("[data-verdict]")).toHaveText("Position not protected");
+    await expect(panel).toContainText("1 position has no protective stop at the broker. Every switch reads off.");
+    await expect(panel).not.toContainText("All clear");
+    await expect(page.getByTestId("tile-protect-gap_hunter")).toContainText("Not protected");
+  });
+
+  test("a kill beside an unprotected position: the verdict says both", async ({ page, scenario }) => {
+    await scenario("unprotected_killed");
+    await page.goto("/");
+    const panel = page.getByTestId("safety-panel");
+    await expect(panel).toHaveAttribute("data-overall", "on");
+    await expect(panel).toContainText("At least one kill or latch is in force. 1 position has no protective stop at the broker.");
   });
 
   test("a late snapshot frames the line as late, never as current", async ({ page, scenario }) => {
@@ -33,6 +47,8 @@ test.describe("Today's line for each other engine", () => {
     const row = page.getByTestId("today-engine-gap_hunter");
     await expect(row).toContainText("protection not confirmed: no stop id");
     await expect(row).not.toContainText("protected at broker");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
+    await expect(page.getByTestId("tile-protect-gap_hunter")).toContainText("Stop not confirmed");
   });
   test("a bare position and an unconfirmed one are both said: one reading never hides the other", async ({ page, scenario }) => {
     await scenario("mixed_protection");

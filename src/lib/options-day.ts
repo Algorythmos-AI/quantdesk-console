@@ -181,15 +181,27 @@ export function occExpiry(occ: string | null): string | null {
   return m ? `20${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
+export interface ExpiryRule {
+  /** New York time, "HH:MM", worked out from today's close; null when the close is not known. */
+  at: string | null;
+  minutesBeforeClose: number;
+  words: string;
+  short: string;
+}
+
 /**
- * Execution's expiry-day rules (`risk/limits.py`, H8 and E9), measured back from the session's close: for a 16:00 close
- * 14:30, 14:45 and 14:55 New York time; a 13:00 half day moves each by three hours.
+ * Execution's expiry-day rules (`risk/limits.py`, H8 and E9), measured back from the session's close (`close`, New York
+ * "HH:MM"): 14:30, 14:45 and 14:55 for a 16:00 close, 11:30, 11:45 and 11:55 for a 13:00 one. With no close known the
+ * rules carry no time: a full day is never assumed (rule 7).
  */
-export const EXPIRY_RULES = [
-  { at: beforeClose("16:00", L.optionNoOpenBeforeCloseMin), minutesBeforeClose: L.optionNoOpenBeforeCloseMin, words: "No new openings in a contract that expires today.", short: "No new openings" },
-  { at: beforeClose("16:00", L.optionFlatBeforeCloseMin), minutesBeforeClose: L.optionFlatBeforeCloseMin, words: "Every contract expiring today is flattened from then on.", short: "Flattened" },
-  { at: beforeClose("16:00", L.optionDneBeforeCloseMin), minutesBeforeClose: L.optionDneBeforeCloseMin, words: "Do-not-exercise is sent on anything still held (the broker asks before 15:00).", short: "Do-not-exercise sent" },
-] as const;
+export function expiryRules(close: string | null): ExpiryRule[] {
+  const rule = (minutesBeforeClose: number, short: string, words: string): ExpiryRule => ({ at: close === null ? null : beforeClose(close, minutesBeforeClose), minutesBeforeClose, words, short });
+  return [
+    rule(L.optionNoOpenBeforeCloseMin, "No new openings", "No new openings in a contract that expires today."),
+    rule(L.optionFlatBeforeCloseMin, "Flattened", "Every contract expiring today is flattened from then on."),
+    rule(L.optionDneBeforeCloseMin, "Do-not-exercise sent", "Do-not-exercise is sent on anything still held."),
+  ];
+}
 
 export interface PositionFacts {
   /** The tightest resting stop among the position's stop orders, or null when none is among the working orders. */

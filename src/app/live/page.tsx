@@ -34,7 +34,7 @@ function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
   const text = `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left`;
   // Zero on a row that is not armed is not a cap: no budget is in force, and that is what is said.
-  const zero = b.armed ? text : "No budget in force: this engine is not armed.";
+  const zero = b.armed ? text : "No budget in force: execution reports this engine not armed.";
   return <Stat label="Budget used" value={usd(b.used_usd)} sub={b.budget_usd > 0 ? undefined : zero} meter={b.budget_usd > 0 ? { value: b.used_usd, max: b.budget_usd, text } : undefined} />;
 }
 

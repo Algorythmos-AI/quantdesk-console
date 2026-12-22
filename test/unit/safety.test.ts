@@ -308,3 +308,43 @@ describe("execution's pauses (entries_off_codes)", () => {
     expect(safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: paused([]) } })).overall).toBe("clear");
   });
 });
+
+describe("a position without a stop at the broker is never under an all-clear", () => {
+  const bare = (r: SnapshotRow) => { r.state.positions[0]!.protected_at_broker = false; r.state.positions[0]!.stop_order_ids = []; };
+  const gap = (over: (r: SnapshotRow) => void, more: Partial<SafetyInput> = {}) => safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", over), options_clone: snap("options_clone") }, ...more }));
+
+  it("draws no tile when every position has its stop", () => {
+    const v = safetyView(input());
+    expect(v.tiles.some((t) => t.kind === "protect")).toBe(false);
+    expect(v).toMatchObject({ overall: "clear", unprotectedCount: 0, switchesClear: true });
+  });
+  it("is the verdict, with its own tile first, while every switch reads off", () => {
+    const v = gap(bare);
+    expect(v).toMatchObject({ overall: "unprotected", unprotectedCount: 1, unprotectedLate: false, switchesClear: true, onCount: 0 });
+    expect(v.tiles[0]).toMatchObject({ key: "protect-gap_hunter", word: "Not protected", tone: "bad" });
+  });
+  it("outranks what is only not known, but a switch that is on keeps the word", () => {
+    expect(gap(bare, { control: { ok: false } })).toMatchObject({ overall: "unprotected", switchesClear: false });
+    expect(gap((r) => (bare(r), (r.state.latches = ["DAY_LOSS"])))).toMatchObject({ overall: "on", unprotectedCount: 1 });
+  });
+  it("stays said when its snapshot is late, at the draw or later in the browser", () => {
+    for (const v of [gap((r) => (bare(r), (r.stale = true), (r.age_s = 120))), ageSafetyView(gap(bare), 500)]) {
+      expect(v).toMatchObject({ overall: "unprotected", unprotectedLate: true, switchesClear: false });
+      expect(tile(v, "protect-gap_hunter").detail).toContain("last heard");
+    }
+  });
+  it("a flag with no stop id is not known: not an all-clear, and not called unprotected", () => {
+    const v = gap((r) => (r.state.positions[0]!.stop_order_ids = []));
+    expect(v).toMatchObject({ overall: "unknown", unprotectedCount: 0 });
+    expect(tile(v, "protect-gap_hunter")).toMatchObject({ on: null, word: "Stop not confirmed" });
+  });
+  it("counts every account's row, and says an unconfirmed position beside a bare one", () => {
+    const one = (snap("gap_hunter", bare) as { ok: true; data: { rows: SnapshotRow[] } }).data.rows[0]!;
+    const two = structuredClone(one);
+    two.account_ref = "live-second";
+    two.state.positions.push({ ...two.state.positions[0]!, protected_at_broker: true, stop_order_ids: [] });
+    const v = safetyView(input({ snapshots: { gap_hunter: { ok: true, data: { rows: [one, two] } }, options_clone: snap("options_clone") } }));
+    expect(v.unprotectedCount).toBe(2);
+    expect(tile(v, "protect-gap_hunter@live-second").detail).toMatch(/1 position has no protective stop.*not confirmed/);
+  });
+});

@@ -222,7 +222,7 @@ function ExpiryBanner({ day }: { day: Day }) {
   return expiringToday.length > 0 ? (
       <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
         <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>
-        <ExpiryTimeline />
+        <ExpiryTimeline close={day.d.closesAt} />
       </section>
   ) : null;
 }

@@ -15,7 +15,7 @@ import { loadDesk, type Desk } from "@/lib/desk-data";
 import type { SnapshotRow } from "@/lib/types";
 import { freshnessOf, isStale } from "@/lib/freshness";
 import { apiFailingCodes, apiShownStatus, failingCodes, overallShownStatus, shownStatus } from "@/lib/health";
-import { protectionOf } from "@/lib/now-state";
+import { protectionOf } from "@/lib/safety";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
@@ -114,7 +114,7 @@ function EngineFigures({ name, snap }: { name: string | null; snap: SnapshotRow 
           value={st ? usd(st.used_usd) : "Not known"}
           // A budget of zero is a cap the owner set, said in words: it has no share to draw, so it has no bar. On a row
           // that is not armed it is no cap at all: no budget is in force, and that is what is said.
-          sub={st && !(st.budget_usd > 0) ? (st.armed ? `of a ${usd(st.budget_usd)} budget` : "No budget in force: this engine is not armed") : undefined}
+          sub={st && !(st.budget_usd > 0) ? (st.armed ? `of a ${usd(st.budget_usd)} budget` : "No budget in force: execution reports this engine not armed") : undefined}
           meter={st && st.budget_usd > 0 ? { value: st.used_usd, max: st.budget_usd, text: `${usd(st.used_usd)} of ${usd(st.budget_usd)}` } : undefined}
         />
         <Stat label="Positions" value={st ? String(st.positions.length) : "Not known"} sub={positionsSub} />

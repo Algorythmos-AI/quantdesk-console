@@ -48,7 +48,7 @@ export default async function TradesPage() {
     <>
       <PageTitle title="Trades" />
       <p className="text-muted-foreground text-sm">
-        Booked trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the dollars it risked to its stop: +1.00R made what it risked.
+        Booked trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the most its entry said it could lose: +1.00R made that much.
       </p>
       {!t.ok ? <ReadFailed what="Trades" r={t} source={SOURCES.trades} /> : null}
       {t.ok ? (
@@ -62,7 +62,7 @@ export default async function TradesPage() {
         </div>
       ) : null}
       {t.ok && t.data.trades.length > 0 ? <TradeBlotter trades={t.data.trades} /> : null}
-      {t.ok && trades.length === 0 ? <NotReported what="Trades" why={t.data.unpriced > 0 ? `No closed trade of the last ${DAYS_BACK} days is priced yet.` : `No trade has closed in the last ${DAYS_BACK} days.`} source={SOURCES.trades} /> : null}
+      {t.ok && trades.length === 0 ? <NotReported what="Trades" why={t.data.unpriced > 0 || t.data.skipped > 0 ? `No closed trade of the last ${DAYS_BACK} days can be listed: the counts above say why.` : `No trade has closed in the last ${DAYS_BACK} days.`} source={SOURCES.trades} /> : null}
       {t.ok && trades.length > 0 && !curve ? <NotReported what="R curve" why={`Only ${priced} booked ${priced === 1 ? "trade has" : "trades have"} an R: a curve needs at least ${MIN_TRADES}.`} /> : null}
       {curve ? (
         <>
