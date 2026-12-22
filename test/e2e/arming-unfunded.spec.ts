@@ -13,5 +13,5 @@ test("an engine the arming gives no budget is not a dispute: the tile says Armed
   await expect(arming).toHaveAttribute("data-on", "true");
   await expect(arming).toContainText("No budget for Gap Hunter in this arming");
   await expect(page.getByTestId("safety-panel")).not.toContainText("In dispute");
-  await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "unknown");
+  await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
 });
