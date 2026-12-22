@@ -438,7 +438,10 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     // As the api does: an arming whose dialog showed another environment than api.json's is an audited refusal.
     if (scenario === "env_mismatch") return send(res, 422, { error: "ARM_REFUSED", codes: ["ENV_MISMATCH"] });
     if (arm.armed && !ENV_SCENARIOS.has(scenario)) return send(res, 422, { error: "ARM_REFUSED", codes: ["ALREADY_ARMED"] });
-    const record = { schema: "quantdesk/control@1", type: "arm", issued_at: iso(Date.now()), actor: "owner", ...doc, env: PAPER_SCENARIOS.has(scenario) ? "paper" : "live" };
+    // The end is counted on this server's clock, four hours on, not taken from the request: the browser tests arm with
+    // the browser's clock held at a New York morning (fixtures.ts `newYorkMorning`), because the form refuses an arming
+    // that would end after 16:30 New York, so the request's own end may be hours behind the clock the console draws by.
+    const record = { schema: "quantdesk/control@1", type: "arm", issued_at: iso(Date.now()), actor: "owner", ...doc, expires_at: iso(Date.now() + 4 * 3_600_000), env: PAPER_SCENARIOS.has(scenario) ? "paper" : "live" };
     arm.armed = true;
     arm.record = record;
     return send(res, 200, { record, audit: entry() });

@@ -1,4 +1,4 @@
-import { expect, mockLog, test } from "./fixtures";
+import { expect, mockLog, newYorkMorning, test } from "./fixtures";
 
 // D-032: the desk may trade the owner's own paper account. Every page says which environment the account's latest
 // snapshot names, with an icon and a word (rule 7); unknown is never drawn as live, and the arm dialog offers no send
@@ -50,6 +50,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
 
   test("the arm review on paper names PAPER and the request carries env paper", async ({ page, scenario }) => {
     await scenario("env_paper");
+    await newYorkMorning(page);
     await page.goto("/live");
     const dlg = page.getByRole("dialog");
     await page.getByRole("button", { name: "Arm…" }).click();
@@ -60,7 +61,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("1");
     await dlg.getByLabel("Most gross exposure (US$)").fill("100");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     const review = page.getByTestId("arm-review");
     await expect(review).toContainText("You are arming PAPER trading on paper-main");
@@ -84,6 +85,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
 
   test("the api's ENV_MISMATCH is shown as a refusal with its audit line", async ({ page, scenario }) => {
     await scenario("env_mismatch");
+    await newYorkMorning(page);
     await page.goto("/live");
     const dlg = page.getByRole("dialog");
     await page.getByRole("button", { name: "Arm…" }).click();
@@ -94,7 +96,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("1");
     await dlg.getByLabel("Most gross exposure (US$)").fill("100");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     // A valid code: the api checks the step-up before anything else, so ENV_MISMATCH is the answer to a proven owner.
     await dlg.getByLabel(/step-up code/).fill("246810");

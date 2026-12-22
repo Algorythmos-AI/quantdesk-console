@@ -1,4 +1,4 @@
-import { emit, expect, mockLog, scan, test } from "./fixtures";
+import { emit, expect, mockLog, newYorkMorning, scan, test } from "./fixtures";
 
 test.describe("today: #707 safety tiles", () => {
   test("reads all clear only from fresh, known sources", async ({ page }) => {
@@ -377,6 +377,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     expect(JSON.parse(posts[0]!.body)).toEqual({ account_ref: "live-main" });
   });
   test("arming has no default dollar figure, shows the figures, and needs the step-up code", async ({ page }) => {
+    await newYorkMorning(page);
     await page.goto("/live");
     await page.getByRole("button", { name: "Disarm" }).click();
     await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
@@ -410,7 +411,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("2");
     await dlg.getByLabel("Most gross exposure (US$)").fill("120");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     await expect(page.getByTestId("arm-review")).toContainText("US$50.00");
     await expect(page.getByTestId("arm-review")).toContainText("Total budgets: US$120.00");
@@ -430,7 +431,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("2");
     await dlg.getByLabel("Most gross exposure (US$)").fill("120");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     await expect(dlg.getByLabel(/step-up code/)).toHaveValue(""); // the refused arm's code went with its dialog
     await dlg.getByLabel(/step-up code/).fill("246810");
