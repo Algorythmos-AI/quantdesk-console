@@ -11,7 +11,8 @@ const TONE = { Won: "good", Lost: "bad", Flat: "neutral" } as const;
 
 /**
  * Every booked trade as a row, newest close first: when it closed, which engine, what it was, how many, in and out,
- * and what it made or lost in dollars and in R. No symbol: the console keeps none for a booked trade (`parseTrades`).
+ * and what it made or lost in dollars and in R. The symbol is the underlying's, shown in this table as the positions
+ * tables show it (owner decision, 22 Dec 2026); the charts on the page are handed none.
  * The result is a word with its icon beside the signed figure, never colour alone. A column the api did not send
  * readably is a dash.
  */
@@ -22,14 +23,15 @@ export function TradeBlotter({ trades }: { trades: readonly BookedTrade[] }) {
     <Card aria-labelledby="blotter-h" data-testid="blotter">
       <CardTitle id="blotter-h">Blotter</CardTitle>
       <p className="text-muted-foreground text-sm" data-testid="blotter-summary">
-        {rows.length < trades.length ? `The newest ${BLOTTER_ROWS} of ${trades.length} booked trades` : `${trades.length} booked ${trades.length === 1 ? "trade" : "trades"}`}, newest close first · all {trades.length} together {usdSigned(totalCents / 100)}. Prices are per share, or per contract as quoted; the dollars carry an option&apos;s hundred. Fees are not in them.
+        {rows.length < trades.length ? `The newest ${BLOTTER_ROWS} of ${trades.length} booked trades` : `${trades.length} booked ${trades.length === 1 ? "trade" : "trades"}`}, newest close first · all {trades.length} together {usdSigned(totalCents / 100)}. For an option the symbol is the underlying&apos;s. Prices are per share, or per contract as quoted; the dollars carry an option&apos;s hundred. Fees are not in them.
       </p>
       <div className="mt-2">
         <ScrollBox label="Booked trades">
-          <table className="w-full min-w-[46rem] text-left text-sm">
+          <table className="w-full min-w-[50rem] text-left text-sm">
             <thead className="bg-muted text-xs">
               <tr>
                 <th scope="col" className="p-2">Closed</th>
+                <th scope="col" className="p-2">Symbol</th>
                 <th scope="col" className="p-2">Engine</th>
                 <th scope="col" className="p-2">Kind</th>
                 <th scope="col" className="p-2">Side</th>
@@ -47,6 +49,7 @@ export function TradeBlotter({ trades }: { trades: readonly BookedTrade[] }) {
                 return (
                   <tr key={t.intentId} className="border-border border-t" data-testid="blotter-row">
                     <td className="p-2 whitespace-nowrap"><NyTime iso={t.closedAt} /></td>
+                    <th scope="row" className="p-2 font-medium">{t.symbol ?? DASH}</th>
                     <td className="p-2">{label(t.engine)}</td>
                     <td className="p-2">{kindWord(t) ?? DASH}</td>
                     <td className="p-2">{sideWord(t) ?? DASH}</td>

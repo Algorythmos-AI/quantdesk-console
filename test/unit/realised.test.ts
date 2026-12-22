@@ -5,7 +5,7 @@ import { atOrPast, nyWeekStart, realisedOf, realisedWord } from "@/lib/realised"
 import { BLOTTER_ROWS, blotterRows, kindWord, resultWord, sideWord } from "@/lib/trades";
 import type { BookedTrade } from "@/lib/types";
 
-const trade = (closedAt: string, realisedUsd: number, over: Partial<BookedTrade> = {}): BookedTrade => ({ intentId: `qd-x-${closedAt}-${realisedUsd}`, engine: "options_clone", r: null, realisedUsd, closedAt, assetClass: "option", side: "buy", qty: 1, entryAvg: 0.75, exitAvg: 0.55, ...over });
+const trade = (closedAt: string, realisedUsd: number, over: Partial<BookedTrade> = {}): BookedTrade => ({ intentId: `qd-x-${closedAt}-${realisedUsd}`, engine: "options_clone", r: null, realisedUsd, closedAt, symbol: "SPY", assetClass: "option", side: "buy", qty: 1, entryAvg: 0.75, exitAvg: 0.55, ...over });
 const row = (over: Record<string, unknown> = {}) => ({ intent_id: "qd-options_clone-20261223-00000000000000aa", engine: "options_clone", asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.75, exit_avg: 0.55, realised_usd: -20, max_loss_usd: 20, r: -1, closed_at: "2026-12-23T15:00:00Z", ...over });
 
 // Wednesday 23 Dec 2026, 11:00 in New York (16:00 UTC).
@@ -57,16 +57,15 @@ describe("dollars made or lost on closed trades", () => {
 });
 
 describe("the trades answer", () => {
-  it("keeps the blotter's columns and still no symbol", () => {
+  it("keeps the blotter's columns, the symbol among them", () => {
     const p = parseTrades({ trades: [row()], open: 0, unpriced: 0 })!;
-    expect(p.trades[0]).toMatchObject({ assetClass: "option", side: "buy", qty: 1, entryAvg: 0.75, exitAvg: 0.55, realisedUsd: -20, r: -1 });
+    expect(p.trades[0]).toMatchObject({ symbol: "SPY", assetClass: "option", side: "buy", qty: 1, entryAvg: 0.75, exitAvg: 0.55, realisedUsd: -20, r: -1 });
     expect(p.skipped).toBe(0);
-    expect(JSON.stringify(p)).not.toMatch(/SPY|symbol/);
   });
   it("keeps a trade whose blotter column does not fit: the column is a dash, the dollars still count", () => {
-    const p = parseTrades({ trades: [row({ qty: "one", side: "hold", asset_class: "future", entry_avg: null, exit_avg: 0 })], open: 0, unpriced: 0 })!;
+    const p = parseTrades({ trades: [row({ symbol: "spy 600C <b>", qty: "one", side: "hold", asset_class: "future", entry_avg: null, exit_avg: 0 })], open: 0, unpriced: 0 })!;
     expect(p.trades).toHaveLength(1);
-    expect(p.trades[0]).toMatchObject({ assetClass: null, side: null, qty: null, entryAvg: null, exitAvg: null, realisedUsd: -20 });
+    expect(p.trades[0]).toMatchObject({ symbol: null, assetClass: null, side: null, qty: null, entryAvg: null, exitAvg: null, realisedUsd: -20 });
     expect(p.skipped).toBe(0);
   });
   it("counts a row with no dollars or no readable close time as skipped, never drops it unseen", () => {

@@ -159,7 +159,7 @@ export interface Report {
   summary: Record<string, number | string | null>;
 }
 
-/** `GET /trades`: booked trades, newest close first, from order events. `symbol` is deliberately not kept. */
+/** `GET /trades`: booked trades, newest close first, from order events. */
 export interface BookedTrade {
   intentId: string;
   engine: string;
@@ -167,6 +167,8 @@ export interface BookedTrade {
   realisedUsd: number;
   closedAt: string;
   /** The blotter's own columns. Each is null when the api's row does not carry it readably: drawn as a dash, never guessed. */
+  /** The underlying's symbol, for the blotter's table only (owner decision, 22 Dec 2026): no chart is handed it (rule 9). */
+  symbol: string | null;
   assetClass: "stock" | "option" | null;
   side: "buy" | "sell" | null;
   qty: number | null;

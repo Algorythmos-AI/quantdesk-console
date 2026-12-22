@@ -5,7 +5,7 @@ import { nyDate } from "./ny";
 /**
  * The api's booked trades (`GET /trades`) as the R curve's input. Every trade the api lists is booked: it is closed and
  * priced against its intent's risk. A trade with no R (no risk on its intent) is left to the curve to skip, never
- * counted as zero. The symbol never reaches this far (`parseTrades` drops it), and the day is New York's.
+ * counted as zero. The symbol is left behind here (an `RTrade` has none), so no chart can draw it; the day is New York's.
  * Oldest first, as the curve runs forward in time.
  */
 export function tradesFromApi(trades: readonly BookedTrade[]): RTrade[] {

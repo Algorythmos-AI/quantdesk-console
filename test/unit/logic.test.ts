@@ -104,12 +104,13 @@ describe("R curve and the Trades rules", () => {
     expect(drawableCurve([{ day: "d", r: 1 }, { day: "d", r: 2, booked: false }])).toBeNull();
     expect(drawableCurve([{ day: "d", r: 1 }, { day: "d", r: 2 }])?.points).toHaveLength(2);
   });
-  it("reads R from the api's booked trades, keeps no symbol, and skips a trade with no R", () => {
+  it("reads R from the api's booked trades, hands the charts no symbol, and skips a trade with no R", () => {
     const parsed = parseTrades(fx.trades)!;
     expect(parsed.trades).toHaveLength(5);
     expect(parsed.open).toBe(1);
-    expect(JSON.stringify(parsed)).not.toMatch(/AAA|symbol/);
+    expect(parsed.trades[0]!.symbol).toBe("AAA");
     const t = tradesFromApi(parsed.trades);
+    expect(JSON.stringify(t)).not.toMatch(/AAA|symbol/);
     expect(t.map((x) => x.r)).toEqual([1.2, -1, 0.6, 2.1, 0.4]); // oldest first
     expect(drawableCurve(t)?.points).toHaveLength(5);
     const noR = tradesFromApi(parsed.trades.map((x, i) => (i === 0 ? { ...x, r: null } : x)));

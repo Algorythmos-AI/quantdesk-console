@@ -77,11 +77,13 @@ test.describe("trades: #708 R curve and R bars", () => {
     await expect(page.getByTestId("r-bars")).toBeVisible();
     expect(await page.locator("svg").first().innerHTML()).not.toMatch(/AAA/);
   });
-  test("lists every booked trade in the blotter, newest first, in dollars and R, with no symbol", async ({ page, scenario }) => {
+  test("lists every booked trade in the blotter, newest first, in dollars and R, with its symbol, and the charts name none", async ({ page, scenario }) => {
     await scenario("closed_today");
     await page.goto("/trades");
     const rows = page.getByTestId("blotter-row");
     await expect(rows).toHaveCount(7);
+    await expect(rows.nth(0).getByRole("rowheader")).toHaveText("AAA");
+    await expect(rows.nth(1).getByRole("rowheader")).toHaveText("SPY");
     await expect(rows.nth(0)).toContainText("Gap Hunter");
     await expect(rows.nth(0)).toContainText("Stock");
     await expect(rows.nth(0)).toContainText("Long");
@@ -92,7 +94,7 @@ test.describe("trades: #708 R curve and R bars", () => {
     await expect(rows.nth(1)).toContainText("Lost");
     await expect(rows.nth(1)).toContainText("−US$20.00");
     await expect(page.getByTestId("trade-counts")).toContainText("1 row of the answer could not be read");
-    expect(await page.getByTestId("blotter").innerText()).not.toMatch(/AAA|SPY/);
+    for (const id of ["r-curve", "r-bars"]) expect(await page.getByTestId(id).first().evaluate((n) => n.outerHTML)).not.toMatch(/\bAAA\b|\bSPY\b/);
     expect(await scan(page)).toEqual([]);
   });
   test("draws nothing under two trades", async ({ page, scenario }) => {

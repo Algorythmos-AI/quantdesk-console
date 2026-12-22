@@ -365,7 +365,8 @@ export function parseReports(b: unknown): Counted<Report> | null {
 export type ReportKind = "tca" | "drift" | "attribution" | "replay" | "gates";
 export const readReports = (kind: ReportKind, engine?: string) => read(`/${kind}`, { engine, limit: 30 }, parseReports);
 
-/** `GET /trades?since=`: booked trades. The symbol the api sends is dropped here, so no page can draw it. */
+/** `GET /trades?since=`: booked trades. The symbol is kept for the blotter's table; the charts' input (`tradesFromApi`) carries none. */
+const TRADE_SYMBOL = /^[A-Z][A-Z0-9.]{0,9}$/;
 export function parseTrades(b: unknown): TradesView | null {
   if (!isObj(b) || !Array.isArray(b.trades) || !isNum(b.open) || !isNum(b.unpriced)) return null;
   const trades: TradesView["trades"] = [];
@@ -382,6 +383,7 @@ export function parseTrades(b: unknown): TradesView | null {
         r: t.r as number | null,
         realisedUsd: t.realised_usd,
         closedAt: t.closed_at,
+        symbol: isStr(t.symbol) && TRADE_SYMBOL.test(t.symbol) ? t.symbol : null,
         assetClass: t.asset_class === "stock" || t.asset_class === "option" ? t.asset_class : null,
         side: t.side === "buy" || t.side === "sell" ? t.side : null,
         qty: pos(t.qty),
