@@ -60,6 +60,26 @@ function riskOf(d: Desk) {
 /** How far back the closed trades are read: the week execution counts (Monday to today) is never longer than this. */
 const TRADE_DAYS_BACK = 8;
 
+/**
+ * Not armed is an answer, not a feed that is missing: said plainly, in the look of a note. Said flatly only while the
+ * control state is current and no engine's row still says armed; otherwise it is what one source says, and why it may
+ * not hold is said with it (rule 7).
+ */
+function NoLimits({ late, rowArmed }: { late: boolean; rowArmed: boolean }) {
+  const box = "border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm";
+  if (late || rowArmed)
+    return (
+      <p data-testid="no-limits" className={box}>
+        <strong className="text-foreground">Whether a dollar limit is in force is not known.</strong> The control state shows no arming in force, but {rowArmed ? "an engine's snapshot still says it is armed" : "that answer is not current"}. The owner sets every figure when arming.
+      </p>
+    );
+  return (
+    <p data-testid="no-limits" className={box}>
+      <strong className="text-foreground">No dollar limit is in force.</strong> Not armed: no arming record is in force, so no entry can be sent. The owner sets every figure when arming.
+    </p>
+  );
+}
+
 /** The loss limits to say beside the closed trades: those of the arming record in force, or why there is none. */
 function lossLimits({ d, live }: ReturnType<typeof riskOf>): LossLimits {
   if (!d.control.ok) return { state: "unknown" };
@@ -92,7 +112,7 @@ export default async function RiskPage() {
 
       <Pane name="Dollar limits">
         <When p={risk}>
-          {({ d, live, openPositions, usedGross, allKnown, acct, fresh }) => (
+          {({ d, live, snaps, openPositions, usedGross, allKnown, acct, fresh }) => (
       <Card aria-labelledby="arm-h" data-testid="risk-arming">
         <CardTitle id="arm-h" icon={ShieldCheck}>Dollar limits (arming record)</CardTitle>
         {!d.control.ok ? (
@@ -133,10 +153,7 @@ export default async function RiskPage() {
             {/* "Not armed" is the control document's answer too, judged by its age as Live judges it (rule 7). */}
             <p className="mb-2 flex flex-wrap items-center gap-2 text-sm"><ArmWord word="Not armed" tone="neutral" cf={controlFreshness(d.control.data.as_of, d.now)} /></p>
             <ArmNote cf={controlFreshness(d.control.data.as_of, d.now)} />
-            {/* Not armed is an answer, not a feed that is missing: said plainly, in the look of a note. */}
-            <p data-testid="no-limits" className="border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm">
-              <strong className="text-foreground">No dollar limit is in force.</strong> Not armed: there is no arming record, so no entry can be sent. The owner sets every figure when arming.
-            </p>
+            <NoLimits late={controlFreshness(d.control.data.as_of, d.now).state !== "fresh"} rowArmed={snaps.some(({ rows }) => rows.some((x) => x.state.armed))} />
           </div>
         )}
       </Card>
@@ -169,7 +186,7 @@ export default async function RiskPage() {
                   <tr key={`${e}-${snap?.account_ref ?? ""}`} className="border-border border-t" data-testid={`risk-${e}`} data-account={snap?.account_ref}>
                     <th scope="row" className="p-2 font-medium">{snap ? accountLine(e, snap, rows) : label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
-                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{!snap.state.armed && snap.state.budget_usd === 0 ? "No budget in force: this engine is not armed" : `Used ${usd(snap.state.used_usd)} of ${usd(snap.state.budget_usd)}; ${usd(snap.state.left_usd)} left`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
+                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{!snap.state.armed && snap.state.budget_usd === 0 ? `${snap.state.used_usd > 0 ? `Used ${usd(snap.state.used_usd)}. ` : ""}No budget in force: execution reports this engine not armed` : `Used ${usd(snap.state.used_usd)} of ${usd(snap.state.budget_usd)}; ${usd(snap.state.left_usd)} left`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
                     <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={kill} missing="Unknown" /></Sourced></span></td>
                   </tr>
