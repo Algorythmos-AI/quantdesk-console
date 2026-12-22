@@ -18,7 +18,7 @@ test("Today says no account is armed, says the hold in full once, and no budget 
   await expect(clone).toContainText("No heartbeat from Options Clone since execution started");
   await expect(clone).toContainText("the kill tile says why in full");
   await expect(clone).not.toContainText("the hold lifts when the heartbeats resume");
-  await expect(clone.getByTestId("today-figures")).toContainText("Not armed: no budget in force");
+  await expect(clone.getByTestId("today-figures")).toContainText("No budget in force: this engine is not armed");
   await expect(clone.getByTestId("today-figures")).not.toContainText("of a US$0.00 budget");
 });
 
@@ -34,7 +34,7 @@ test("Live says no budget is in force and that no service level is in the snapsh
   await scenario("disarmed_held");
   await page.goto("/live");
   const engine = page.getByTestId("engine-options_clone");
-  await expect(engine).toContainText("Not armed: no budget in force. Used US$0.00.");
+  await expect(engine).toContainText("No budget in force: this engine is not armed.");
   await expect(engine.getByTestId("slo-none")).toContainText("No service level is in this snapshot");
   await expect(engine.getByText("Not reported")).toHaveCount(4);
 });
@@ -46,5 +46,6 @@ test("Risk says no dollar limit is in force, as an answer and not as a missing f
   await expect(arming).toContainText("Not armed");
   await expect(arming.getByTestId("no-limits")).toContainText("No dollar limit is in force.");
   await expect(arming).not.toContainText("not reported yet");
-  await expect(page.getByTestId("risk-options_clone")).toContainText("Used US$0.00 of US$0.00; US$0.00 left");
+  await expect(page.getByTestId("risk-options_clone")).toContainText("No budget in force: this engine is not armed");
+  await expect(page.getByTestId("risk-options_clone")).not.toContainText("of US$0.00");
 });

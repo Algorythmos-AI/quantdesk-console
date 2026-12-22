@@ -114,7 +114,7 @@ function EngineFigures({ name, snap }: { name: string | null; snap: SnapshotRow 
           value={st ? usd(st.used_usd) : "Not known"}
           // A budget of zero is a cap the owner set, said in words: it has no share to draw, so it has no bar. On a row
           // that is not armed it is no cap at all: no budget is in force, and that is what is said.
-          sub={st && !(st.budget_usd > 0) ? (st.armed ? `of a ${usd(st.budget_usd)} budget` : "Not armed: no budget in force") : undefined}
+          sub={st && !(st.budget_usd > 0) ? (st.armed ? `of a ${usd(st.budget_usd)} budget` : "No budget in force: this engine is not armed") : undefined}
           meter={st && st.budget_usd > 0 ? { value: st.used_usd, max: st.budget_usd, text: `${usd(st.used_usd)} of ${usd(st.budget_usd)}` } : undefined}
         />
         <Stat label="Positions" value={st ? String(st.positions.length) : "Not known"} sub={positionsSub} />
@@ -264,7 +264,7 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
   const sum = ready.doc ? summarise(ready.doc) : null;
   return (
     <Card aria-labelledby="ready-h" data-testid="today-readiness">
-      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first arming</CardTitle>
+      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first live arming</CardTitle>
       {ready.doc && sum ? (
         <>
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-start">

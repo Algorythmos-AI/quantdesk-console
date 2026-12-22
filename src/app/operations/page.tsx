@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations" };
 
 /** No failing check is named: "None" only beside a state that reads OK; beside any other state it is the service that has not said (rule 7). */
-function noneNamed(shown: string): string {
+function noneNamed(shown: ReturnType<typeof shownStatus>): string {
   return shown === "ok" ? "None" : "Not named by the service";
 }
 

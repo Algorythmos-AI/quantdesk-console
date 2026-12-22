@@ -169,7 +169,7 @@ export default async function RiskPage() {
                   <tr key={`${e}-${snap?.account_ref ?? ""}`} className="border-border border-t" data-testid={`risk-${e}`} data-account={snap?.account_ref}>
                     <th scope="row" className="p-2 font-medium">{snap ? accountLine(e, snap, rows) : label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
-                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{`Used ${usd(snap.state.used_usd)} of ${usd(snap.state.budget_usd)}; ${usd(snap.state.left_usd)} left`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
+                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{!snap.state.armed && snap.state.budget_usd === 0 ? "No budget in force: this engine is not armed" : `Used ${usd(snap.state.used_usd)} of ${usd(snap.state.budget_usd)}; ${usd(snap.state.left_usd)} left`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
                     <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={kill} missing="Unknown" /></Sourced></span></td>
                   </tr>
