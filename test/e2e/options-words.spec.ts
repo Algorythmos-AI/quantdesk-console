@@ -37,7 +37,7 @@ test.describe("options: a page to glance at", () => {
     await scenario("expiry_half_day");
     await page.goto("/options");
     const banner = page.getByTestId("expiry-banner");
-    await expect(banner.getByTestId("expiry-close")).toHaveText("Today closes at 13:00 New York.");
+    await expect(banner.getByTestId("expiry-close")).toHaveText("Early close today: 13:00 New York.");
     const steps = banner.getByRole("list", { name: "Expiry-day rules, New York time" }).getByRole("listitem");
     for (const t of ["11:30", "11:45", "11:55"]) await expect(steps.filter({ hasText: t })).toBeVisible();
     await expect(banner).not.toContainText("14:");
