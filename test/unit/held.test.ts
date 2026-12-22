@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { marketAt } from "@/lib/desk-data";
+import { closeOn, marketAt } from "@/lib/desk-data";
 import { SNAPSHOT_LATE_AFTER_S } from "@/lib/freshness";
 import { hero } from "@/lib/now-state";
 import { ageSafetyView, CONTROL_LATE_AFTER_S, killReading, safetyView, type Read, type SafetyInput } from "@/lib/safety";
@@ -141,6 +141,11 @@ describe("the now-state sentence for a held engine", () => {
     expect(h.line).toContain("No heartbeat from Options Clone since execution started");
     expect(h.line).not.toContain("until the owner clears it");
   });
+  it("is the short form beside the tile, which says the hold in full", () => {
+    const h = hero({ snapshot: held(null), kill: OFF, market: "open" });
+    expect(h.line).toBe("No heartbeat from Options Clone since execution started, so its new entries are held. No kill is set: the kill tile says why in full.");
+    expect(hero({ snapshot: held(45), kill: OFF, market: "open" }).line).toContain("No heartbeat from Options Clone for 45 s when the snapshot was made, so its new entries are held.");
+  });
   it("is calm while not armed or the market is closed", () => {
     expect(hero({ snapshot: held(null), kill: OFF, market: "closed" }).tone).toBe("neutral");
     expect(hero({ snapshot: held(null, (r) => (r.state.armed = false)), kill: OFF, market: "open" }).tone).toBe("neutral");
@@ -224,5 +229,20 @@ describe("a pause while in a trade", () => {
     const h = hero({ snapshot: r, kill: OFF, market: "open" });
     expect(h.word).toBe("In a trade, entries held");
     expect(h.line).toBe("1 position, all protected at the broker. New entries paused: ENTITLEMENT_LOST.");
+  });
+});
+
+describe("today's close, from the calendar's own row for the day", () => {
+  const cal = (date: string, close: string | null): Calendar => ({ schema: "quantdesk/calendar@1", as_of: NOW.toISOString(), from: date, to: date, days: [{ date, open: close === null ? null : `${date}T09:30:00-05:00`, close, half_day: false }] });
+  const at = Date.parse("2026-12-24T15:00:00Z");
+  it("reads a half day's close in New York time, whatever offset it is written in", () => {
+    expect(closeOn(cal("2026-12-24", "2026-12-24T13:00:00-05:00"), at)).toBe("13:00");
+    expect(closeOn(cal("2026-12-24", "2026-12-24T18:00:00Z"), at)).toBe("13:00");
+  });
+  it("is not known with no calendar, no row for the day, no session, or a time that cannot be read", () => {
+    expect(closeOn(null, at)).toBeNull();
+    expect(closeOn(cal("2026-12-23", "2026-12-23T16:00:00-05:00"), at)).toBeNull();
+    expect(closeOn(cal("2026-12-24", null), at)).toBeNull();
+    expect(closeOn(cal("2026-12-24", "soon"), at)).toBeNull();
   });
 });

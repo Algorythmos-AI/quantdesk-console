@@ -27,7 +27,7 @@ export default async function ResearchPage() {
         return (
           <section key={kind} aria-label={title} className="space-y-4">
             <Skipped n={r.data.skipped} />
-            {newest.length === 0 ? <NotReported what={title} why="None has been sent yet." source={SOURCES[kind]} last={null} /> : newest.map(([engine, rep]) => <ReportCard key={engine} engine={engine} report={rep} title={title} />)}
+            {newest.length === 0 ? <NotReported what={title} why="None has been sent yet." source={SOURCES[kind]} last={null} brief /> : newest.map(([engine, rep]) => <ReportCard key={engine} engine={engine} report={rep} title={title} />)}
           </section>
         );
       })}

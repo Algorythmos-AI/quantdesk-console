@@ -11,7 +11,7 @@ test.describe("owner controls grouped by what they do", () => {
       const after = page.getByRole("group", { name: "After a stop" });
       for (const n of [1, 2, 3]) await expect(stop.getByRole("button", { name: new RegExp(`^Kill ${n}`) })).toBeVisible();
       await expect(stop.getByRole("button", { name: "Disarm" })).toBeVisible();
-      await expect(start.getByRole("button", { name: "Arm…" })).toBeVisible();
+      await expect(start.getByRole("button", { name: "Arm…", exact: true })).toBeVisible();
       await expect(after.getByRole("button", { name: "Clear kill…" })).toBeVisible();
       await expect(after.getByRole("button", { name: "Close delivery…" })).toBeVisible();
       // Stopping comes first in reading order.
@@ -24,7 +24,7 @@ test.describe("owner controls grouped by what they do", () => {
           const r = el.getBoundingClientRect();
           return { bg: c.backgroundColor, area: r.width * r.height };
         });
-      const arm = await look("Arm…");
+      const arm = await look(/^Arm…$/);
       const disarm = await look("Disarm");
       const kill = await look(/^Kill 3/);
       expect(arm.bg).toBe(disarm.bg);

@@ -28,7 +28,7 @@ export const LINK_WORDS: Record<LinkState, string> = {
   silent: "Updates silent, retrying",
   degraded: "Live updates on, some events not shown",
   live: "Live updates on",
-  connecting: "Connecting",
+  connecting: "Connecting to live updates",
   reconnecting: "Updates paused, retrying",
 };
 

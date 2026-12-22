@@ -92,7 +92,7 @@ export function StopControl() {
             <h2 id="stop-dialog-h" className="text-base font-semibold">
               Stop trading
             </h2>
-            <p className="text-muted-foreground text-sm">A kill needs no read: it is sent even when nothing on the page could be read. Arming, disarming and clearing a kill are on Live.</p>
+            <p className="text-muted-foreground text-sm">A kill needs no read: it is sent even when nothing on the page could be read. Arming, disarming and clearing a kill are on the Live page (Desk, Live).</p>
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Which kill</legend>
               {LEVELS.map((n) => (

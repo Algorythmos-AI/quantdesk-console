@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import committed from "@/data/readiness.json";
 import { MAX_ASK_USD, MAX_ENTRY_USD } from "@/lib/capital";
-import { duration, fillsToday, funnel, isFault, legOf, occExpiry, positionFacts, refusalWords } from "@/lib/options-day";
+import { duration, expiryRules, fillsToday, funnel, isFault, legOf, occExpiry, positionFacts, refusalWords } from "@/lib/options-day";
 import { COMMITTED_READINESS, parseReadiness, summarise } from "@/lib/readiness";
 import type { EngineState, OrderEvent } from "@/lib/types";
 import { engineState, intentId, orderEvent } from "../fixtures/data";
@@ -104,5 +104,17 @@ describe("readiness checklist", () => {
   });
   it("carries no word the console may not ship", () => {
     expect(JSON.stringify(committed)).not.toMatch(/paper|\.\.\.[0-9A-Z]{3}|…[0-9A-Z]{3}|\d{4,}[A-Z]/i);
+  });
+});
+
+describe("the expiry-day rules are measured back from the day's own close", () => {
+  const at = (close: string | null) => expiryRules(close).map((r) => r.at);
+  it("a full day, and a half day three hours earlier", () => {
+    expect(at("16:00")).toEqual(["14:30", "14:45", "14:55"]);
+    expect(at("13:00")).toEqual(["11:30", "11:45", "11:55"]);
+  });
+  it("gives no clock time when the close is not known, and still says how long before it each rule is", () => {
+    expect(at(null)).toEqual([null, null, null]);
+    expect(expiryRules(null).map((r) => r.minutesBeforeClose)).toEqual([90, 75, 65]);
   });
 });

@@ -5,7 +5,8 @@ import { nyStamp } from "./ny";
 import type { ArmRecord, ControlState, KillFile, SnapshotRow } from "./types";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
-export type SwitchKind = "arm" | "kill" | "latch";
+/** "protect" is not a switch: a tile of positions whose stop at the broker is missing or not confirmed, drawn only then. */
+export type SwitchKind = "arm" | "kill" | "latch" | "protect";
 
 export interface SafetyTile {
   key: string;
@@ -33,6 +34,8 @@ export interface SafetyTile {
    * reconcile mismatch such as an unknown position). No switch is on, but it is never an all-clear.
    */
   degraded?: boolean;
+  /** Positions of this row with no protective stop at the broker, by the snapshot's own words. Never an all-clear. */
+  unprotected?: number;
   /**
    * For a kill in dispute where the control state says on: the tile to show once the snapshot that disputes it is
    * late. A late snapshot's "off" is an old answer, so it no longer disputes a kill the control state holds on.
@@ -58,11 +61,17 @@ export interface SafetyView {
   heldCount: number;
   /** A hold on an armed account while the market is open, or not known to be closed: it is missing trades. */
   heldUrgent: boolean;
+  /** Positions with no protective stop at the broker, over every account's row. */
+  unprotectedCount: number;
+  /** Those positions are from a source that is late: what was last heard, not what is so now. */
+  unprotectedLate: boolean;
+  /** Every switch reads off from a fresh source: what "all clear" says of the switches, whatever the positions are. */
+  switchesClear: boolean;
   /**
-   * The panel's one word: any kill or latch on; else any not sent or in dispute; else any source late; else entries
-   * held by execution; else all clear.
+   * The panel's one word: any kill or latch on; else any position without a stop at the broker; else any not sent, in
+   * dispute or not confirmed; else any source late; else entries held by execution; else all clear.
    */
-  overall: "on" | "unknown" | "degraded" | "stale" | "held" | "clear";
+  overall: "on" | "unprotected" | "unknown" | "degraded" | "stale" | "held" | "clear";
 }
 
 /** A failed read; `missing` is the api's own "none sent yet" answer (e.g. NO_SNAPSHOT), which is not a failure. */
@@ -138,10 +147,23 @@ export function killReading(f: KillFile | null, snapKill: number | null, heartbe
   return { kind: "held", cause: "other" };
 }
 
+function noHeartbeat(heartbeatS: number | null, engineName: string): string {
+  return heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(heartbeatS)} s when the snapshot was made`;
+}
+
+/**
+ * The same hold in short, for the line beside an engine's kill tile: the tile says it in full (`heldWhy`), so one page
+ * does not carry the whole sentence twice.
+ */
+export function heldBrief(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
+  if (r.cause === "no_heartbeat") return `${noHeartbeat(r.heartbeatS, engineName)}, so its new entries are held. No kill is set: the kill tile says why in full.`;
+  return heldWhy(r, engineName);
+}
+
 /** Why execution holds an engine's entries, in one sentence. */
 export function heldWhy(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
   if (r.cause === "no_heartbeat") {
-    const since = r.heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(r.heartbeatS)} s when the snapshot was made`;
+    const since = noHeartbeat(r.heartbeatS, engineName);
     return `${since}, so execution holds its new entries. No kill is set, so clearing one changes nothing: the hold lifts when the heartbeats resume, unless a market halt holds it too.`;
   }
   return "Execution holds new entries with no kill set: a market halt, a halt check it could not read, or a kill cleared after this snapshot was made.";
@@ -198,6 +220,8 @@ function lateTile(t: SafetyTile, what: string, ageUnknown = false): SafetyTile {
   if (t.stale) return t;
   if (t.on === null) return t;
   if (t.on && t.kind !== "arm") return { ...t, stale: true };
+  // As a switch that is on: a stop last heard to be missing stays said until a newer answer says it is there.
+  if (t.unprotected) return { ...t, detail: sentence(t.detail, `The ${what} is ${ageUnknown ? "of an age not known" : "late"}: this is what was last heard.`), stale: true };
   if (t.held) return { ...t, word: "Entries held, but late", tone: "warn", detail: sentence(t.detail, "The snapshot or the control state is late: this may no longer hold."), stale: true };
   // an age that is not known is guarded as a late one, and said as what it is
   const [tail, why] = ageUnknown ? ["age not known", `The ${what} carries no age that can be read`] : ["late", `The ${what} is late`];
@@ -211,11 +235,11 @@ function undatedTile(t: SafetyTile): SafetyTile {
   return { ...t, on: null, word: `${t.word}, age unknown`, tone: "warn", detail: sentence(t.detail, "The control state carries no usable time, so it is not known how old this is."), stale: true };
 }
 
-const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^(latch|kill)-/, "")}`);
+const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^(latch|kill|protect)-/, "")}`);
 /** Every source a tile rests on: a held tile goes late when either its snapshot or the control state does. */
 const sourceKeysOf = (t: SafetyTile): string[] => (t.held && t.kind === "kill" ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
 
-function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "overall"> {
+function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "unprotectedCount" | "unprotectedLate" | "switchesClear" | "overall"> {
   const onCount = tiles.filter((t) => t.kind !== "arm" && t.on === true).length;
   const unknownCount = tiles.filter((t) => t.on === null).length;
   const heldTiles = tiles.filter((t) => t.held && t.on === false);
@@ -223,8 +247,12 @@ function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView
   const anyStale = sources.some((s) => s.stale) || tiles.some((t) => t.stale);
   const notKnown = unknownCount > 0 || sources.some((s) => s.state !== "read" || s.fresh?.state === "unknown");
   const degraded = tiles.some((t) => t.degraded);
-  const overall = onCount > 0 ? "on" : notKnown ? "unknown" : degraded ? "degraded" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
-  return { onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
+  const bare = tiles.filter((t) => (t.unprotected ?? 0) > 0);
+  const unprotectedCount = bare.reduce((n, t) => n + (t.unprotected ?? 0), 0);
+  const switches = onCount > 0 ? "on" : notKnown ? "unknown" : degraded ? "degraded" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
+  // A position known to have no stop is worse than anything that is only not known, late or held.
+  const overall = switches !== "on" && unprotectedCount > 0 ? "unprotected" : switches;
+  return { unprotectedCount, unprotectedLate: bare.some((t) => t.stale), switchesClear: switches === "clear", onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
 }
 
 /**
@@ -257,6 +285,33 @@ function killTile(key: string, label: string, r: KillReading, snapF: Freshness |
       return snapF && isStale(snapF) ? lateTile(t, "snapshot", snapF.state === "unknown") : t;
     }
   }
+}
+
+/**
+ * Whether one position is protected at the broker, by the snapshot's own words: protected needs the flag AND at least
+ * one stop id; a flag with no stop to point at is not confirmed. The one reading for every page that says it.
+ */
+export function protectionOf(p: { protected_at_broker: boolean; stop_order_ids: readonly string[] }): "protected" | "unconfirmed" | "bare" {
+  if (!p.protected_at_broker) return "bare";
+  return p.stop_order_ids.length === 0 ? "unconfirmed" : "protected";
+}
+
+const positionsWords = (n: number) => (n === 1 ? "1 position" : `${n} positions`);
+
+/**
+ * The tile of a row that holds a position without a confirmed stop at the broker; null when every position has one.
+ * Bare is a known fault and is red; flagged protected with no stop id is not known, never read as protected (rule 7).
+ */
+function protectTile(id: string, name: string, snap: SnapshotRow): SafetyTile | null {
+  const read = snap.state.positions.map(protectionOf);
+  const bare = read.filter((x) => x === "bare").length;
+  const unconfirmed = read.filter((x) => x === "unconfirmed").length;
+  if (bare === 0 && unconfirmed === 0) return null;
+  const notConfirmed = unconfirmed > 0 ? `${positionsWords(unconfirmed)} flagged protected with no stop order id: not confirmed.` : null;
+  const base = { key: `protect-${id}`, kind: "protect" as const, label: `${name} positions`, source: "snapshot" as const, stale: false, conflict: false };
+  if (bare === 0) return { ...base, on: null, word: "Stop not confirmed", tone: "warn", detail: notConfirmed };
+  const said = `${positionsWords(bare)} ${bare === 1 ? "has" : "have"} no protective stop at the broker.`;
+  return { ...base, on: false, unprotected: bare, word: "Not protected", tone: "bad", detail: notConfirmed ? sentence(said, notConfirmed) : said };
 }
 
 /** The engines an arm record gives a budget above zero. */
@@ -404,7 +459,8 @@ export function safetyView(input: SafetyInput): SafetyView {
     }
   }
 
-  // Latches, from every account's row of each engine's snapshot.
+  const protect: SafetyTile[] = [];
+  // Latches and unprotected positions, from every account's row of each engine's snapshot.
   for (const e of engines) {
     const r = snapshots[e];
     const rows = perRow(e);
@@ -448,6 +504,9 @@ export function safetyView(input: SafetyInput): SafetyView {
             : { ...base, held: true, word: "Entries held", tone: marketOpen && armedAccounts.has(snap.account_ref) ? "warn" : "neutral", detail: pauseWhy(paused) };
       const h = healthTile(t, snap);
       tiles.push(stale ? lateTile(h, "snapshot", f.state === "unknown") : h);
+      const p = protectTile(id, name, snap);
+      // First in the card: nothing else on it needs the owner sooner.
+      if (p) protect.push(stale ? lateTile(p, "snapshot", f.state === "unknown") : p);
     }
     if (skipped > 0) {
       // A row that could not be read may be an account with a kill or a latch on: not known, never left out.
@@ -466,6 +525,8 @@ export function safetyView(input: SafetyInput): SafetyView {
       });
     }
   }
+
+  tiles.unshift(...protect);
 
   // What control says is only as current as the control document itself.
   const dated = cf === null || cf.state === "fresh" ? tiles : tiles.map((t) => (t.source !== "control" && !(t.held && t.kind === "kill") ? t : cf.state === "unknown" ? undatedTile(t) : lateTile(t, "control state")));

@@ -33,7 +33,9 @@ export const metadata = { title: "Live" };
 function Budget({ s }: { s: SnapshotRow }) {
   const b = s.state;
   const text = `Used ${usd(b.used_usd)} of ${usd(b.budget_usd)}; ${usd(b.left_usd)} left`;
-  return <Stat label="Budget used" value={usd(b.used_usd)} sub={b.budget_usd > 0 ? undefined : text} meter={b.budget_usd > 0 ? { value: b.used_usd, max: b.budget_usd, text } : undefined} />;
+  // Zero on a row that is not armed is not a cap: no budget is in force, and that is what is said.
+  const zero = b.armed ? text : "No budget in force: execution reports this engine not armed.";
+  return <Stat label="Budget used" value={usd(b.used_usd)} sub={b.budget_usd > 0 ? undefined : zero} meter={b.budget_usd > 0 ? { value: b.used_usd, max: b.budget_usd, text } : undefined} />;
 }
 
 /** Waits for no read: the reads are started and, after a short head start, the frame is returned; each pane arrives with its own answer (components/pane.tsx). */
@@ -54,7 +56,7 @@ export default async function LivePage() {
       </Pane>
 
       <Card aria-labelledby="cap-h" data-testid="capital-note">
-        <CardTitle id="cap-h" icon={Info}>What {usd(STARTING_CAPITAL_USD)} means</CardTitle>
+        <CardTitle id="cap-h" icon={Info}>What the planned {usd(STARTING_CAPITAL_USD)} of starting capital means</CardTitle>
         <Explain className="mt-2" summary="How the starting capital limits a trade">
         <ul className="list-disc space-y-1 pl-5 text-sm">
           <li>Day one is {DAY_ONE_CONTRACTS} contract, armed for one session.</li>
@@ -235,7 +237,7 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
       <div>
         <h3 className="mb-1 text-sm font-semibold">Service levels</h3>
         {SLO_ROWS.every((row) => s.slo[row.key] === null) ? (
-          <p className="text-muted-foreground mb-1 text-xs" data-testid="slo-none">Execution sends every service level empty today, so none is known and none is read as within its limit.</p>
+          <p className="text-muted-foreground mb-1 text-xs" data-testid="slo-none">No service level is in this snapshot: none is known, and none is read as within its limit.</p>
         ) : null}
         <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {SLO_ROWS.map((row) => {
@@ -246,7 +248,7 @@ function EnginePanel({ snap, positions }: { snap: SnapshotRow; positions: React.
               <li key={row.key} className="bg-inset border-border rounded-card min-w-0 border p-3">
                 <span className="eyebrow block">{row.label}</span>
                 <span className="mt-1 block font-mono text-lg font-semibold tracking-tight tabular-nums">{v === null ? "—" : `${num(v, row.unit === "s" ? 0 : 0)} ${row.unit}`}</span>
-                {verdict ? <Badge className="mt-1" tone={v === null ? "neutral" : verdict.ok ? "good" : "bad"} unknown={v === null}>{v === null ? "Not reported" : verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
+                {v === null ? <Badge className="mt-1" tone="neutral" unknown>Not reported</Badge> : verdict ? <Badge className="mt-1" tone={verdict.ok ? "good" : "bad"}>{verdict.ok ? `Within ${verdict.limit} ${row.unit}` : `Over ${verdict.limit} ${row.unit}`}</Badge> : null}
               </li>
             );
           })}

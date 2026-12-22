@@ -117,7 +117,7 @@ export async function OptionsLive() {
       </PageTitle>
       <Explain summary="About this engine">
         <p className="text-muted-foreground text-sm">
-          The engine that goes live first: single-leg long options, one contract at a time, on {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
+          The engine that goes live first: single-leg long options, one contract at a time, on a planned {usd(STARTING_CAPITAL_USD)} of starting capital. Its readiness is on{" "}
           <Link href="/readiness" className="text-primary underline">Readiness<PendingMark /></Link>; its limits are on <Link href="/live" className="text-primary underline">Live<PendingMark /></Link>.
         </p>
       </Explain>
@@ -206,7 +206,7 @@ function AccountNow({ d, view, snap, name }: { d: Desk; view: SafetyView; snap: 
           </Sourced>
         </Fact>
         <Fact term="Entries off" testId="fact-entries-off">
-          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
+          {!snap ? <Badge tone="neutral" unknown>{NOT_IN_SNAPSHOT}</Badge> : offCodes.length === 0 && snap.state.kill_state > 0 && !stale ? <Sourced f={f} stamp={stamp}><Badge tone="neutral">No code: see Kill switch</Badge></Sourced> : offCodes.length === 0 ? <Sourced f={f} stamp={stamp}><Badge tone={stale ? "warn" : "good"}>{stale ? `None, ${butStale(f)}` : "None"}</Badge></Sourced> : offCodes.map((c) => <Badge key={c} tone="bad">{c}</Badge>)}
         </Fact>
         {/* Execution works the heartbeat's age out when it builds the snapshot: judged at that moment, and the snapshot's lateness says when that was. */}
         <Fact term="Heartbeat" testId="fact-heartbeat">
@@ -222,7 +222,7 @@ function ExpiryBanner({ day }: { day: Day }) {
   return expiringToday.length > 0 ? (
       <section role="alert" aria-labelledby="expiry-h" data-testid="expiry-banner" className="border-warn bg-warn-bg rounded-lg border p-4">
         <h2 id="expiry-h" className="text-warn font-semibold">Expiry day: {expiringToday.length === 1 ? "the contract held expires today" : `${expiringToday.length} contracts held expire today`}</h2>
-        <ExpiryTimeline />
+        <ExpiryTimeline close={day.d.closesAt} />
       </section>
   ) : null;
 }

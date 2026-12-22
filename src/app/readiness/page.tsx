@@ -48,7 +48,7 @@ export default async function ReadinessPage() {
     <>
       <PageTitle title="Readiness" />
       <p className="text-muted-foreground text-sm">
-        The plan&apos;s live-readiness checklist and phase status. Every item must be true before the first arming; only the owner ticks an item, arms or sets a limit. &quot;Partly shown&quot; means evidence exists but the item is not met or not ticked.
+        The plan&apos;s live-readiness checklist and phase status. Every item must be true before the first arming on the live account; only the owner ticks an item, arms or sets a limit. &quot;Partly shown&quot; means evidence exists but the item is not met or not ticked.
       </p>
       {!doc ? (
         apiReason ? (
@@ -75,7 +75,7 @@ export default async function ReadinessPage() {
                 <PhaseStepper phases={doc.phases} current={s.current?.id ?? null} />
                 <p className="text-muted-foreground mt-1 text-xs">
                   {doc.firstEngine ? `First live engine: ${label(doc.firstEngine)}. ` : ""}
-                  {doc.capitalUsd !== null ? `Starting capital: ${usd(doc.capitalUsd)}. ` : ""}Not armed until every item is done.
+                  {doc.capitalUsd !== null ? `Planned starting capital on the live account: ${usd(doc.capitalUsd)}. ` : ""}The live account is not armed until every item is done.
                 </p>
               </Card>
             );
@@ -100,7 +100,7 @@ export default async function ReadinessPage() {
             </ScrollBox>
           </Card>
           <Card aria-labelledby="list-h" data-testid="checklist">
-            <CardTitle id="list-h">Before the first arming</CardTitle>
+            <CardTitle id="list-h">Before the first arming on the live account</CardTitle>
             <ul className="mt-2 space-y-3">
               {doc.checklist.map((c) => (
                 <li key={c.id} className="border-border rounded-md border p-3" data-testid={`item-${c.id}`}>

@@ -230,7 +230,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
           </p>
           <Explain className="mt-1" summary="Where these counts come from">
             <p className="text-muted-foreground text-xs">
-              Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal. The dearest contract the gateway will size today is {usd(MAX_ASK_USD)} ask (see Live).
+              Candidates and signals are the clone&apos;s own decisions; the api does not receive them yet. The rest is execution&apos;s journal. At the planned starting capital the dearest contract the gateway sizes is {usd(MAX_ASK_USD)} ask (see Live).
             </p>
           </Explain>
           {fun.refusals.length > 0 ? (

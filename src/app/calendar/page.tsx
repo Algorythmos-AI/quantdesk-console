@@ -7,7 +7,7 @@ import { loadDesk } from "@/lib/desk-data";
 import { beforeClose, EXEC_LIMITS } from "@/lib/exec-limits";
 import { words } from "@/lib/format";
 import { checkReading } from "@/lib/health";
-import { nyDate } from "@/lib/ny";
+import { nyDate, nyTime } from "@/lib/ny";
 import { occExpiry } from "@/lib/options-day";
 import { label } from "@/lib/safety";
 import { readCalendar } from "@/lib/reads";
@@ -25,8 +25,8 @@ const CLOSES = [
   { kind: "Half day", close: "13:00" },
 ] as const;
 
-/** The session's open or close as New York HH:MM: the calendar's times carry their New York offset. */
-const hhmm = (ts: string | null): string | null => (ts && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ts) ? ts.slice(11, 16) : null);
+/** The open or close as New York HH:MM, whatever offset the calendar writes it in; null when it cannot be read. */
+const hhmm = (ts: string | null): string | null => (ts && Number.isFinite(Date.parse(ts)) ? nyTime(ts).slice(0, 5) : null);
 const DAYS_AHEAD = 14;
 const weekdayShort = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
 /** A calendar date's weekday: the date is a New York date, read at noon UTC so no zone moves it to another day. */
@@ -122,7 +122,7 @@ export default async function CalendarPage() {
 
       {calendar.ok ? (
         <Card aria-labelledby="next-h" data-testid="calendar-days">
-          <CardTitle id="next-h">The next {DAYS_AHEAD} days</CardTitle>
+          <CardTitle id="next-h">The week ahead</CardTitle>
           {/* The week ahead at a glance: today marked, a half day and a closed day said in words beside their colour. */}
           <ol aria-label="The week ahead" data-testid="calendar-week" className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
             {calendar.data.days.slice(0, 7).map((x) => (

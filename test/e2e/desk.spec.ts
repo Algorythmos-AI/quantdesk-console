@@ -400,7 +400,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(dlg.getByLabel(/step-up code/)).toHaveValue("");
     await dlg.getByRole("button", { name: "Cancel" }).click();
 
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     for (const input of await dlg.locator("input[inputmode]").all()) await expect(input).toHaveValue("");
     await expect(dlg.getByLabel("Account")).toHaveValue("");
     await dlg.getByLabel("Account").selectOption("live-main");
@@ -421,7 +421,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("control-result")).toContainText("STEP_UP_INVALID");
     await expect(page.getByTestId("control-result")).toContainText("Nothing changed");
 
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     await expect(dlg.getByLabel("Account")).toHaveValue(""); // the pick is not kept from the call before
     await dlg.getByLabel("Account").selectOption("live-main");
     await dlg.getByLabel("Budget, gap hunter (US$)").fill("50");

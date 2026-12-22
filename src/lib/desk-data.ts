@@ -1,6 +1,6 @@
 import "server-only";
 import { readCalendarAhead, readControlState, readDeliveries, readHealth, readSnapshot } from "./reads";
-import { nyDate } from "./ny";
+import { nyDate, nyTime } from "./ny";
 import type { ApiResult } from "./api";
 import { KNOWN_ENGINES } from "./engines";
 import type { Calendar, ControlState, Counted, HealthView, SnapshotRow } from "./types";
@@ -19,6 +19,8 @@ export interface Desk {
   health: ApiResult<HealthView>;
   /** Whether the market is open at `now` by the session calendar; null when the calendar could not be read. */
   market: "open" | "closed" | null;
+  /** Today's close by the session calendar, New York "HH:MM"; null when there is no session today or it is not known. */
+  closesAt: string | null;
 }
 
 /**
@@ -38,6 +40,13 @@ export function marketAt(cal: Calendar | null, ms: number): "open" | "closed" | 
   return ms >= open && ms < close ? "open" : "closed";
 }
 
+/** The close of the New York day of `ms`, "HH:MM", from the calendar's own row for it; null when it does not say. */
+export function closeOn(cal: Calendar | null, ms: number): string | null {
+  const row = cal?.days.find((d) => d.date === nyDate(ms));
+  if (!row?.close || !Number.isFinite(Date.parse(row.close))) return null;
+  return nyTime(row.close).slice(0, 5);
+}
+
 export async function loadDesk(): Promise<Desk> {
   const startedAt = Date.now();
   const [control, health, calendar] = await Promise.all([readControlState(), readHealth(), readCalendarAhead()]);
@@ -47,7 +56,7 @@ export async function loadDesk(): Promise<Desk> {
   const snapshots: Desk["snapshots"] = {};
   engines.forEach((e, i) => (snapshots[e] = snaps[i]!));
   const now = new Date();
-  return { startedAt, snapshotsStartedAt, now, control, engines, snapshots, health, market: marketAt(calendar.ok ? calendar.data : null, now.getTime()) };
+  return { startedAt, snapshotsStartedAt, now, control, engines, snapshots, health, market: marketAt(calendar.ok ? calendar.data : null, now.getTime()), closesAt: closeOn(calendar.ok ? calendar.data : null, now.getTime()) };
 }
 
 export { failureWords } from "./failure-words";

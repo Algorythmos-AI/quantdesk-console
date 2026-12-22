@@ -41,7 +41,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await expect(page.getByTestId("lists-late")).toContainText("These lists are late");
     await expect(page.getByTestId("desk-env")).toContainText("PAPER, late");
     const dlg = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     await dlg.getByLabel("Account").selectOption("paper-main");
     await expect(dlg.getByTestId("arm-env-unknown")).toContainText("PAPER, late");
     await expect(dlg.getByTestId("arm-env-unknown")).toContainText("arming is not offered");
@@ -53,7 +53,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await newYorkMorning(page);
     await page.goto("/live");
     const dlg = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     await dlg.getByLabel("Account").selectOption("paper-main");
     await dlg.getByLabel("Budget, options clone (US$)").fill("70");
     await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
@@ -77,7 +77,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await scenario("env_v1");
     await page.goto("/live");
     const dlg = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     await dlg.getByLabel("Account").selectOption("live-main");
     await expect(dlg.getByTestId("arm-env-unknown")).toContainText("Environment unknown");
     await expect(dlg.getByRole("button", { name: "Review" })).toBeDisabled();
@@ -88,7 +88,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
     await newYorkMorning(page);
     await page.goto("/live");
     const dlg = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     await dlg.getByLabel("Account").selectOption("paper-main");
     await dlg.getByLabel("Budget, options clone (US$)").fill("70");
     await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
