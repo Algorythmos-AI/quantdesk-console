@@ -66,6 +66,20 @@ describe("safety tiles", () => {
     // The api armed and execution did not: the tile says what that means and where the reason is.
     expect(tile(armed, "arm-live-main").detail).toContain("execution reports it is not armed");
     expect(tile(armed, "arm-live-main").detail).toContain("ARM_REFUSED");
+    // It disarmed since: its own codes are named, and the log is not pointed at.
+    const since = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => ((r.state.armed = false), (r.state.disarmed_codes = ["DAY_LOSS"]))), options_clone: snap("options_clone", (r) => ((r.state.armed = false), (r.state.disarmed_codes = ["DAY_LOSS"]))) } }));
+    expect(tile(since, "arm-live-main").word).toBe("In dispute");
+    expect(tile(since, "arm-live-main").detail).toContain("it disarmed since: DAY_LOSS");
+    expect(tile(since, "arm-live-main").detail).not.toContain("ARM_REFUSED");
+    // The arming funds only the clone: the gap hunter's "not armed" is named as that, not as a refusal.
+    const unfunded = safetyView(
+      input({
+        control: control((c) => (c.arms[0]!.record!.budgets = [{ engine: "options_clone", usd: 70 }])),
+        snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone") },
+      }),
+    );
+    expect(tile(unfunded, "arm-live-main").detail).toContain("this arming gives it no budget");
+    expect(tile(unfunded, "arm-live-main").detail).not.toContain("ARM_REFUSED");
   });
   it("says the arming window and an expired arming", () => {
     expect(tile(safetyView(input()), "arm-live-main").word).toBe("Armed");

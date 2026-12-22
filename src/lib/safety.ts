@@ -2,7 +2,7 @@
 import { agedBy, freshnessOf, isStale, SNAPSHOT_LATE_AFTER_S, type Freshness } from "./freshness";
 import { EXEC_LIMITS } from "./exec-limits";
 import { nyStamp } from "./ny";
-import type { ControlState, KillFile, SnapshotRow } from "./types";
+import type { ArmRecord, ControlState, KillFile, SnapshotRow } from "./types";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 export type SwitchKind = "arm" | "kill" | "latch";
@@ -260,6 +260,24 @@ function killTile(key: string, label: string, r: KillReading, snapF: Freshness |
 }
 
 /**
+ * Why the api's record says armed while a snapshot row says not armed, as far as the snapshot itself tells. The api's
+ * armed state is its audit row. Execution's row is "armed and this engine has a budget": it is not armed when
+ * execution disarmed itself since (its codes are in the row), when the arming gives the engine no budget, and when
+ * execution has not taken the arming up yet or refused it (gateway `ARM_REFUSED`: those codes are in its log, not in
+ * the snapshot). Nothing is guessed: a cause is named only when the row or the record shows it.
+ */
+function notTakenUp(off: readonly SnapshotRow[], record: ArmRecord | null): string {
+  const lead = "The api recorded the arming, but execution reports";
+  const codes = [...new Set(off.flatMap((s) => s.state.disarmed_codes ?? []))].sort();
+  if (codes.length > 0) return `${lead} it disarmed since: ${codes.join(", ")}. No entry is sent until the owner arms again.`;
+  const funded = new Set((record?.budgets ?? []).filter((b) => b.usd > 0).map((b) => b.engine));
+  if (off.length > 0 && off.every((s) => !funded.has(s.engine))) {
+    return `${lead} ${off.map((s) => label(s.engine)).join(" and ")} not armed: this arming gives it no budget, so it sends no entry. An engine with a budget is not in question.`;
+  }
+  return `${lead} it is not armed and gives no disarm code. Execution takes an arming up within seconds; if this stays, it refused the arming and no entry is sent. Its log says why (ARM_REFUSED).`;
+}
+
+/**
  * Execution's own health for an engine's row (`health.status`, `health.codes`): a reconcile mismatch (UNKNOWN_POSITION,
  * UNKNOWN_ORDER, ...) or a journal fault is reported there and nowhere else. Execution disarms on it, so the arm tile
  * reads "Not armed" and nothing is latched: without this the verdict could say "All clear" over a stray position at the
@@ -332,9 +350,7 @@ export function safetyView(input: SafetyInput): SafetyView {
         tone: conflict ? "warn" : live ? "info" : "neutral",
         detail: conflict
           ? live
-            ? // The api's armed state is its audit row. Execution takes an arming up within seconds, or refuses it
-              // (gateway `ARM_REFUSED`) and stays not armed: its reasons are in its log, not in the snapshot.
-              "The api recorded the arming, but execution reports it is not armed. Execution takes an arming up within seconds; if this stays, it refused the arming and no entry is sent. Its log says why (ARM_REFUSED)."
+            ? notTakenUp(snaps.filter((s) => !s.state.armed), a.record)
             : "The control state shows no arming in force, but execution's snapshot says it is armed."
           : live && a.record
             ? `Until ${nyStamp(a.record.expires_at)}`
