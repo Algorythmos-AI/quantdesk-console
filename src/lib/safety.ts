@@ -259,21 +259,28 @@ function killTile(key: string, label: string, r: KillReading, snapF: Freshness |
   }
 }
 
+/** The engines an arm record gives a budget above zero. */
+const fundedBy = (record: ArmRecord | null): Set<string> => new Set((record?.budgets ?? []).filter((b) => b.usd > 0).map((b) => b.engine));
+
+/**
+ * A row that says "not armed" only because the arming gives its engine no budget. Execution's row is "armed and this
+ * engine has a budget", so such an engine reads not armed for as long as the arming lasts: that is what the record
+ * asks for, not a disagreement. It is taken as that only when the row itself agrees on every point: no budget in the
+ * record, a budget of zero in the row, and no disarm code (a desk that disarmed itself is never waved through).
+ */
+const unfundedOff = (s: SnapshotRow, funded: ReadonlySet<string>): boolean =>
+  !s.state.armed && !funded.has(s.engine) && s.state.budget_usd === 0 && (s.state.disarmed_codes ?? []).length === 0;
+
 /**
  * Why the api's record says armed while a snapshot row says not armed, as far as the snapshot itself tells. The api's
- * armed state is its audit row. Execution's row is "armed and this engine has a budget": it is not armed when
- * execution disarmed itself since (its codes are in the row), when the arming gives the engine no budget, and when
- * execution has not taken the arming up yet or refused it (gateway `ARM_REFUSED`: those codes are in its log, not in
- * the snapshot). Nothing is guessed: a cause is named only when the row or the record shows it.
+ * armed state is its audit row. A row is not armed when execution disarmed itself since (its codes are in the row),
+ * and when execution has not taken the arming up yet or refused it (gateway `ARM_REFUSED`: those codes are in its log,
+ * not in the snapshot). Nothing is guessed: a cause is named only when the row shows it.
  */
-function notTakenUp(off: readonly SnapshotRow[], record: ArmRecord | null): string {
+function notTakenUp(off: readonly SnapshotRow[]): string {
   const lead = "The api recorded the arming, but execution reports";
   const codes = [...new Set(off.flatMap((s) => s.state.disarmed_codes ?? []))].sort();
   if (codes.length > 0) return `${lead} it disarmed since: ${codes.join(", ")}. No entry is sent until the owner arms again.`;
-  const funded = new Set((record?.budgets ?? []).filter((b) => b.usd > 0).map((b) => b.engine));
-  if (off.length > 0 && off.every((s) => !funded.has(s.engine))) {
-    return `${lead} ${off.map((s) => label(s.engine)).join(" and ")} not armed: this arming gives it no budget, so it sends no entry. An engine with a budget is not in question.`;
-  }
   return `${lead} it is not armed and gives no disarm code. Execution takes an arming up within seconds; if this stays, it refused the arming and no entry is sent. Its log says why (ARM_REFUSED).`;
 }
 
@@ -339,7 +346,14 @@ export function safetyView(input: SafetyInput): SafetyView {
       const expires = a.record ? Date.parse(a.record.expires_at) : NaN;
       const live = a.armed && Number.isFinite(expires) && expires > now.getTime();
       const snaps = engines.flatMap(rowsOf).filter((s) => s.account_ref === a.account_ref);
-      const conflict = snaps.some((s) => s.state.armed !== live);
+      // An engine this arming gives no budget reads "not armed" in execution's row and is not a dispute, but only
+      // beside an engine the arming does fund whose row says armed: with no such row nothing shows that execution
+      // took the arming up, and every "not armed" stays in question.
+      const funded = fundedBy(a.record);
+      const tookUp = live && snaps.some((s) => s.state.armed && funded.has(s.engine));
+      const unfunded = tookUp ? snaps.filter((s) => unfundedOff(s, funded)) : [];
+      const conflict = snaps.some((s) => s.state.armed !== live && !unfunded.includes(s));
+      const noBudget = [...new Set(unfunded.map((s) => label(s.engine)))];
       if (live || conflict) armedAccounts.add(a.account_ref);
       tiles.push({
         key: `arm-${a.account_ref}`,
@@ -350,10 +364,10 @@ export function safetyView(input: SafetyInput): SafetyView {
         tone: conflict ? "warn" : live ? "info" : "neutral",
         detail: conflict
           ? live
-            ? notTakenUp(snaps.filter((s) => !s.state.armed), a.record)
+            ? notTakenUp(snaps.filter((s) => !s.state.armed && !unfunded.includes(s)))
             : "The control state shows no arming in force, but execution's snapshot says it is armed."
           : live && a.record
-            ? `Until ${nyStamp(a.record.expires_at)}`
+            ? `Until ${nyStamp(a.record.expires_at)}${noBudget.length > 0 ? `. No budget for ${noBudget.join(" or ")} in this arming: it reads not armed and sends no entry.` : ""}`
             : a.armed
               ? "The arming window has ended."
               : a.disarm

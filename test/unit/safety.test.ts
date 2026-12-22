@@ -71,15 +71,44 @@ describe("safety tiles", () => {
     expect(tile(since, "arm-live-main").word).toBe("In dispute");
     expect(tile(since, "arm-live-main").detail).toContain("it disarmed since: DAY_LOSS");
     expect(tile(since, "arm-live-main").detail).not.toContain("ARM_REFUSED");
-    // The arming funds only the clone: the gap hunter's "not armed" is named as that, not as a refusal.
-    const unfunded = safetyView(
-      input({
-        control: control((c) => (c.arms[0]!.record!.budgets = [{ engine: "options_clone", usd: 70 }])),
-        snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone") },
-      }),
-    );
-    expect(tile(unfunded, "arm-live-main").detail).toContain("this arming gives it no budget");
-    expect(tile(unfunded, "arm-live-main").detail).not.toContain("ARM_REFUSED");
+  });
+  describe("an engine the arming gives no budget", () => {
+    const onlyClone = (c: ControlState) => (c.arms[0]!.record!.budgets = [{ engine: "options_clone", usd: 70 }]);
+    const gapOff = (over: (r: SnapshotRow) => void = () => undefined) => snap("gap_hunter", (r) => ((r.state.armed = false), (r.state.budget_usd = 0), over(r)));
+    const arm = (snapshots: SafetyInput["snapshots"], c: (c: ControlState) => void = onlyClone) => tile(safetyView(input({ control: control(c), snapshots })), "arm-live-main");
+
+    it("is not a dispute beside a funded engine that reports armed, and the tile says which engine has no budget", () => {
+      const v = safetyView(input({ control: control(onlyClone), snapshots: { gap_hunter: gapOff(), options_clone: snap("options_clone") } }));
+      const t = tile(v, "arm-live-main");
+      expect(t).toMatchObject({ on: true, word: "Armed", conflict: false });
+      expect(t.detail).toContain("Until ");
+      expect(t.detail).toContain("No budget for Gap Hunter in this arming");
+      expect(v.overall).toBe("clear");
+    });
+    it("stays a dispute when the record does fund that engine", () => {
+      expect(arm({ gap_hunter: gapOff(), options_clone: snap("options_clone") }, () => undefined).word).toBe("In dispute");
+    });
+    it("stays a dispute when its row still shows a budget", () => {
+      expect(arm({ gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone") }).word).toBe("In dispute");
+    });
+    it("stays a dispute, with the codes, when its row carries a disarm code", () => {
+      const t = arm({ gap_hunter: gapOff((r) => (r.state.disarmed_codes = ["DAY_LOSS"])), options_clone: snap("options_clone") });
+      expect(t.word).toBe("In dispute");
+      expect(t.detail).toContain("it disarmed since: DAY_LOSS");
+    });
+    it("stays a dispute when the funded engine does not report armed, and that engine is the one in question", () => {
+      const t = arm({ gap_hunter: gapOff(), options_clone: snap("options_clone", (r) => (r.state.armed = false)) });
+      expect(t.word).toBe("In dispute");
+      expect(t.detail).toContain("ARM_REFUSED");
+    });
+    it("stays a dispute when no funded engine has a row at all: nothing shows execution took the arming up", () => {
+      const none: Read<{ rows: SnapshotRow[] }> = { ok: true, data: { rows: [] } };
+      expect(arm({ gap_hunter: gapOff(), options_clone: none }).word).toBe("In dispute");
+    });
+    it("is still a dispute the other way: control not armed, a row armed", () => {
+      const t = tile(safetyView(input({ control: control(onlyClone), now: new Date("2026-12-02T15:00:00Z"), snapshots: { gap_hunter: gapOff(), options_clone: snap("options_clone") } })), "arm-live-main");
+      expect(t.word).toBe("In dispute");
+    });
   });
   it("says the arming window and an expired arming", () => {
     expect(tile(safetyView(input()), "arm-live-main").word).toBe("Armed");
