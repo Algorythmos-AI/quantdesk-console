@@ -141,6 +141,11 @@ describe("the now-state sentence for a held engine", () => {
     expect(h.line).toContain("No heartbeat from Options Clone since execution started");
     expect(h.line).not.toContain("until the owner clears it");
   });
+  it("is the short form beside the tile, which says the hold in full", () => {
+    const h = hero({ snapshot: held(null), kill: OFF, market: "open" });
+    expect(h.line).toBe("No heartbeat from Options Clone since execution started, so its new entries are held. No kill is set: the kill tile says why in full.");
+    expect(hero({ snapshot: held(45), kill: OFF, market: "open" }).line).toContain("No heartbeat from Options Clone for 45 s when the snapshot was made, so its new entries are held.");
+  });
   it("is calm while not armed or the market is closed", () => {
     expect(hero({ snapshot: held(null), kill: OFF, market: "closed" }).tone).toBe("neutral");
     expect(hero({ snapshot: held(null, (r) => (r.state.armed = false)), kill: OFF, market: "open" }).tone).toBe("neutral");

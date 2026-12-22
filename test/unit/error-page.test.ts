@@ -126,7 +126,7 @@ describe("the lists the owner controls offer, and the draw they came from", () =
     expect(html).toContain("45 s ago");
     expect(buttonOf(html, /Close delivery dlv-/)).toMatch(/ disabled=""/);
     expect(html).toContain("off: this list is late");
-    for (const kill of [/Kill 1/, /Kill 2/, /Kill 3/, />Disarm</, /Close delivery…/]) expect(buttonOf(html, kill)).not.toMatch(/ disabled=""/);
+    for (const kill of [/Kill 1/, /Kill 2/, /Kill 3/, />Disarm…</, /Close delivery…/]) expect(buttonOf(html, kill)).not.toMatch(/ disabled=""/);
   });
 });
 

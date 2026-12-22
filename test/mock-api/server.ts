@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -138,7 +138,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 /** D-032: the owner's own paper account, as its snapshots and the control state name it. */
 const PAPER_ACCOUNT = "paper-main";
-const PAPER_SCENARIOS: ReadonlySet<Scenario> = new Set(["env_paper", "env_paper_late", "env_mismatch"]);
+const PAPER_SCENARIOS: ReadonlySet<Scenario> = new Set(["env_paper", "env_paper_late", "env_mismatch", "disarmed_held"]);
 const ENV_SCENARIOS: ReadonlySet<Scenario> = new Set([...PAPER_SCENARIOS, "env_v1"]);
 
 function view(): Fixtures {
@@ -162,6 +162,9 @@ function view(): Fixtures {
     if (scenario === "one_engine_funded" && e === "gap_hunter") Object.assign(st, { armed: false, budget_usd: 0, used_usd: 0, left_usd: 0 });
     // "zero_budget": every engine armed with an explicit budget of US$0, which the arm form and the schema accept.
     if (scenario === "zero_budget") Object.assign(st, { budget_usd: 0, used_usd: 0, left_usd: 0 });
+    // "disarmed_held": a desk that has never been armed. No arming record, so no budget; nothing held or working; and
+    // execution sends every service level empty. The clone's hold is set below, with "held".
+    if (scenario === "disarmed_held") Object.assign(st, { budget_usd: 0, used_usd: 0, left_usd: 0, positions: [], working_orders: [], slo: { order_ack_p95_ms: null, journal_lag_ms: null, quote_age_ms: null, heartbeat_age_s: e === "options_clone" ? null : 1 } });
     if (scenario === "flag_no_stop_id" && e === "gap_hunter") {
       (st.positions as Record<string, unknown>[])[0]!.stop_order_ids = [];
       st.working_orders = [];
@@ -314,7 +317,7 @@ function view(): Fixtures {
   // "held": execution's own hold on the clone, with no kill file. The clone is parked, so it has never sent a
   // heartbeat, and execution reports kill state 1 for it by itself. Set after the kill mirroring above, which would
   // otherwise put the snapshot back to the control state's 0.
-  if (scenario === "held") {
+  if (scenario === "held" || scenario === "disarmed_held") {
     const st = (f.snapshots.options_clone as { snapshots: { state: { kill_state: number; slo: { heartbeat_age_s: number | null } } }[] }).snapshots[0]!.state;
     st.kill_state = 1;
     st.slo.heartbeat_age_s = null;

@@ -133,7 +133,10 @@ export default async function RiskPage() {
             {/* "Not armed" is the control document's answer too, judged by its age as Live judges it (rule 7). */}
             <p className="mb-2 flex flex-wrap items-center gap-2 text-sm"><ArmWord word="Not armed" tone="neutral" cf={controlFreshness(d.control.data.as_of, d.now)} /></p>
             <ArmNote cf={controlFreshness(d.control.data.as_of, d.now)} />
-            <NotReported what="Dollar limits in force" why="Not armed: no arming record is in force, so no dollar limit applies and no entry can be sent. The owner sets every figure when arming." />
+            {/* Not armed is an answer, not a feed that is missing: said plainly, in the look of a note. */}
+            <p data-testid="no-limits" className="border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm">
+              <strong className="text-foreground">No dollar limit is in force.</strong> Not armed: there is no arming record, so no entry can be sent. The owner sets every figure when arming.
+            </p>
           </div>
         )}
       </Card>
@@ -154,7 +157,7 @@ export default async function RiskPage() {
         <CardTitle id="eng-h">Per engine: budget, latches, kill</CardTitle>
         <ScrollBox label="Per engine risk">
           <table className="w-full min-w-[40rem] text-left text-sm">
-            <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Engine</th><th scope="col" className="p-2">Snapshot</th><th scope="col" className="p-2">Budget used / left</th><th scope="col" className="p-2">Latches</th><th scope="col" className="p-2">Kill</th></tr></thead>
+            <thead className="bg-muted text-xs"><tr><th scope="col" className="p-2">Engine</th><th scope="col" className="p-2">Snapshot</th><th scope="col" className="p-2">Budget</th><th scope="col" className="p-2">Latches</th><th scope="col" className="p-2">Kill</th></tr></thead>
             <tbody>
               {snaps.flatMap(({ e, rows }) => {
                 // One row per account, named by its account when there is more than one; none: the engine's one row.
@@ -166,7 +169,7 @@ export default async function RiskPage() {
                   <tr key={`${e}-${snap?.account_ref ?? ""}`} className="border-border border-t" data-testid={`risk-${e}`} data-account={snap?.account_ref}>
                     <th scope="row" className="p-2 font-medium">{snap ? accountLine(e, snap, rows) : label(e)}</th>
                     <td className="p-2"><FreshBadge f={f} /></td>
-                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{`${usd(snap.state.used_usd)} / ${usd(snap.state.left_usd)} of ${usd(snap.state.budget_usd)}`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
+                    <td className="p-2 tabular-nums">{snap ? <SourcedBlock f={f} stamp={stampNow()}>{!snap.state.armed && snap.state.budget_usd === 0 ? "No budget in force: this engine is not armed" : `Used ${usd(snap.state.used_usd)} of ${usd(snap.state.budget_usd)}; ${usd(snap.state.left_usd)} left`}</SourcedBlock> : <span className="text-muted-foreground">not in snapshot</span>}</td>
                     <td className="p-2">{!snap ? <Badge tone="neutral" unknown>Not known</Badge> : snap.state.latches.length ? snap.state.latches.map((c) => <Badge key={c} tone="bad">{c}</Badge>) : <Sourced f={f} stamp={stampNow()}><Badge tone={isStale(f) ? "warn" : "good"}>{!isStale(f) ? "None" : f.state === "unknown" ? "None, but age not known" : "None, but late"}</Badge></Sourced>}</td>
                     <td className="p-2"><span className="flex flex-wrap items-center gap-1"><Sourced f={control?.fresh ?? null} lateAfterS={control?.lateAfterS} stamp={stampNow()}><TileBadge tile={kill} missing="Unknown" /></Sourced></span></td>
                   </tr>
@@ -193,7 +196,7 @@ export default async function RiskPage() {
       <Card aria-labelledby="caps-h" data-testid="risk-caps">
         <CardTitle id="caps-h">Execution&apos;s fixed caps on every entry</CardTitle>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-          <li>Size is the least of the engine budget, {Math.round(EXEC_LIMITS.equityFraction * 100)}% of equity and buying power. At {usd(STARTING_CAPITAL_USD)} that is {usd(MAX_ENTRY_USD)}: one contract with an ask of {usd(MAX_ASK_USD)} or less.</li>
+          <li>Size is the least of the engine budget, {Math.round(EXEC_LIMITS.equityFraction * 100)}% of equity and buying power. At the planned live starting capital of {usd(STARTING_CAPITAL_USD)} that is {usd(MAX_ENTRY_USD)}: one contract with an ask of {usd(MAX_ASK_USD)} or less. The console is not sent the account&apos;s equity, so on an account of another size this figure does not apply.</li>
           <li>One name holds at most {Math.round(EXEC_LIMITS.concentrationFraction * 100)}% of the gross limit.</li>
           <li>An option quote must be under {EXEC_LIMITS.maxQuoteAgeOptionS} s old, its spread under {EXEC_LIMITS.maxSpreadOptionPct}%, and the limit within {EXEC_LIMITS.collarOptionPct}% of the mid.</li>
           <li>At most {EXEC_LIMITS.maxOrdersPerMinute} entry orders a minute; an engine silent for {EXEC_LIMITS.heartbeatMaxS} s loses its entries.</li>

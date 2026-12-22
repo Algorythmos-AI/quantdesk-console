@@ -88,7 +88,7 @@ test.describe("the environment", () => {
     test(`arm dialog ${name}`, async ({ page, scenario }) => {
       await scenario(name);
       await open(page, "/live");
-      await page.getByRole("button", { name: "Arm…" }).click();
+      await page.getByRole("button", { name: "Arm…", exact: true }).click();
       const dlg = page.getByRole("dialog");
       await dlg.getByLabel("Account").selectOption(account);
       await expect(dlg).toHaveScreenshot(`arm-dialog-${name.replace("_", "-")}.png`);

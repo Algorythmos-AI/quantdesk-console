@@ -138,10 +138,23 @@ export function killReading(f: KillFile | null, snapKill: number | null, heartbe
   return { kind: "held", cause: "other" };
 }
 
+function noHeartbeat(heartbeatS: number | null, engineName: string): string {
+  return heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(heartbeatS)} s when the snapshot was made`;
+}
+
+/**
+ * The same hold in short, for the line beside an engine's kill tile: the tile says it in full (`heldWhy`), so one page
+ * does not carry the whole sentence twice.
+ */
+export function heldBrief(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
+  if (r.cause === "no_heartbeat") return `${noHeartbeat(r.heartbeatS, engineName)}, so its new entries are held. No kill is set: the kill tile says why in full.`;
+  return heldWhy(r, engineName);
+}
+
 /** Why execution holds an engine's entries, in one sentence. */
 export function heldWhy(r: Extract<KillReading, { kind: "held" }>, engineName: string): string {
   if (r.cause === "no_heartbeat") {
-    const since = r.heartbeatS === null ? `No heartbeat from ${engineName} since execution started` : `No heartbeat from ${engineName} for ${Math.round(r.heartbeatS)} s when the snapshot was made`;
+    const since = noHeartbeat(r.heartbeatS, engineName);
     return `${since}, so execution holds its new entries. No kill is set, so clearing one changes nothing: the hold lifts when the heartbeats resume, unless a market halt holds it too.`;
   }
   return "Execution holds new entries with no kill set: a market halt, a halt check it could not read, or a kill cleared after this snapshot was made.";

@@ -1,5 +1,5 @@
 // Ported from trading-lab-research@96b66c09 dashboard/src/lib/gap-hunter-now.ts (hero, eventWords, dayRail, Rung ladder); changes: the inputs are an engine's snapshot and order events from quantdesk-api, the words come from the order_event contract's event enum and reason codes, no rule names or setup text.
-import { heldWhy, killReading, label, type Tone } from "./safety";
+import { heldBrief, killReading, label, type Tone } from "./safety";
 import { intentDay, nyTime } from "./ny";
 import { freshnessOf, isStale } from "./freshness";
 import type { EngineState, KillFile, OrderEvent, OrderFacts, SnapshotRow } from "./types";
@@ -59,7 +59,7 @@ export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   if (unprotected.length > 0) return { word: "Position without a stop", tone: "bad", line: `${plural(unprotected.length, "position")} not confirmed as protected at the broker.` };
   if (s.health.status !== "ok") return { word: s.health.status === "down" ? "Down" : "Degraded", tone: s.health.status === "down" ? "bad" : "warn", line: s.health.codes.length ? `Health codes: ${s.health.codes.join(", ")}.` : "The engine reports a problem." };
   // Execution's own hold: below anything that needs the owner, so a standing hold never hides one.
-  if (k.kind === "held") return { word: "Entries held", tone: s.armed && market !== "closed" ? "warn" : "neutral", line: heldWhy(k, label(snapshot.engine)) };
+  if (k.kind === "held") return { word: "Entries held", tone: s.armed && market !== "closed" ? "warn" : "neutral", line: heldBrief(k, label(snapshot.engine)) };
   // Execution's pauses (entitlement, a lost page, a stale broker clock): entries are off until their cause clears.
   const paused = [...new Set(s.entries_off_codes ?? [])];
   if (paused.length > 0) {

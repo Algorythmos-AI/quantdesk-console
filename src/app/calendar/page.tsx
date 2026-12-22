@@ -122,7 +122,7 @@ export default async function CalendarPage() {
 
       {calendar.ok ? (
         <Card aria-labelledby="next-h" data-testid="calendar-days">
-          <CardTitle id="next-h">The next {DAYS_AHEAD} days</CardTitle>
+          <CardTitle id="next-h">The week ahead</CardTitle>
           {/* The week ahead at a glance: today marked, a half day and a closed day said in words beside their colour. */}
           <ol aria-label="The week ahead" data-testid="calendar-week" className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
             {calendar.data.days.slice(0, 7).map((x) => (

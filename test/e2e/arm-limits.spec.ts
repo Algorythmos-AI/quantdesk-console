@@ -13,7 +13,7 @@ test.describe("the arm form and the api's US$1 floor", () => {
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
 
     const dlg = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     // No default figure anywhere (AGENTS rule 8), the floor included.
     for (const input of await dlg.locator("input[inputmode]").all()) await expect(input).toHaveValue("");
     await dlg.getByLabel("Account").selectOption("live-main");
@@ -67,7 +67,7 @@ test.describe("the arm form and the api's US$1 floor", () => {
     await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
     await page.getByRole("dialog").getByRole("button", { name: "Disarm" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Disarmed and audited");
-    await page.getByRole("button", { name: "Arm…" }).click();
+    await page.getByRole("button", { name: "Arm…", exact: true }).click();
     return page.getByRole("dialog");
   };
 

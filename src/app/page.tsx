@@ -19,7 +19,7 @@ import { protectionOf } from "@/lib/now-state";
 import { killFileOf, label } from "@/lib/safety";
 import { summarise } from "@/lib/readiness";
 import { readReadinessDoc, type ReadinessRead } from "@/lib/reads";
-import { serviceSource, sourceWords } from "@/lib/sources";
+import { isNoneYet, serviceSource, snapshotSource, sourceWords } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
 
 export const dynamic = "force-dynamic";
@@ -65,11 +65,14 @@ export default async function TodayPage() {
 
 function FirstEngine({ d }: { d: Desk }) {
   // One line per account: a second account's position or kill is said, never only the first row's.
-  const acc = accountRows(d.snapshots[FIRST]);
+  const r = d.snapshots[FIRST];
+  const acc = accountRows(r);
+  // A read that failed is not "no snapshot yet": the api was not heard, and that is what is said (rule 7).
+  const failed = r && !r.ok && !isNoneYet(r) ? r : null;
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">
       <CardTitle id="clone-h" icon={Activity}>Options Clone, the first live engine</CardTitle>
-      <AccountHeroes engine={FIRST} acc={acc} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />
+      {failed ? <div className="mt-2"><ReadFailed what="Options Clone snapshot" r={failed} source={snapshotSource(FIRST)} /></div> : <AccountHeroes engine={FIRST} acc={acc} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />}
       {/* The figures of each account; with no row at all, one block of "Not known". Skipped rows are said above. */}
       {acc.rows.length > 0 ? acc.rows.map((snap) => <EngineFigures key={snap.account_ref} name={acc.rows.length > 1 ? accountLine(FIRST, snap, acc.rows) : null} snap={snap} />) : acc.skipped > 0 ? null : <EngineFigures name={null} snap={null} />}
       <p className="mt-3 text-sm">
@@ -109,8 +112,9 @@ function EngineFigures({ name, snap }: { name: string | null; snap: SnapshotRow 
         <Stat
           label="Budget used"
           value={st ? usd(st.used_usd) : "Not known"}
-          // A budget of zero is a cap the owner set, said in words: it has no share to draw, so it has no bar.
-          sub={st && !(st.budget_usd > 0) ? `of a ${usd(st.budget_usd)} budget` : undefined}
+          // A budget of zero is a cap the owner set, said in words: it has no share to draw, so it has no bar. On a row
+          // that is not armed it is no cap at all: no budget is in force, and that is what is said.
+          sub={st && !(st.budget_usd > 0) ? (st.armed ? `of a ${usd(st.budget_usd)} budget` : "No budget in force: this engine is not armed") : undefined}
           meter={st && st.budget_usd > 0 ? { value: st.used_usd, max: st.budget_usd, text: `${usd(st.used_usd)} of ${usd(st.budget_usd)}` } : undefined}
         />
         <Stat label="Positions" value={st ? String(st.positions.length) : "Not known"} sub={positionsSub} />
@@ -260,7 +264,7 @@ function ReadinessCard({ ready }: { ready: ReadinessRead }) {
   const sum = ready.doc ? summarise(ready.doc) : null;
   return (
     <Card aria-labelledby="ready-h" data-testid="today-readiness">
-      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first arming</CardTitle>
+      <CardTitle id="ready-h" icon={ListChecks}>Readiness for the first live arming</CardTitle>
       {ready.doc && sum ? (
         <>
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-start">

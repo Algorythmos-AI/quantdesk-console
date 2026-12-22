@@ -104,7 +104,9 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
   // repeated from an earlier draw or from a page that has stopped being redrawn.
   const word = view.overall === "held" && !view.heldUrgent ? "held_idle" : view.overall;
   const overall = view.overall === "on" ? "on" : stalled ? "not_current" : earlier && view.overall !== "unknown" ? "rereading" : word;
-  const o = OVERALL[overall];
+  // Held with no account armed: the arm tiles are all read and all off, so the sentence says which of the two it is.
+  const noneArmed = view.tiles.some((t) => t.kind === "arm") && view.tiles.filter((t) => t.kind === "arm").every((t) => t.on === false);
+  const o = overall === "held_idle" && noneArmed ? { ...OVERALL.held_idle, line: "Execution holds new entries, but no account is armed, so no trade is missed. No kill is set: each held tile says why." } : OVERALL[overall];
   // An engine's own page reads at a glance: while entries are only held, the word stays in view and the why folds
   // behind Explain. Today, with the full card, keeps every sentence open.
   const foldWhy = compact && (overall === "held" || overall === "held_idle");

@@ -93,7 +93,7 @@ function KillControls() {
       <div style={row}>
         {([1, 2, 3] as const).map((n) => (
           <button key={n} type="button" style={danger} onClick={() => open(n)}>
-            Kill {n} · {n === 1 ? "no entries" : n === 2 ? "cancel orders" : "flatten"}
+            Kill {n} · {n === 1 ? "no entries" : n === 2 ? "cancel orders" : "flatten"}…
           </button>
         ))}
       </div>
