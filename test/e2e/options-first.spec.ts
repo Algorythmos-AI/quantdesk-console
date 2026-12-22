@@ -72,7 +72,11 @@ test.describe("options desk with a contract held on its expiry day", () => {
     await expect(row).toContainText("Protected");
     await expect(row).toContainText("0.80");
     await expect(row).toContainText("US$30.00");
-    await expect(row).toContainText("min");
+    // Time in trade, the fifth figure of the row: minutes, or seconds in the first minute after New York midnight,
+    // when the fixture's "30 minutes ago, still today" (`todayMs`) is one second into the day.
+    const inTrade = row.locator("td").nth(4);
+    await expect(inTrade).toContainText(/[0-9]+ (min|s)/);
+    await expect(inTrade).not.toContainText("entry fill not found");
     await expect(row.getByTestId("mark")).toContainText("1.40");
     await expect(row.getByTestId("open-pnl")).toContainText("+US$30.00");
     await expect(row.getByTestId("r-now")).toContainText("+1.00 R");

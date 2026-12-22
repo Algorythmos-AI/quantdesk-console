@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, request as pwRequest, test as base, type Page } from "@playwright/test";
+import { nyInstant } from "../../src/lib/ny";
 
 const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -46,6 +47,26 @@ export async function scan(page: Page): Promise<string[]> {
   await page.waitForFunction(() => document.title.trim().length > 0);
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   return violations.map((v) => `${v.id} x${v.nodes.length}: ${v.nodes[0]?.target.join(" ") ?? ""}`);
+}
+
+const nyDayNow = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(Date.now());
+
+/**
+ * Holds the browser's wall clock at `hh:mm` New York of today. Call it before the page is opened. Timers still run;
+ * only the wall clock stands still. The console's ages compare the browser's clocks with themselves, not with the server's.
+ */
+export async function newYorkClock(page: Page, hh: number, mm = 0): Promise<void> {
+  await page.clock.setFixedTime(nyInstant(nyDayNow(), hh, mm));
+}
+
+/**
+ * For a test that arms for four hours. The arm form refuses an arming that would end after 16:30 New York on the
+ * browser's clock, so such a test cannot depend on the hour CI runs at. Before noon in New York the real clock is
+ * left alone; from noon on the browser is held at 10:00 New York of today, which is then behind the real clock, so
+ * the arming the mock api records (four hours on its own clock) is still ahead of everything the browser counts.
+ */
+export async function newYorkMorning(page: Page): Promise<void> {
+  if (Date.now() >= nyInstant(nyDayNow(), 12, 0)) await newYorkClock(page, 10);
 }
 
 /** Has the mock api write one event to its stream: a real-shaped snapshot, or the `kind` named (test/mock-api/server.ts). */

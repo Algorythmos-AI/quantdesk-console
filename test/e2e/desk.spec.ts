@@ -1,4 +1,4 @@
-import { emit, expect, mockLog, test } from "./fixtures";
+import { emit, expect, mockLog, newYorkMorning, scan, test } from "./fixtures";
 
 test.describe("today: #707 safety tiles", () => {
   test("reads all clear only from fresh, known sources", async ({ page }) => {
@@ -76,6 +76,26 @@ test.describe("trades: #708 R curve and R bars", () => {
     await expect(page.getByTestId("r-curve")).toBeVisible();
     await expect(page.getByTestId("r-bars")).toBeVisible();
     expect(await page.locator("svg").first().innerHTML()).not.toMatch(/AAA/);
+  });
+  test("lists every booked trade in the blotter, newest first, in dollars and R, with its symbol, and the charts name none", async ({ page, scenario }) => {
+    await scenario("closed_today");
+    await page.goto("/trades");
+    const rows = page.getByTestId("blotter-row");
+    await expect(rows).toHaveCount(7);
+    await expect(rows.nth(0).getByRole("rowheader")).toHaveText("AAA");
+    await expect(rows.nth(1).getByRole("rowheader")).toHaveText("SPY");
+    await expect(rows.nth(0)).toContainText("Gap Hunter");
+    await expect(rows.nth(0)).toContainText("Stock");
+    await expect(rows.nth(0)).toContainText("Long");
+    await expect(rows.nth(0)).toContainText("Won");
+    await expect(rows.nth(0)).toContainText("+US$2.25");
+    await expect(rows.nth(0)).toContainText("+1.50R");
+    await expect(rows.nth(1)).toContainText("Option");
+    await expect(rows.nth(1)).toContainText("Lost");
+    await expect(rows.nth(1)).toContainText("−US$20.00");
+    await expect(page.getByTestId("trade-counts")).toContainText("1 row of the answer could not be read");
+    for (const id of ["r-curve", "r-bars"]) expect(await page.getByTestId(id).first().evaluate((n) => n.outerHTML)).not.toMatch(/\bAAA\b|\bSPY\b/);
+    expect(await scan(page)).toEqual([]);
   });
   test("draws nothing under two trades", async ({ page, scenario }) => {
     await scenario("few_trades");
@@ -357,6 +377,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     expect(JSON.parse(posts[0]!.body)).toEqual({ account_ref: "live-main" });
   });
   test("arming has no default dollar figure, shows the figures, and needs the step-up code", async ({ page }) => {
+    await newYorkMorning(page);
     await page.goto("/live");
     await page.getByRole("button", { name: "Disarm" }).click();
     await page.getByRole("dialog").getByLabel("Account").selectOption("live-main");
@@ -390,7 +411,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("2");
     await dlg.getByLabel("Most gross exposure (US$)").fill("120");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     await expect(page.getByTestId("arm-review")).toContainText("US$50.00");
     await expect(page.getByTestId("arm-review")).toContainText("Total budgets: US$120.00");
@@ -410,7 +431,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await dlg.getByLabel("Most it may lose in a week (US$)").fill("30");
     await dlg.getByLabel("Most positions at once").fill("2");
     await dlg.getByLabel("Most gross exposure (US$)").fill("120");
-    await dlg.getByLabel("Armed for (hours, up to 24)").fill("4");
+    await dlg.getByLabel("Armed for (hours)").fill("4");
     await dlg.getByRole("button", { name: "Review" }).click();
     await expect(dlg.getByLabel(/step-up code/)).toHaveValue(""); // the refused arm's code went with its dialog
     await dlg.getByLabel(/step-up code/).fill("246810");

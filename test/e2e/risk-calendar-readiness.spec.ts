@@ -60,6 +60,56 @@ test.describe("readiness, calendar and risk at a glance", () => {
     expect(await scan(page)).toEqual([]);
   });
 
+  test("Risk: dollars made or lost on closed trades, beside the day and week limits, with no bar and what is left out", async ({ page, scenario }) => {
+    await scenario("closed_today");
+    await page.goto("/risk");
+    const card = page.getByTestId("realised");
+    await expect(card.getByTestId("realised-today")).toContainText("Lost US$17.75");
+    await expect(card.getByTestId("realised-today")).toContainText("2 trades closed");
+    await expect(card.getByTestId("realised-today")).toContainText("Day limit: US$15.00");
+    await expect(card.getByTestId("realised-today").getByText("Closed trades alone have lost the day limit or more")).toBeVisible();
+    await expect(card.getByTestId("realised-week")).toContainText("Week limit: US$30.00");
+    await expect(card.getByRole("meter")).toHaveCount(0);
+    await expect(card.getByTestId("realised-incomplete")).toContainText("1 trade is still open");
+    await expect(card.getByTestId("realised-incomplete")).toContainText("1 row of the answer could not be read");
+    await expect(card.getByTestId("realised-note")).toContainText("not the figures execution stops entries on");
+    expect(await card.innerText()).not.toMatch(/AAA|SPY/);
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Risk: with no trade closed today the figure says so, and never reads as room left", async ({ page }) => {
+    await page.goto("/risk");
+    const card = page.getByTestId("realised");
+    await expect(card.getByTestId("realised-today")).toContainText("No trade closed");
+    await expect(card.getByRole("meter")).toHaveCount(0);
+    await expect(card.getByTestId("realised-note")).toBeVisible();
+  });
+
+  test("Risk: not armed, the closed trades are still summed and no limit is shown", async ({ page, scenario }) => {
+    await scenario("first_live");
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised")).toBeVisible();
+    await expect(page.getByTestId("realised").getByText(/Day limit:/)).toHaveCount(0);
+  });
+
+  test("Risk: an old control document's limits beside the closed trades are said to be late", async ({ page, scenario }) => {
+    await scenario("control_old");
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised").getByTestId("realised-limits-late")).toContainText("these limits may no longer hold");
+  });
+
+  test("Risk: fresh limits beside the closed trades carry no late note", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised-today")).toContainText("Day limit: US$15.00");
+    await expect(page.getByTestId("realised-limits-late")).toHaveCount(0);
+  });
+
+  test("Risk: when the trades cannot be read, only that card says unknown and the limits stay", async ({ page, scenario }) => {
+    await scenario("down");
+    await page.goto("/risk");
+    await expect(page.getByTestId("realised").getByTestId("read-failed")).toBeVisible();
+  });
+
   test("Risk: within its limits, nothing says 'Over the limit'", async ({ page }) => {
     await page.goto("/risk");
     await expect(page.getByTestId("room")).toBeVisible();
