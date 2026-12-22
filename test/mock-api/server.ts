@@ -27,7 +27,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -157,6 +157,9 @@ function view(): Fixtures {
     if (scenario === "env_v1") delete row.env;
     const st = row.state as Record<string, unknown>;
     if (scenario === "latched" && e === "gap_hunter") st.latches = ["DAY_LOSS"];
+    // "one_engine_funded": the arming funds the options clone only. Execution's row is "armed and this engine has a
+    // budget" (gateway `engine_state`), so the gap hunter's row says not armed with a budget of zero.
+    if (scenario === "one_engine_funded" && e === "gap_hunter") Object.assign(st, { armed: false, budget_usd: 0, used_usd: 0, left_usd: 0 });
     // "zero_budget": every engine armed with an explicit budget of US$0, which the arm form and the schema accept.
     if (scenario === "zero_budget") Object.assign(st, { budget_usd: 0, used_usd: 0, left_usd: 0 });
     if (scenario === "flag_no_stop_id" && e === "gap_hunter") {
@@ -290,6 +293,7 @@ function view(): Fixtures {
   }
   if (scenario === "zero_caps") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { max_positions: 0, max_gross_usd: 0 });
   if (scenario === "huge_limits") Object.assign((f.control as { arms: { record: Record<string, unknown> }[] }).arms[0]!.record, { per_trade_max_loss_usd: 100_000_000, per_day_max_loss_usd: 100_000_000, per_week_max_loss_usd: 100_000_000, max_gross_usd: 100_000_000 });
+  if (scenario === "one_engine_funded") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [{ engine: "options_clone", usd: 70 }]);
   if (scenario === "bad_budget") ((f.control as { arms: { record: { budgets: unknown[] } }[] }).arms[0]!.record.budgets = [null]);
   // The api reads each engine's kill as the merge of the root file and its own (core's KillFiles.read: the larger state,
   // source "root", "engine" or "root+engine"); and execution's snapshots report the kill that is in force.
@@ -302,7 +306,9 @@ function view(): Fixtures {
     const row = (f.snapshots[e] as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0];
     if (row) {
       row.state.kill_state = merged ?? 0;
-      row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed; // execution follows the arming it reads
+      // Execution follows the arming it reads. In "one_engine_funded" it does so as the gateway does: armed and this
+      // engine has a budget, so the engine the arming leaves out stays not armed.
+      row.state.armed = (f.control as { arms: { armed: boolean }[] }).arms[0]!.armed && !(scenario === "one_engine_funded" && e === "gap_hunter");
     }
   }
   // "held": execution's own hold on the clone, with no kill file. The clone is parked, so it has never sent a
