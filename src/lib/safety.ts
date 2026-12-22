@@ -331,7 +331,11 @@ export function safetyView(input: SafetyInput): SafetyView {
         word: conflict ? "In dispute" : live ? "Armed" : "Not armed",
         tone: conflict ? "warn" : live ? "info" : "neutral",
         detail: conflict
-          ? "The control state and the engine's snapshot disagree."
+          ? live
+            ? // The api's armed state is its audit row. Execution takes an arming up within seconds, or refuses it
+              // (gateway `ARM_REFUSED`) and stays not armed: its reasons are in its log, not in the snapshot.
+              "The api recorded the arming, but execution reports it is not armed. Execution takes an arming up within seconds; if this stays, it refused the arming and no entry is sent. Its log says why (ARM_REFUSED)."
+            : "The control state shows no arming in force, but execution's snapshot says it is armed."
           : live && a.record
             ? `Until ${nyStamp(a.record.expires_at)}`
             : a.armed

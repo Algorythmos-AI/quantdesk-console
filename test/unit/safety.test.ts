@@ -63,11 +63,15 @@ describe("safety tiles", () => {
     }
     const armed = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.armed = false)), options_clone: snap("options_clone") } }));
     expect(tile(armed, "arm-live-main").word).toBe("In dispute");
+    // The api armed and execution did not: the tile says what that means and where the reason is.
+    expect(tile(armed, "arm-live-main").detail).toContain("execution reports it is not armed");
+    expect(tile(armed, "arm-live-main").detail).toContain("ARM_REFUSED");
   });
   it("says the arming window and an expired arming", () => {
     expect(tile(safetyView(input()), "arm-live-main").word).toBe("Armed");
     const expired = safetyView(input({ now: new Date("2026-12-02T15:00:00Z") }));
     expect(tile(expired, "arm-live-main").word).toBe("In dispute");
+    expect(tile(expired, "arm-live-main").detail).toBe("The control state shows no arming in force, but execution's snapshot says it is armed.");
     const off = safetyView(
       input({
         control: control((c) => {
