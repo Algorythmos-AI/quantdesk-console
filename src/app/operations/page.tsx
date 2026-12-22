@@ -10,6 +10,11 @@ import { SOURCES } from "@/lib/sources";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Operations" };
 
+/** No failing check is named: "None" only beside a state that reads OK; beside any other state it is the service that has not said (rule 7). */
+function noneNamed(shown: string): string {
+  return shown === "ok" ? "None" : "Not named by the service";
+}
+
 function AppTile({ id, status, heard, version, failing }: { id: string; status: React.ReactNode; heard: React.ReactNode; version: string; failing: React.ReactNode }) {
   return (
     <li data-testid={`app-${id}`} className="bg-inset border-border rounded-card min-w-0 border p-3 text-sm">
@@ -43,7 +48,7 @@ export default async function OperationsPage() {
             <p className="mt-1 text-sm">Overall: <StatusBadge s={overallShownStatus(h.data)} /></p>
             {/* One tile per app: its state in word and icon first, then when it was last heard, its version and any failing check. */}
             <ul aria-label="Health per app and deploy versions" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <AppTile id="api" status={<StatusBadge s={apiShownStatus(h.data.api)} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || "—"} />
+              <AppTile id="api" status={<StatusBadge s={apiShownStatus(h.data.api)} />} heard="now" version={`contracts ${h.data.api.contracts_sha256.slice(0, 12)}`} failing={apiFailingCodes(h.data.api).join(", ") || noneNamed(apiShownStatus(h.data.api))} />
               {h.data.services.map((s) => (
                 <AppTile
                   key={s.service}
@@ -51,7 +56,7 @@ export default async function OperationsPage() {
                   status={<StatusBadge s={shownStatus(s)} />}
                   heard={s.age_s === null ? <Badge tone="warn" unknown>Never reported</Badge> : <Age ageS={s.age_s} />}
                   version={s.version ?? "—"}
-                  failing={s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || "—")}
+                  failing={s.code === "NEVER_REPORTED" ? <span>never reported{s.service === "execution" ? <span className="text-muted-foreground block text-xs">expected from {SOURCES.execution.phase}</span> : null}</span> : (failingCodes(s).join(", ") || noneNamed(shownStatus(s)))}
                 />
               ))}
             </ul>

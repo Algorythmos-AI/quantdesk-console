@@ -51,7 +51,8 @@ export function EnvBadge({ read, stamp }: { read: Promise<EnvView | null>; stamp
   return (
     <span data-testid="desk-env" data-env={env} data-late={late ? "true" : "false"} data-read={h === null ? "false" : "true"} className={cn("rounded-chip inline-flex min-h-8 items-center gap-1.5 border px-2.5 py-1 text-sm font-semibold", cls)}>
       <Icon aria-hidden className="size-4 shrink-0" strokeWidth={3} />
-      {envWords(env, late)}
+      {/* Before the first answer the environment is not unknown, it is not read yet: said so, in the same look. */}
+      {h === null ? "Environment being read" : envWords(env, late)}
     </span>
   );
 }

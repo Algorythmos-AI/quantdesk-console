@@ -219,10 +219,10 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
         <div role="group" aria-labelledby="ctl-stop-h" data-testid="controls-stop" className="border-bad/40 bg-bad-bg/40 rounded-card border p-3">
           <p id="ctl-stop-h" className="text-bad mb-2 text-xs font-semibold">Stop trading</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries</Button>
-            <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders</Button>
-            <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten</Button>
-            <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 1 })}>Kill 1 · no entries…</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 2 })}>Kill 2 · cancel orders…</Button>
+            <Button variant="danger" onClick={() => open({ kind: "kill", state: 3 })}>Kill 3 · flatten…</Button>
+            <Button variant="outline" onClick={() => open({ kind: "disarm" })}>Disarm…</Button>
           </div>
         </div>
         <div role="group" aria-labelledby="ctl-start-h" data-testid="controls-start" className="border-border rounded-card border p-3">
