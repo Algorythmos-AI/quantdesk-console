@@ -28,6 +28,7 @@ describe("an arming ends by 16:30 New York on the day it is made", () => {
   it("gives the longest arming that still ends in time if sent within two minutes", () => {
     expect(armMaxHours(at(9, 20))).toBe(7.13); // 7 h 10 min less two minutes
     expect(armMaxHours(at(14, 0))).toBe(2.46);
+    expect(armMaxHours(at(14, 10))).toBe(2.3); // 2 h 18 min exactly, not 2.29
     expect(armMaxHours(at(16, 27))).toBe(0.01);
     expect(armMaxHours(at(16, 28))).toBeNull();
     expect(armMaxHours(at(17, 0))).toBeNull();

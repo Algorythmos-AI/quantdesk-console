@@ -24,7 +24,8 @@ const ARM_SEND_MARGIN_MS = 120_000;
 export function armMaxHours(nowMs: number): number | null {
   const latest = armLatestMs(nowMs);
   if (latest === null) return null;
-  const h = Math.min(24, Math.floor(((latest - nowMs - ARM_SEND_MARGIN_MS) / 3_600_000) * 100) / 100);
+  // Counted in hundredths of an hour (36 s) as whole numbers, so 2 h 18 min is 2.3 and not 2.29.
+  const h = Math.min(24, Math.floor((latest - nowMs - ARM_SEND_MARGIN_MS) / 36_000) / 100);
   return h > 0 ? h : null;
 }
 
