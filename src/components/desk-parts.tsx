@@ -48,13 +48,13 @@ export function ProtectedBadge({ p, stale }: { p: Position; stale: boolean }) {
   return <ProtectedWord on={p.protected_at_broker} stops={p.stop_order_ids.length} stale={stale} />;
 }
 
-/** #631: clean sessions in a row toward the go-live gate, from order events. */
+/** #631: clean sessions in a row, from the order events of the account the api serves. */
 export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEvent> & { older: boolean }> }) {
   // `older`: the read stopped at its cap with events left unread, so the oldest session it holds is only partly there.
   const progress = orders.ok ? progressView(orders.data.rows, undefined, orders.data.older) : null;
   return (
     <Card aria-labelledby="prog-h" data-testid="progress-strip">
-      <CardTitle id="prog-h">Protection record toward go-live</CardTitle>
+      <CardTitle id="prog-h">Protection record</CardTitle>
       {!progress ? (
         <div className="mt-2"><ReadFailed what="Protection record" r={orders.ok ? { ok: false, reason: "invalid" } : orders} source={SOURCES.orders} /></div>
       ) : (
@@ -64,7 +64,7 @@ export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEv
           </p>
           <Explain summary="What counts as clean">
             <p className="text-muted-foreground text-xs">
-              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip.
+              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip. Counted on the account the api serves: the count starts again when the account changes.
             </p>
           </Explain>
           {orders.ok && orders.data.older ? (
@@ -73,7 +73,7 @@ export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEv
             </p>
           ) : null}
           {progress.marks.length === 0 ? (
-            <div className="mt-2"><NotReported what="Sessions" why="No live session has been recorded, so the count starts at the first one." source={SOURCES.orders} /></div>
+            <div className="mt-2"><NotReported what="Sessions" why="No session has been recorded on this account, so the count starts at the first one." source={SOURCES.orders} /></div>
           ) : (
             <ol className="mt-2 flex flex-wrap gap-2" aria-label="Recent sessions, oldest first">
               {progress.marks.slice(-progress.needed).map((m) => (
