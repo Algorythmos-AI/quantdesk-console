@@ -71,7 +71,7 @@ function FirstEngine({ d }: { d: Desk }) {
   const failed = r && !r.ok && !isNoneYet(r) ? r : null;
   return (
     <Card aria-labelledby="clone-h" data-testid="today-options">
-      <CardTitle id="clone-h" icon={Activity}>Options Clone, the first live engine</CardTitle>
+      <CardTitle id="clone-h" icon={Activity}>Options Clone</CardTitle>
       {failed ? <div className="mt-2"><ReadFailed what="Options Clone snapshot" r={failed} source={snapshotSource(FIRST)} /></div> : <AccountHeroes engine={FIRST} acc={acc} kill={killFileOf(d.control.ok ? d.control.data : null, FIRST)} market={d.market} fresh />}
       {/* The figures of each account; with no row at all, one block of "Not known". Skipped rows are said above. */}
       {acc.rows.length > 0 ? acc.rows.map((snap) => <EngineFigures key={snap.account_ref} name={acc.rows.length > 1 ? accountLine(FIRST, snap, acc.rows) : null} snap={snap} />) : acc.skipped > 0 ? null : <EngineFigures name={null} snap={null} />}
