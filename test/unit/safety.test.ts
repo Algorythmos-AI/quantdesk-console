@@ -406,6 +406,8 @@ describe("a position the broker holds and no engine lists is never under an all-
       expect(t.unlisted).toBeUndefined();
       expect(t.detail).toContain("Not every engine's snapshot is here to compare");
     }
+    const stray = snap("gap_hunter", (r) => ((r.account.brokerPositionCount = 2), (r.state.health = { status: "degraded", codes: ["UNKNOWN_POSITION"] })));
+    expect(tile(safetyView(input({ snapshots: { gap_hunter: stray, options_clone: { ok: false } } })), KEY).detail).toContain("check at the broker now");
     // Nothing in excess: nothing to compare, and the unread engine is said by its own tile.
     expect(safetyView(input({ snapshots: { gap_hunter: one, options_clone: { ok: false } } })).tiles.some((t) => t.key === KEY)).toBe(false);
   });

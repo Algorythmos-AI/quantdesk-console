@@ -28,7 +28,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread" | "armed_snapshots_down";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -592,7 +592,7 @@ const server = createServer((req, res) => {
     if (path === "/health") return send(res, 200, f.health);
     if (path === "/audit") return send(res, 200, f.audit);
     if (path.startsWith("/snapshot/")) {
-      if (scenario === "snapshots_down" || (scenario === "over_limit_unread" && path.endsWith("/options_clone"))) return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
+      if (scenario === "snapshots_down" || scenario === "armed_snapshots_down" || (scenario === "over_limit_unread" && path.endsWith("/options_clone"))) return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
       const s = f.snapshots[decodeURIComponent(path.slice("/snapshot/".length))];
       return s ? send(res, 200, s) : send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
     }

@@ -40,6 +40,8 @@ export interface SafetyTile {
   partly?: number;
   /** Positions the broker holds that no engine lists (delivered shares, a stray one): their stop is not known here. */
   unlisted?: number;
+  /** Execution has confirmed a position it cannot account for: not taken for one just closed, and not waited out. */
+  strayConfirmed?: boolean;
   /** The sources a tile drawn from several rows rests on (`SourceStamp.key`): it is late when any of them is. */
   restsOn?: string[];
   /**
@@ -77,6 +79,8 @@ export interface SafetyView {
   onlyUnlisted: boolean;
   /** Those positions are from a source that is late: what was last heard, not what is so now. */
   unlistedLate: boolean;
+  /** Execution has confirmed a position it cannot account for on such an account. */
+  strayConfirmed: boolean;
   /** The positions not fully protected are from a source that is late: what was last heard, not what is so now. */
   unprotectedLate: boolean;
   /** Every switch reads off from a fresh source: what "all clear" says of the switches, whatever the positions are. */
@@ -256,7 +260,7 @@ const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "contro
 /** Every source a tile rests on: a held tile goes late when either its snapshot or the control state does. */
 const sourceKeysOf = (t: SafetyTile): string[] => t.restsOn ?? (t.held && t.kind === "kill" ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
 
-function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "unprotectedCount" | "partlyCount" | "unlistedCount" | "onlyUnlisted" | "unlistedLate" | "unprotectedLate" | "switchesClear" | "overall"> {
+function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "unprotectedCount" | "partlyCount" | "unlistedCount" | "onlyUnlisted" | "unlistedLate" | "strayConfirmed" | "unprotectedLate" | "switchesClear" | "overall"> {
   const onCount = tiles.filter((t) => t.kind !== "arm" && t.on === true).length;
   const unknownCount = tiles.filter((t) => t.on === null).length;
   const heldTiles = tiles.filter((t) => t.held && t.on === false);
@@ -275,7 +279,7 @@ function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView
   const switches = onCount > 0 ? "on" : notKnown ? "unknown" : degraded ? "degraded" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
   // A position known to have no stop is worse than anything that is only not known, late or held.
   const overall = switches !== "on" && unprotectedCount > 0 ? "unprotected" : switches;
-  return { unprotectedCount, partlyCount, unlistedCount, onlyUnlisted, unlistedLate: strays.some((t) => t.stale), unprotectedLate: bare.some((t) => t.stale), switchesClear, onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
+  return { unprotectedCount, partlyCount, unlistedCount, onlyUnlisted, unlistedLate: strays.some((t) => t.stale), strayConfirmed: strays.some((t) => t.strayConfirmed), unprotectedLate: bare.some((t) => t.stale), switchesClear, onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
 }
 
 /**
@@ -354,6 +358,9 @@ function protectTile(id: string, name: string, snap: SnapshotRow): SafetyTile | 
   return { ...base, on: false, unprotected: bare, partly, word: partly === bare ? "Not fully protected" : "Not protected", tone: "bad", detail: notConfirmed ? sentence(said, notConfirmed) : said };
 }
 
+/** Execution's findings of a position it cannot account for, once confirmed (seen by two polls in a row). */
+const CONFIRMED_STRAY: ReadonlySet<string> = new Set(["UNKNOWN_POSITION", "SHORT_POSITION"]);
+
 /**
  * The tile of an account whose broker holds more positions than its engines list; null when every one is listed.
  * Shares delivered by an exercise or assignment belong to no engine: execution counts them at the broker and rests
@@ -364,7 +371,8 @@ function protectTile(id: string, name: string, snap: SnapshotRow): SafetyTile | 
  * The rows are separate reads and may come from two snapshots around a fill, so the smallest excess is the one said.
  *
  * An engine's own exit can look the same for up to a minute: execution counts from its last read of the broker, so a
- * snapshot sent right after a sell still counts the position the engine has closed. The words allow for that.
+ * snapshot sent right after a sell still counts the position the engine has closed. The words allow for that, unless
+ * execution has confirmed one it cannot account for (a finding with no `_UNCONFIRMED`): then it is checked at once.
  *
  * `complete` is false while some engine's rows were not all read: a position it holds would then be in the excess, so
  * the excess is said as a count that cannot be compared, never as a position no engine lists.
@@ -377,7 +385,10 @@ function unlistedTile(account: string, rows: readonly SnapshotRow[], complete: b
   const n = Math.min(...counts) - listed;
   if (n <= 0) return null;
   const them = n === 1 ? "it" : "them";
-  if (!complete) return { ...base, word: "Not known", detail: `The broker holds ${positionsWords(n)} more than the snapshots read here list. Not every engine's snapshot is here to compare, so whether an engine holds ${them} is not known.` };
+  const confirmed = rows.some((r) => r.state.health.codes.some((c) => CONFIRMED_STRAY.has(c)));
+  if (!complete) return { ...base, word: "Not known", detail: `The broker holds ${positionsWords(n)} more than the snapshots read here list. Not every engine's snapshot is here to compare, so whether an engine holds ${them} is not known.${confirmed ? " Execution has confirmed a position it cannot account for: check at the broker now." : ""}` };
+  if (confirmed)
+    return { ...base, unlisted: n, strayConfirmed: true, word: "Stop not known", detail: `The broker holds ${positionsWords(n)} that no engine lists, and execution has confirmed a position it cannot account for. Whether a stop protects ${them} is not known here: check at the broker now.` };
   return { ...base, unlisted: n, word: "Stop not known", detail: `The broker holds ${positionsWords(n)} that no engine lists: delivered shares, or ${n === 1 ? "one" : "some"} an engine had just closed when this was sent. Whether a stop protects ${them} is not known here: if the next snapshot says the same, check at the broker.` };
 }
 

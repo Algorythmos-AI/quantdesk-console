@@ -66,11 +66,17 @@ test.describe("readiness, calendar and risk at a glance", () => {
   });
 
   test("Risk: a total that is not known draws no bar, never an empty one", async ({ page, scenario }) => {
-    await scenario("bad_account_row");
+    await scenario("armed_snapshots_down");
     await page.goto("/risk");
     const room = page.getByTestId("room");
-    await expect(room).toContainText("Not known");
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(2);
+    await expect(room).toContainText("The broker's count was not sent, or could not be read.");
     await expect(room.getByRole("meter", { name: "Positions held" })).toHaveCount(0);
+    // One account row that could not be read: the engines' total is not known, and the broker's count still is.
+    await scenario("bad_account_row");
+    await page.goto("/risk");
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(1);
+    await expect(room).toContainText("Positions held at the broker: 1; the limit is 2");
   });
 
   test("Risk: a zero cap with positions held says 'Over the limit' in words, with no bar to show it", async ({ page, scenario }) => {

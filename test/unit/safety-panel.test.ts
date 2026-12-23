@@ -9,7 +9,7 @@ import { buildFixtures } from "../fixtures/data";
 
 const NOW = new Date("2026-12-01T15:00:00Z");
 
-function view(over: (gap: SnapshotRow, control: ControlState) => void, atBroker = 1) {
+function view(over: (gap: SnapshotRow, control: ControlState, clone: SnapshotRow) => void, atBroker = 1) {
   const fx = structuredClone(buildFixtures(NOW.getTime()));
   const row = (e: string) => {
     const r = (fx.snapshots[e] as { snapshots: SnapshotRow[] }).snapshots[0]!;
@@ -18,8 +18,9 @@ function view(over: (gap: SnapshotRow, control: ControlState) => void, atBroker 
   };
   const control = fx.control as unknown as ControlState;
   const gap = row("gap_hunter");
-  over(gap, control);
-  const input: SafetyInput = { control: { ok: true, data: control }, snapshots: { gap_hunter: { ok: true, data: { rows: [gap] } }, options_clone: { ok: true, data: { rows: [row("options_clone")] } } }, engines: ["gap_hunter", "options_clone"], now: NOW };
+  const clone = row("options_clone");
+  over(gap, control, clone);
+  const input: SafetyInput = { control: { ok: true, data: control }, snapshots: { gap_hunter: { ok: true, data: { rows: [gap] } }, options_clone: { ok: true, data: { rows: [clone] } } }, engines: ["gap_hunter", "options_clone"], now: NOW };
   return safetyView(input);
 }
 const draw = (v: ReturnType<typeof view>, earlier = false) => renderToStaticMarkup(h(SafetyPanel, { view: v, stamp: stampNow(), earlier }));
@@ -48,6 +49,26 @@ describe("the safety panel's sentence beside an unprotected position", () => {
     const x = draw(view((r) => (bare(r), (r.account.brokerPositionCount = 2)), 2));
     expect(x).toContain("The broker holds 1 position that no engine lists. Every switch reads off.");
     expect(x).not.toContain("The switches are not all clear either");
+  });
+  it("names a stop that is not confirmed beside both", () => {
+    const x = draw(view((r, _c, other) => {
+      other.state.positions = [{ ...structuredClone(r.state.positions[0]!), symbol: "OTHER", occ: null, stop_order_ids: [] }];
+      bare(r);
+    }, 3));
+    expect(x).toContain("The broker holds 1 position that no engine lists. Not every position&#x27;s stop is known: the tiles say why. Every switch reads off.");
+  });
+  it("says to check now, and nothing of a close, once execution has confirmed the stray position", () => {
+    const stray = (code: string) => draw(view((r) => ((r.state.positions = []), (r.state.health = { status: "degraded", codes: [code] }))));
+    for (const code of ["UNKNOWN_POSITION", "SHORT_POSITION"]) {
+      expect(stray(code)).toContain("check at the broker now.");
+      expect(stray(code)).not.toContain("just closed");
+    }
+    expect(stray("UNKNOWN_POSITION_UNCONFIRMED")).toContain("just closed");
+  });
+  it("names a late control state beside it", () => {
+    const x = draw(view((r, c) => ((r.state.positions = []), (c.as_of = new Date(NOW.getTime() - 40_000).toISOString()))));
+    expect(x).toContain("Another source is late");
+    expect(draw(view((r) => void (r.state.positions = [])))).not.toContain("Another source is late");
   });
   it("names the position no engine lists instead of a missing source", () => {
     const x = draw(view((r) => void (r.account.brokerPositionCount = 0, r.state.positions = [])));

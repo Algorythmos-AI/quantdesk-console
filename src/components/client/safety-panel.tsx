@@ -99,7 +99,10 @@ function unprotectedLine(v: SafetyView, earlier: boolean): string {
   const said = bareWords(v.unprotectedCount, v.partlyCount, v.unprotectedLate);
   if (v.overall === "on") return said;
   if (earlier) return `${said} The switches are being read again.`;
-  const also = v.unlistedCount > 0 ? ` ${unlistedWords(v)}` : v.switchesClear && v.unknownCount > 0 ? " Not every position's stop is known: the tiles say why." : "";
+  const strays = v.unlistedCount > 0 ? ` ${unlistedWords(v)}` : "";
+  // A position of another engine whose stop is not confirmed, or a count that was not sent.
+  const unconfirmed = v.tiles.some((t) => t.kind === "protect" && t.on === null && !t.unlisted) ? " Not every position's stop is known: the tiles say why." : "";
+  const also = `${strays}${unconfirmed}`;
   return `${said}${also} ${v.switchesClear ? "Every switch reads off." : "The switches are not all clear either: the tiles say which."}`;
 }
 
@@ -118,8 +121,9 @@ function unlistedLine(v: SafetyView, earlier: boolean): string {
   return [
     unlistedWords(v),
     `Whether a stop protects ${it} is not known.`,
-    earlier ? "This is the last answer, and it is being read again." : v.unlistedLate ? "Check at the broker." : `${v.unlistedCount === 1 ? "It may be one" : "They may be some"} an engine has just closed, which clears within about a minute: if this stays, check at the broker.`,
+    earlier ? "This is the last answer, and it is being read again." : v.strayConfirmed ? "Execution has confirmed a position it cannot account for: check at the broker now." : v.unlistedLate ? "Check at the broker." : `${v.unlistedCount === 1 ? "It may be one" : "They may be some"} an engine has just closed, which clears within about a minute: if this stays, check at the broker.`,
     v.tiles.some((t) => t.degraded) ? "Execution also reports a problem: the tile says which." : null,
+    !v.unlistedLate && v.sources.some((s) => s.stale) ? "Another source is late, so what it says may no longer hold." : null,
     v.heldCount > 0 ? "New entries are also held: the tile says why." : null,
     "This is not an all-clear.",
   ].filter(Boolean).join(" ");
