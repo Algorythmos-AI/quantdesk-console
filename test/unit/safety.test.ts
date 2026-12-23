@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageSafetyView, safetyView, tilesOf, type Read, type SafetyInput } from "@/lib/safety";
+import { ageSafetyView, bareWords, safetyView, tilesOf, type Read, type SafetyInput } from "@/lib/safety";
 import type { ControlState, SnapshotRow } from "@/lib/types";
 import { buildFixtures } from "../fixtures/data";
 
@@ -12,6 +12,7 @@ const control = (over: (c: ControlState) => void = () => undefined): Read<Contro
 };
 const snap = (engine: string, over: (r: SnapshotRow) => void = () => undefined): Read<{ rows: SnapshotRow[] }> => {
   const r = structuredClone((fx.snapshots[engine] as { snapshots: SnapshotRow[] }).snapshots[0]!);
+  r.account = { grossUsd: 10.5, brokerPositionCount: 1 }; // as the reads layer parses it
   over(r);
   return { ok: true, data: { rows: [r] } };
 };
@@ -176,6 +177,7 @@ describe("safety tiles", () => {
 describe("safety tiles over every account row of a snapshot", () => {
   const row = (engine: string, over: (r: SnapshotRow) => void = () => undefined): SnapshotRow => {
     const r = structuredClone((fx.snapshots[engine] as { snapshots: SnapshotRow[] }).snapshots[0]!);
+  r.account = { grossUsd: 10.5, brokerPositionCount: 1 }; // as the reads layer parses it
     over(r);
     return r;
   };
@@ -346,5 +348,71 @@ describe("a position without a stop at the broker is never under an all-clear", 
     const v = safetyView(input({ snapshots: { gap_hunter: { ok: true, data: { rows: [one, two] } }, options_clone: snap("options_clone") } }));
     expect(v.unprotectedCount).toBe(2);
     expect(tile(v, "protect-gap_hunter@live-second").detail).toMatch(/1 position has no protective stop.*not confirmed/);
+  });
+});
+
+describe("a position the broker holds and no engine lists is never under an all-clear", () => {
+  const both = (count: number | null, over: (r: SnapshotRow) => void = () => undefined) => {
+    const at = (r: SnapshotRow) => { r.account.brokerPositionCount = count; over(r); };
+    return safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", at), options_clone: snap("options_clone", at) } }));
+  };
+  const flat = (r: SnapshotRow) => void (r.state.positions = []);
+  const KEY = "protect-broker@live-main";
+
+  it("delivered shares with every engine flat: the stop is not known, and that is the only thing in question", () => {
+    const v = both(1, flat);
+    expect(v).toMatchObject({ overall: "unknown", unlistedCount: 1, onlyUnlisted: true, unprotectedCount: 0, switchesClear: false });
+    expect(v.tiles[0]).toMatchObject({ key: KEY, on: null, tone: "warn", word: "Stop not known" });
+    expect(v.tiles[0]!.detail).toContain("1 position that no engine lists");
+  });
+  it("counts only the excess over what the engines list", () => {
+    expect(both(1)).toMatchObject({ overall: "clear", unlistedCount: 0 });
+    expect(both(0, flat)).toMatchObject({ overall: "clear", unlistedCount: 0 });
+    expect(both(3)).toMatchObject({ overall: "unknown", unlistedCount: 2 });
+  });
+  it("two engines in one instrument are one position at the broker, so they do not hide a second one", () => {
+    const same = (r: SnapshotRow) => void (r.state.positions = structuredClone((snap("gap_hunter") as { ok: true; data: { rows: SnapshotRow[] } }).data.rows[0]!.state.positions));
+    expect(both(1, same).overall).toBe("clear");
+    expect(both(2, same)).toMatchObject({ overall: "unknown", unlistedCount: 1 });
+  });
+  it("rows read either side of a fill are not a stray position", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (flat(r), (r.account.brokerPositionCount = 0))), options_clone: snap("options_clone", (r) => (r.account.brokerPositionCount = 1)) } }));
+    expect(v.overall).toBe("clear");
+  });
+  it("a count execution did not send is not known, never taken as none", () => {
+    const v = both(null);
+    expect(v).toMatchObject({ overall: "unknown", unlistedCount: 0, onlyUnlisted: false });
+    expect(tile(v, KEY)).toMatchObject({ on: null, word: "Not known" });
+  });
+  it("an unread source beside it is still said to be missing, and a kill or a bare position keeps the word", () => {
+    const count = (r: SnapshotRow) => void (r.account.brokerPositionCount = 2);
+    expect(safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", count), options_clone: { ok: false } } }))).toMatchObject({ overall: "unknown", unlistedCount: 1, onlyUnlisted: false });
+    expect(both(2, (r) => void (r.state.latches = ["DAY_LOSS"])).overall).toBe("on");
+    expect(both(2, (r) => r.state.positions.forEach((p) => (p.protected_at_broker = false))).overall).toBe("unprotected");
+  });
+  it("is judged per account: one account's count does not cover another's", () => {
+    const two = (snap("gap_hunter", (r) => (flat(r), (r.account_ref = "live-second"))) as { ok: true; data: { rows: SnapshotRow[] } }).data.rows[0]!;
+    const one = (snap("gap_hunter") as { ok: true; data: { rows: SnapshotRow[] } }).data.rows[0]!;
+    const v = safetyView(input({ snapshots: { gap_hunter: { ok: true, data: { rows: [one, two] } }, options_clone: snap("options_clone") } }));
+    expect(tile(v, "protect-broker@live-second").unlisted).toBe(1);
+    expect(v.tiles.some((t) => t.key === KEY)).toBe(false);
+  });
+  it("stays not known as the page ages", () => {
+    expect(ageSafetyView(both(1, flat), 500)).toMatchObject({ overall: "unknown", unlistedCount: 1 });
+  });
+});
+
+describe("a stop that covers part of a position is not called no stop", () => {
+  it("says not fully protected, and counts the ones with none", () => {
+    expect(bareWords(1, 1)).toBe("1 position is not fully protected at the broker. A stop on record may be missing or cover only part of it.");
+    expect(bareWords(1, 0)).toBe("1 position has no protective stop at the broker.");
+    expect(bareWords(2, 1)).toBe("2 positions are not fully protected at the broker, 1 of them with no stop on record. A stop on record may be missing or cover only part of it.");
+    expect(bareWords(1, 1, true)).toBe("1 position was not fully protected at the broker when last heard. A stop on record may be missing or cover only part of it.");
+    expect(bareWords(2, 0, true)).toBe("2 positions had no protective stop at the broker when last heard.");
+  });
+  it("is still red and still the verdict", () => {
+    const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter", (r) => (r.state.positions[0]!.protected_at_broker = false)), options_clone: snap("options_clone") } }));
+    expect(v).toMatchObject({ overall: "unprotected", unprotectedCount: 1, partlyCount: 1 });
+    expect(tile(v, "protect-gap_hunter")).toMatchObject({ word: "Not fully protected", tone: "bad" });
   });
 });

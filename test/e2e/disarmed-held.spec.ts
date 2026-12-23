@@ -54,12 +54,12 @@ test("Risk says no dollar limit is in force, as an answer and not as a missing f
 test("Risk keeps the dollars still used when the arming ends with a trade open", async ({ page, scenario }) => {
   await scenario("disarmed_holding");
   await page.goto("/risk");
-  await expect(page.getByTestId("risk-options_clone")).toContainText("Used US$65.00. No budget in force: execution reports this engine not armed");
+  await expect(page.getByTestId("risk-gap_hunter")).toContainText("Used US$10.50. No budget in force: execution reports this engine not armed");
   await expect(page.getByTestId("no-limits")).toContainText("no arming record is in force");
 });
 
-test("Risk does not say flatly that no limit is in force while a row still says armed, or on a late control state", async ({ page, scenario }) => {
-  for (const [name, why] of [["disarm_not_taken_up", "snapshot still says it is armed"], ["disarmed_control_old", "that answer is not current"]] as const) {
+test("Risk does not say flatly that no limit is in force while a row still says armed, or on a late control state, or with no row read", async ({ page, scenario }) => {
+  for (const [name, why] of [["disarm_not_taken_up", "snapshot still says it is armed"], ["disarmed_control_old", "that answer is not current"], ["snapshots_down", "not every engine's snapshot could be read"]] as const) {
     await scenario(name);
     await page.goto("/risk");
     const note = page.getByTestId("no-limits");
@@ -73,6 +73,13 @@ test("Trades never says none has closed over rows it could not list", async ({ p
   await scenario("trades_unlisted");
   await page.goto("/trades");
   await expect(page.getByTestId("trade-counts")).toContainText("1 closed but not priced");
+  await expect(page.getByText("can be listed: the counts above say why", { exact: false })).toBeVisible();
+  await expect(page.getByText("No trade has closed", { exact: false })).toHaveCount(0);
+});
+
+test("Trades says the same over rows it had to skip", async ({ page, scenario }) => {
+  await scenario("trades_skipped");
+  await page.goto("/trades");
   await expect(page.getByText("can be listed: the counts above say why", { exact: false })).toBeVisible();
   await expect(page.getByText("No trade has closed", { exact: false })).toHaveCount(0);
 });

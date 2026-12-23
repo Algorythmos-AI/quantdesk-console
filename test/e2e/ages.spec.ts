@@ -129,6 +129,18 @@ test.describe("the control state's own age", () => {
     await page.clock.runFor(35_000);
     await expect(limits.locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
   });
+  test("a page that stops being redrawn keeps saying a position has no stop, and no longer vouches for the switches", async ({ page, scenario }) => {
+    await scenario("unprotected");
+    await page.clock.install();
+    await page.goto("/");
+    const panel = page.getByTestId("safety-panel");
+    await expect(panel).toContainText("Every switch reads off.");
+    await page.route(/_rsc=/, () => undefined);
+    await page.clock.runFor(35_000);
+    await expect(panel).toHaveAttribute("data-overall", "unprotected");
+    await expect(panel).not.toContainText("Every switch reads off.");
+    await expect(panel).toContainText("The switches are not all clear either");
+  });
   test("a control document of this moment is current", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("tile-kill-root")).toHaveText(/Off$/);

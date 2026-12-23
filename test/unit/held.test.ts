@@ -12,6 +12,8 @@ import { buildFixtures } from "../fixtures/data";
 
 const NOW = new Date("2026-12-01T15:00:00Z");
 const fx = buildFixtures(NOW.getTime());
+// The account figures as the reads layer hands them over, not as the api spells them.
+for (const v of Object.values(fx.snapshots)) (v as { snapshots: SnapshotRow[] }).snapshots[0]!.account = { grossUsd: 10.5, brokerPositionCount: 1 };
 const OFF: KillFile = { state: null, unreadable: false };
 const ON: KillFile = { state: 1, unreadable: false };
 const E = "options_clone";

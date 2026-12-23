@@ -28,6 +28,14 @@ test.describe("readiness, calendar and risk at a glance", () => {
     expect(await scan(page)).toEqual([]);
   });
 
+  test("Calendar: today's half day closes at 13:00 New York, whatever offset the calendar writes it in", async ({ page, scenario }) => {
+    // The mock writes the close in UTC, as an instant: read as text it would say 18:00, or 17:00 in summer.
+    await scenario("expiry_half_day");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("calendar-session")).toContainText("9:30 to 13:00 New York");
+    await expect(page.getByTestId("calendar-session")).toContainText("options flat by 11:45");
+  });
+
   test("Calendar: with no calendar, no week is drawn from a guess", async ({ page, scenario }) => {
     await scenario("first_live");
     await page.goto("/calendar");
@@ -38,7 +46,7 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await scenario("options_trade");
     await page.goto("/risk");
     const room = page.getByTestId("room");
-    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", /^Positions held by the engines: \d+; the limit is 2$/);
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", /^Positions held at the broker: \d+; the limit is 2$/);
     await expect(room.getByRole("meter", { name: "Gross exposure" })).toHaveAttribute("aria-valuetext", /against a limit of US\$120\.00/);
     expect(await scan(page)).toEqual([]);
   });

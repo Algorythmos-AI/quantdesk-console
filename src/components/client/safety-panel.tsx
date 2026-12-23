@@ -7,13 +7,13 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { describeAge } from "@/lib/freshness";
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import { ageSafetyView, type SafetyView, type Tone } from "@/lib/safety";
+import { ageSafetyView, bareWords, type SafetyView, type Tone } from "@/lib/safety";
 import { NOT_CURRENT_AFTER_S, useAgeS } from "./currency";
 
 const OVERALL: Record<SafetyView["overall"] | "held_idle" | "not_current" | "rereading", { tone: Tone; word: string; line: string }> = {
   rereading: { tone: "warn", word: "Being read again", line: "What is shown is the last answer, from before this page was opened. It is not an all-clear until the new answer is in." },
   on: { tone: "bad", word: "A switch is on", line: "At least one kill or latch is in force." },
-  unprotected: { tone: "bad", word: "Position not protected", line: "A position has no protective stop at the broker." },
+  unprotected: { tone: "bad", word: "Position not protected", line: "A position is not fully protected at the broker." },
   unknown: { tone: "warn", word: "Not known", line: "At least one source is missing or in dispute. This is not an all-clear." },
   degraded: { tone: "warn", word: "Execution reports a problem", line: "No kill or latch is on, but execution's own health is not ok (for example the broker and its journal disagree). The tile says which. This is not an all-clear." },
   stale: { tone: "warn", word: "A source is late", line: "No switch reads on, but a source is late, so this may no longer hold." },
@@ -91,11 +91,14 @@ export function SafetyPanelHost({ stamp, compact = false }: { stamp: number; com
   return <SafetyPanel view={h.view} stamp={h.stamp} earlier={h.stamp !== stamp} compact={compact} />;
 }
 
-/** The unprotected positions in a sentence, and what the switches read beside them: never "off" unless all of them are. */
-function unprotectedLine(v: SafetyView): string {
-  const n = v.unprotectedCount;
-  const said = `${n} position${n === 1 ? "" : "s"} ${v.unprotectedLate ? "had" : n === 1 ? "has" : "have"} no protective stop at the broker${v.unprotectedLate ? " when last heard" : ""}.`;
+/**
+ * The unprotected positions in a sentence, and what the switches read beside them: never "off" unless all of them are,
+ * nor from an earlier draw (`earlier`), whose answer about the switches is being asked for again.
+ */
+function unprotectedLine(v: SafetyView, earlier: boolean): string {
+  const said = bareWords(v.unprotectedCount, v.partlyCount, v.unprotectedLate);
   if (v.overall === "on") return said;
+  if (earlier) return `${said} The switches are being read again.`;
   return `${said} ${v.switchesClear ? "Every switch reads off." : "The switches are not all clear either: the tiles say which."}`;
 }
 
@@ -116,17 +119,29 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
   // Held with no account armed: the arm tiles are all read and all off, so the sentence says which of the two it is.
   const noneArmed = view.tiles.some((t) => t.kind === "arm") && view.tiles.filter((t) => t.kind === "arm").every((t) => t.on === false);
   const base = overall === "held_idle" && noneArmed ? { ...OVERALL.held_idle, line: "Execution holds new entries, but no account is armed, so no trade is missed. No kill is set: each held tile says why." } : OVERALL[overall];
-  const o = view.unprotectedCount === 0 ? base : overall === "unprotected" ? { ...base, line: unprotectedLine(view) } : overall === "on" ? { ...base, line: `${base.line} ${unprotectedLine(view)}` } : base;
+  const o =
+    overall === "unknown" && view.onlyUnlisted
+      ? { ...base, line: `The broker holds ${view.unlistedCount === 1 ? "1 position" : `${view.unlistedCount} positions`} that no engine lists, so whether a stop is there is not known. This is not an all-clear.` }
+      : view.unprotectedCount === 0
+        ? base
+        : overall === "unprotected"
+          ? { ...base, line: unprotectedLine(view, earlier) }
+          : overall === "on"
+            ? { ...base, line: `${base.line} ${unprotectedLine(view, earlier)}` }
+            : base;
   // An engine's own page reads at a glance: while entries are only held, the word stays in view and the why folds
   // behind Explain. Today, with the full card, keeps every sentence open.
   const foldWhy = compact && (overall === "held" || overall === "held_idle");
   const unknown = overall === "unknown" || overall === "not_current" || overall === "rereading";
   // A switch that reads plainly off from a fresh source folds into a chip; anything else keeps its whole tile, reason
   // and all. On a page that is not current, or being read again, nothing folds: every switch keeps its tile.
-  const quiet = (t: SafetyView["tiles"][number]) => !unknown && t.tone === "good" && t.on === false && !t.detail;
+  // Where a position no engine lists is the only thing not known, the switches were all read, so they fold as usual and
+  // that one tile stands out.
+  const folds = !unknown || (overall === "unknown" && view.onlyUnlisted && !earlier && !stalled);
+  const quiet = (t: SafetyView["tiles"][number]) => folds && !(earlier && overall === "unprotected") && t.tone === "good" && t.on === false && !t.detail;
   const loud = view.tiles.filter((t) => !quiet(t));
   const calm = view.tiles.filter(quiet);
-  const dim = stalled || overall === "rereading" ? "opacity-60" : "";
+  const dim = stalled || overall === "rereading" || (earlier && overall === "unprotected") ? "opacity-60" : "";
   const Icon = unknown ? CircleHelp : VERDICT_ICON[o.tone];
   return (
     <div data-testid="safety-panel" data-overall={overall}>

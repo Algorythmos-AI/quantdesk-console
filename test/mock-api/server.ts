@@ -28,7 +28,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -192,6 +192,10 @@ function view(): Fixtures {
       ss.working_orders = [];
       (v as { snapshots: Record<string, unknown>[] }).snapshots.push(second);
     }
+    // "partly_protected": a stop rests at the broker for less than the quantity held, so execution says not protected.
+    if (scenario === "partly_protected" && e === "gap_hunter") (st.positions as Record<string, unknown>[])[0]!.protected_at_broker = false;
+    // "delivered": every engine flat, and 100 shares of an exercise in the account, which belong to no engine.
+    if (scenario === "delivered") Object.assign(st, { used_usd: 0, left_usd: st.budget_usd, positions: [], working_orders: [] });
     if ((scenario === "unprotected" || scenario === "unprotected_killed") && e === "gap_hunter") {
       const p = (st.positions as Record<string, unknown>[])[0]!;
       p.protected_at_broker = false;
@@ -320,16 +324,18 @@ function view(): Fixtures {
   // The arming window has ended: the api still serves its record, and says not armed. "disarmed_holding": execution's row
   // then has no budget, and the dollars of the trade still open (gateway `engine_state`: left is budget less used).
   // "disarm_not_taken_up": execution's row still says armed. "disarmed_control_old": the control document is old too.
-  if (scenario === "disarmed_holding" || scenario === "disarm_not_taken_up" || scenario === "disarmed_control_old") {
+  if (scenario === "disarmed_holding" || scenario === "snapshots_down" || scenario === "disarm_not_taken_up" || scenario === "disarmed_control_old") {
     const arm = (f.control as { arms: { armed: boolean; record: { expires_at: string } }[] }).arms[0]!;
     arm.armed = false;
     arm.record.expires_at = iso(now - 60_000);
     if (scenario !== "disarm_not_taken_up")
       for (const e of ENGINES) {
-        const used = scenario === "disarmed_holding" && e === "options_clone" ? 65 : 0;
+        const used = scenario === "disarmed_holding" && e === "gap_hunter" ? 10.5 : 0;
         Object.assign((f.snapshots[e] as { snapshots: { state: Record<string, unknown> }[] }).snapshots[0]!.state, { armed: false, budget_usd: 0, used_usd: used, left_usd: -used });
       }
   }
+  // The trades list with one row that does not fit the contract: it is counted as skipped, never dropped in silence.
+  if (scenario === "trades_skipped") Object.assign(f.trades as object, { trades: [{ broken: true }], open: 0, unpriced: 0 });
   if (scenario === "trades_unlisted") Object.assign(f.trades as object, { trades: [], open: 0, unpriced: 1 });
   // "held": execution's own hold on the clone, with no kill file. The clone is parked, so it has never sent a
   // heartbeat, and execution reports kill state 1 for it by itself. Set after the kill mirroring above, which would
@@ -428,6 +434,13 @@ function view(): Fixtures {
     f.orders.forEach((o, i) => (o.id = f.orders.length - i));
   }
   // "bad_account_row": gap_hunter's read carries a second account row that cannot be read.
+  // The broker's own count, as execution sends it on every row of an account: each instrument held once, whichever engine
+  // holds it, and the shares an exercise left in the account, which no engine lists.
+  const all = Object.values(f.snapshots).flatMap((v) => (v as { snapshots: { account_ref: string; account: Record<string, unknown>; state: { positions: { occ: string | null; symbol: string }[] } }[] }).snapshots);
+  for (const row of all) {
+    const listed = new Set(all.filter((r) => r.account_ref === row.account_ref).flatMap((r) => r.state.positions.map((p) => p.occ ?? p.symbol)));
+    row.account = { gross_usd: scenario === "delivered" ? 60_000 : row.account.gross_usd, broker_position_count: listed.size + (scenario === "delivered" ? 1 : 0) };
+  }
   if (scenario === "bad_account_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots.push({ engine: "gap_hunter", broken: true });
   // "no_readable_row": every row of gap_hunter's read is one that cannot be read.
   if (scenario === "no_readable_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots = [{ engine: "gap_hunter", broken: true }];
@@ -577,6 +590,7 @@ const server = createServer((req, res) => {
     if (path === "/health") return send(res, 200, f.health);
     if (path === "/audit") return send(res, 200, f.audit);
     if (path.startsWith("/snapshot/")) {
+      if (scenario === "snapshots_down") return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
       const s = f.snapshots[decodeURIComponent(path.slice("/snapshot/".length))];
       return s ? send(res, 200, s) : send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
     }
@@ -598,7 +612,7 @@ const server = createServer((req, res) => {
     if (path === "/deliveries") {
       if (scenario === "first_live") return send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
       const deliveries =
-        scenario === "options_trade"
+        scenario === "delivered"
           ? [
               { id: `dlv-${nyDay8(Date.now())}-0001`, symbol_ref_only: false, qty: 100, kind: "exercise", date: `${nyDay8(Date.now()).slice(0, 4)}-${nyDay8(Date.now()).slice(4, 6)}-${nyDay8(Date.now()).slice(6)}`, closed: false, account_ref: "live-main" },
               { id: "dlv-20261120-0001", symbol_ref_only: false, qty: 100, kind: null, date: "2026-11-20", closed: true, account_ref: "live-main" },
