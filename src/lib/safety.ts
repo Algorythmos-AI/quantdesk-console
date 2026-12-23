@@ -40,6 +40,8 @@ export interface SafetyTile {
   partly?: number;
   /** Positions the broker holds that no engine lists (delivered shares, a stray one): their stop is not known here. */
   unlisted?: number;
+  /** The sources a tile drawn from several rows rests on (`SourceStamp.key`): it is late when any of them is. */
+  restsOn?: string[];
   /**
    * For a kill in dispute where the control state says on: the tile to show once the snapshot that disputes it is
    * late. A late snapshot's "off" is an old answer, so it no longer disputes a kill the control state holds on.
@@ -71,8 +73,10 @@ export interface SafetyView {
   partlyCount: number;
   /** Positions the broker holds that no engine lists, over every account. */
   unlistedCount: number;
-  /** Those positions are the only thing not known: every source was read and no other tile is in question. */
+  /** Those positions are the only thing not known: every source was read. One may still be late, held or degraded. */
   onlyUnlisted: boolean;
+  /** Those positions are from a source that is late: what was last heard, not what is so now. */
+  unlistedLate: boolean;
   /** The positions not fully protected are from a source that is late: what was last heard, not what is so now. */
   unprotectedLate: boolean;
   /** Every switch reads off from a fresh source: what "all clear" says of the switches, whatever the positions are. */
@@ -229,6 +233,8 @@ const sentence = (detail: string | null, more: string) => (detail ? `${detail.re
  */
 function lateTile(t: SafetyTile, what: string, ageUnknown = false): SafetyTile {
   if (t.stale) return t;
+  // The broker's count beside what the engines list is an answer from those rows, though what it leaves is not known.
+  if (t.on === null && t.restsOn) return { ...t, detail: sentence(t.detail, `The ${what} is ${ageUnknown ? "of an age not known" : "late"}: this is what was last heard.`), stale: true };
   if (t.on === null) return t;
   if (t.on && t.kind !== "arm") return { ...t, stale: true };
   // As a switch that is on: a stop last heard to be missing stays said until a newer answer says it is there.
@@ -248,9 +254,9 @@ function undatedTile(t: SafetyTile): SafetyTile {
 
 const sourceKeyOf = (t: SafetyTile): string => (t.source === "control" ? "control" : `snap-${t.key.replace(/^(latch|kill|protect)-/, "")}`);
 /** Every source a tile rests on: a held tile goes late when either its snapshot or the control state does. */
-const sourceKeysOf = (t: SafetyTile): string[] => (t.held && t.kind === "kill" ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
+const sourceKeysOf = (t: SafetyTile): string[] => t.restsOn ?? (t.held && t.kind === "kill" ? [sourceKeyOf(t), "control"] : [sourceKeyOf(t)]);
 
-function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "unprotectedCount" | "partlyCount" | "unlistedCount" | "onlyUnlisted" | "unprotectedLate" | "switchesClear" | "overall"> {
+function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView, "onCount" | "unknownCount" | "heldCount" | "heldUrgent" | "unprotectedCount" | "partlyCount" | "unlistedCount" | "onlyUnlisted" | "unlistedLate" | "unprotectedLate" | "switchesClear" | "overall"> {
   const onCount = tiles.filter((t) => t.kind !== "arm" && t.on === true).length;
   const unknownCount = tiles.filter((t) => t.on === null).length;
   const heldTiles = tiles.filter((t) => t.held && t.on === false);
@@ -264,10 +270,12 @@ function overallOf(tiles: SafetyTile[], sources: SourceStamp[]): Pick<SafetyView
   const strays = tiles.filter((t) => (t.unlisted ?? 0) > 0);
   const unlistedCount = strays.reduce((n, t) => n + (t.unlisted ?? 0), 0);
   const onlyUnlisted = strays.length > 0 && unknownCount === strays.length && sources.every((s) => s.state === "read" && s.fresh?.state !== "unknown");
+  // The switches alone, whatever is not known of a position: a source that was not read or is late is a doubt about both.
+  const switchesClear = onCount === 0 && tiles.every((t) => t.kind === "protect" || t.on !== null) && sources.every((s) => s.state === "read" && s.fresh?.state !== "unknown") && !degraded && !anyStale && heldTiles.length === 0;
   const switches = onCount > 0 ? "on" : notKnown ? "unknown" : degraded ? "degraded" : anyStale ? "stale" : heldTiles.length > 0 ? "held" : "clear";
   // A position known to have no stop is worse than anything that is only not known, late or held.
   const overall = switches !== "on" && unprotectedCount > 0 ? "unprotected" : switches;
-  return { unprotectedCount, partlyCount, unlistedCount, onlyUnlisted, unprotectedLate: bare.some((t) => t.stale), switchesClear: switches === "clear", onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
+  return { unprotectedCount, partlyCount, unlistedCount, onlyUnlisted, unlistedLate: strays.some((t) => t.stale), unprotectedLate: bare.some((t) => t.stale), switchesClear, onCount, unknownCount, heldCount: heldTiles.length, heldUrgent, overall };
 }
 
 /**
@@ -354,15 +362,23 @@ function protectTile(id: string, name: string, snap: SnapshotRow): SafetyTile | 
  *
  * Positions are matched by instrument, as the broker counts them: two engines in one contract are one position there.
  * The rows are separate reads and may come from two snapshots around a fill, so the smallest excess is the one said.
+ *
+ * An engine's own exit can look the same for up to a minute: execution counts from its last read of the broker, so a
+ * snapshot sent right after a sell still counts the position the engine has closed. The words allow for that.
+ *
+ * `complete` is false while some engine's rows were not all read: a position it holds would then be in the excess, so
+ * the excess is said as a count that cannot be compared, never as a position no engine lists.
  */
-function unlistedTile(account: string, rows: readonly SnapshotRow[]): SafetyTile | null {
-  const base = { key: `protect-broker${ACCOUNT_SEP}${account}`, kind: "protect" as const, label: `Broker positions, ${account}`, on: null, tone: "warn" as const, source: "snapshot" as const, stale: false, conflict: false };
+function unlistedTile(account: string, rows: readonly SnapshotRow[], complete: boolean, restsOn: string[]): SafetyTile | null {
+  const base = { restsOn, key: `protect-broker${ACCOUNT_SEP}${account}`, kind: "protect" as const, label: `Broker positions, ${account}`, on: null, tone: "warn" as const, source: "snapshot" as const, stale: false, conflict: false };
   const counts = rows.map((r) => r.account.brokerPositionCount).filter((n): n is number => n !== null);
   if (counts.length === 0) return { ...base, word: "Not known", detail: "Execution's snapshot does not say how many positions the broker holds, so one that no engine lists would not show here." };
   const listed = new Set(rows.flatMap((r) => r.state.positions.map((p) => p.occ ?? p.symbol))).size;
   const n = Math.min(...counts) - listed;
   if (n <= 0) return null;
-  return { ...base, unlisted: n, word: "Stop not known", detail: `The broker holds ${positionsWords(n)} that no engine lists, such as delivered shares. Whether a stop protects ${n === 1 ? "it" : "them"} is not known here: check at the broker.` };
+  const them = n === 1 ? "it" : "them";
+  if (!complete) return { ...base, word: "Not known", detail: `The broker holds ${positionsWords(n)} more than the snapshots read here list. Not every engine's snapshot is here to compare, so whether an engine holds ${them} is not known.` };
+  return { ...base, unlisted: n, word: "Stop not known", detail: `The broker holds ${positionsWords(n)} that no engine lists: delivered shares, or ${n === 1 ? "one" : "some"} an engine had just closed when this was sent. Whether a stop protects ${them} is not known here: if the next snapshot says the same, check at the broker.` };
 }
 
 /** The engines an arm record gives a budget above zero. */
@@ -577,10 +593,14 @@ export function safetyView(input: SafetyInput): SafetyView {
     }
   }
 
-  const allRows = engines.flatMap(rowsOf);
-  for (const account of [...new Set(allRows.map((r) => r.account_ref))].sort()) {
-    const t = unlistedTile(account, allRows.filter((r) => r.account_ref === account));
-    if (t) protect.push(t);
+  const allRows = engines.flatMap(perRow);
+  const complete = engines.every((e) => rowsOf(e).length > 0 && skippedOf(e) === 0);
+  for (const account of [...new Set(allRows.map((x) => x.row.account_ref))].sort()) {
+    const mine = allRows.filter((x) => x.row.account_ref === account);
+    const t = unlistedTile(account, mine.map((x) => x.row), complete, mine.map((x) => `snap-${x.id}`));
+    if (!t) continue;
+    const late = mine.map((x) => freshnessOf({ ageS: x.row.age_s, stale: x.row.stale })).filter(isStale);
+    protect.push(late.length > 0 ? lateTile(t, "snapshot", late.every((f) => f.state === "unknown")) : t);
   }
   tiles.unshift(...protect);
 

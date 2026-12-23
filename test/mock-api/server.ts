@@ -28,7 +28,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -439,7 +439,9 @@ function view(): Fixtures {
   const all = Object.values(f.snapshots).flatMap((v) => (v as { snapshots: { account_ref: string; account: Record<string, unknown>; state: { positions: { occ: string | null; symbol: string }[] } }[] }).snapshots);
   for (const row of all) {
     const listed = new Set(all.filter((r) => r.account_ref === row.account_ref).flatMap((r) => r.state.positions.map((p) => p.occ ?? p.symbol)));
-    row.account = { gross_usd: scenario === "delivered" ? 60_000 : row.account.gross_usd, broker_position_count: listed.size + (scenario === "delivered" ? 1 : 0) };
+    // "over_limit_unread": the account holds more than its limit of 2, and one engine's read fails (below).
+    const extra = scenario === "delivered" ? 1 : scenario === "over_limit_unread" ? 2 : 0;
+    row.account = { gross_usd: scenario === "delivered" ? 60_000 : listed.size + extra === 0 ? 0 : row.account.gross_usd, broker_position_count: listed.size + extra };
   }
   if (scenario === "bad_account_row") (f.snapshots.gap_hunter as { snapshots: unknown[] }).snapshots.push({ engine: "gap_hunter", broken: true });
   // "no_readable_row": every row of gap_hunter's read is one that cannot be read.
@@ -590,7 +592,7 @@ const server = createServer((req, res) => {
     if (path === "/health") return send(res, 200, f.health);
     if (path === "/audit") return send(res, 200, f.audit);
     if (path.startsWith("/snapshot/")) {
-      if (scenario === "snapshots_down") return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
+      if (scenario === "snapshots_down" || (scenario === "over_limit_unread" && path.endsWith("/options_clone"))) return send(res, 503, { error: "INTERNAL", codes: ["INTERNAL"] });
       const s = f.snapshots[decodeURIComponent(path.slice("/snapshot/".length))];
       return s ? send(res, 200, s) : send(res, 404, { error: "NO_SNAPSHOT", codes: ["NO_SNAPSHOT"] });
     }

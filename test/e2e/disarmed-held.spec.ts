@@ -59,7 +59,7 @@ test("Risk keeps the dollars still used when the arming ends with a trade open",
 });
 
 test("Risk does not say flatly that no limit is in force while a row still says armed, or on a late control state, or with no row read", async ({ page, scenario }) => {
-  for (const [name, why] of [["disarm_not_taken_up", "snapshot still says it is armed"], ["disarmed_control_old", "that answer is not current"], ["snapshots_down", "not every engine's snapshot could be read"]] as const) {
+  for (const [name, why] of [["disarm_not_taken_up", "snapshot still says it is armed"], ["disarmed_control_old", "that answer is not current"], ["snapshots_down", "not every engine's snapshot could be read"], ["first_live", "not every engine has sent a snapshot yet"]] as const) {
     await scenario(name);
     await page.goto("/risk");
     const note = page.getByTestId("no-limits");

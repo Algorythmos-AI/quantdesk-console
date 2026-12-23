@@ -99,7 +99,30 @@ function unprotectedLine(v: SafetyView, earlier: boolean): string {
   const said = bareWords(v.unprotectedCount, v.partlyCount, v.unprotectedLate);
   if (v.overall === "on") return said;
   if (earlier) return `${said} The switches are being read again.`;
-  return `${said} ${v.switchesClear ? "Every switch reads off." : "The switches are not all clear either: the tiles say which."}`;
+  const also = v.unlistedCount > 0 ? ` ${unlistedWords(v)}` : v.switchesClear && v.unknownCount > 0 ? " Not every position's stop is known: the tiles say why." : "";
+  return `${said}${also} ${v.switchesClear ? "Every switch reads off." : "The switches are not all clear either: the tiles say which."}`;
+}
+
+/** The positions no engine lists, in a sentence: in the past tense from a source that is late. */
+function unlistedWords(v: SafetyView): string {
+  const n = v.unlistedCount === 1 ? "1 position" : `${v.unlistedCount} positions`;
+  return v.unlistedLate ? `When last heard, the broker held ${n} that no engine listed.` : `The broker holds ${n} that no engine lists.`;
+}
+
+/**
+ * The line when those positions are all that is not known. An engine's own exit can look like this for up to a minute,
+ * so it says so while the source is current; and it says what else is wrong, which this word would otherwise hide.
+ */
+function unlistedLine(v: SafetyView, earlier: boolean): string {
+  const it = v.unlistedCount === 1 ? "it" : "them";
+  return [
+    unlistedWords(v),
+    `Whether a stop protects ${it} is not known.`,
+    earlier ? "This is the last answer, and it is being read again." : v.unlistedLate ? "Check at the broker." : `${v.unlistedCount === 1 ? "It may be one" : "They may be some"} an engine has just closed, which clears within about a minute: if this stays, check at the broker.`,
+    v.tiles.some((t) => t.degraded) ? "Execution also reports a problem: the tile says which." : null,
+    v.heldCount > 0 ? "New entries are also held: the tile says why." : null,
+    "This is not an all-clear.",
+  ].filter(Boolean).join(" ");
 }
 
 /**
@@ -121,7 +144,7 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
   const base = overall === "held_idle" && noneArmed ? { ...OVERALL.held_idle, line: "Execution holds new entries, but no account is armed, so no trade is missed. No kill is set: each held tile says why." } : OVERALL[overall];
   const o =
     overall === "unknown" && view.onlyUnlisted
-      ? { ...base, line: `The broker holds ${view.unlistedCount === 1 ? "1 position" : `${view.unlistedCount} positions`} that no engine lists, so whether a stop is there is not known. This is not an all-clear.` }
+      ? { ...base, line: unlistedLine(view, earlier) }
       : view.unprotectedCount === 0
         ? base
         : overall === "unprotected"

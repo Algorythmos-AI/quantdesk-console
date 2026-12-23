@@ -51,12 +51,14 @@ test.describe("every account's row of a snapshot", () => {
     await expect(page.getByTestId("engine-gap_hunter").getByRole("columnheader", { name: "Account" })).toHaveCount(0);
   });
 
-  test("Risk shows no total when an engine reports only another account than the armed one", async ({ page, scenario }) => {
+  test("Risk shows no engines' total when an engine reports only another account than the armed one, and keeps the broker's count", async ({ page, scenario }) => {
     await scenario("other_account_only");
     await page.goto("/risk");
     const room = page.getByTestId("room");
     await expect(room).toContainText("Positions held");
-    await expect(room.getByText("Not known", { exact: true })).toHaveCount(2);
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(1);
+    await expect(room).toContainText("Positions held at the broker: 0; the limit is 2");
+    await expect(room).toContainText("How many the engines list is not known.");
     await expect(page.getByText(/has no row for the armed account/)).toBeVisible();
   });
 

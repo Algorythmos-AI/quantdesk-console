@@ -9,11 +9,11 @@ import { buildFixtures } from "../fixtures/data";
 
 const NOW = new Date("2026-12-01T15:00:00Z");
 
-function view(over: (gap: SnapshotRow, control: ControlState) => void) {
+function view(over: (gap: SnapshotRow, control: ControlState) => void, atBroker = 1) {
   const fx = structuredClone(buildFixtures(NOW.getTime()));
   const row = (e: string) => {
     const r = (fx.snapshots[e] as { snapshots: SnapshotRow[] }).snapshots[0]!;
-    r.account = { grossUsd: 10.5, brokerPositionCount: 1 };
+    r.account = { grossUsd: 10.5, brokerPositionCount: atBroker };
     return r;
   };
   const control = fx.control as unknown as ControlState;
@@ -41,6 +41,13 @@ describe("the safety panel's sentence beside an unprotected position", () => {
     expect(x).toContain("The switches are being read again.");
     expect(x).not.toContain("Every switch reads off.");
     expect(x).not.toContain("Switches that read off");
+    expect(x).toContain("opacity-60");
+    expect(draw(view(bare))).not.toContain("opacity-60");
+  });
+  it("names a position no engine lists beside it, and still says the switches read off", () => {
+    const x = draw(view((r) => (bare(r), (r.account.brokerPositionCount = 2)), 2));
+    expect(x).toContain("The broker holds 1 position that no engine lists. Every switch reads off.");
+    expect(x).not.toContain("The switches are not all clear either");
   });
   it("names the position no engine lists instead of a missing source", () => {
     const x = draw(view((r) => void (r.account.brokerPositionCount = 0, r.state.positions = [])));
@@ -51,6 +58,19 @@ describe("the safety panel's sentence beside an unprotected position", () => {
     expect(y).not.toContain("At least one source is missing");
     expect(y).not.toContain("All clear");
     expect(y).toContain("Switches that read off"); // they were read: only the one tile is in question
-    expect(draw(view((r) => void (r.state.positions = [])), true)).not.toContain("Switches that read off");
+    expect(y).toContain("It may be one an engine has just closed");
+    const again = draw(view((r) => void (r.state.positions = [])), true);
+    expect(again).not.toContain("Switches that read off");
+    expect(again).toContain("it is being read again");
+  });
+  it("says the rest that is wrong beside it, and that a late answer is what was last heard", () => {
+    const x = draw(view((r) => ((r.state.positions = []), (r.state.entries_off_codes = ["BROKER_CLOCK_STALE"]))));
+    expect(x).toContain("New entries are also held");
+    expect(x).not.toContain("Execution also reports a problem");
+    const sick = draw(view((r) => ((r.state.positions = []), (r.state.health = { status: "degraded", codes: ["UNKNOWN_ORDER"] }))));
+    expect(sick).toContain("Execution also reports a problem: the tile says which.");
+    const late = draw(view((r) => ((r.state.positions = []), (r.age_s = 100), (r.stale = true))));
+    expect(late).toContain("When last heard, the broker held 1 position that no engine listed.");
+    expect(late).not.toContain("within about a minute");
   });
 });

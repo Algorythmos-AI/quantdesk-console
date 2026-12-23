@@ -36,6 +36,20 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await expect(page.getByTestId("calendar-session")).toContainText("options flat by 11:45");
   });
 
+  test("Risk says a limit is passed though one engine's snapshot could not be read", async ({ page, scenario }) => {
+    await scenario("over_limit_unread");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", "Positions held at the broker: 3; the limit is 2");
+    await expect(room).toContainText("Over the limit");
+    await expect(room).toContainText("How many the engines list is not known.");
+    await expect(room).not.toContainText("The engines list");
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
+    await expect(page.getByTestId("tile-protect-broker@live-main")).toContainText("Not every engine's snapshot is here to compare");
+    await expect(page.getByTestId("safety-panel")).not.toContainText("no engine lists");
+  });
+
   test("Calendar: with no calendar, no week is drawn from a guess", async ({ page, scenario }) => {
     await scenario("first_live");
     await page.goto("/calendar");
