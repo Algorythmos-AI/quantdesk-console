@@ -177,7 +177,7 @@ test.describe("owner controls: clear a kill, close a delivery", () => {
     expect(posts[0]!.headers["x-qd-signature"]).toBeUndefined();
   });
   test("a delivery listed by the api is closed from its own button, by id, with its quantity filled in", async ({ page, scenario }) => {
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     const rows = page.getByTestId("delivery-row");
     await expect(rows).toHaveCount(2);
@@ -199,7 +199,7 @@ test.describe("risk and calendar", () => {
   test("Risk shows the dollar limits and the room left, and the fixed caps", async ({ page }) => {
     await page.goto("/risk");
     await expect(page.getByTestId("risk-arming").getByTestId("dollar-limits")).toContainText("US$15.00");
-    await expect(page.getByTestId("room")).toContainText("Positions held by the engines: 1; the limit is 2");
+    await expect(page.getByTestId("room")).toContainText("Positions held at the broker: 1; the limit is 2");
     await expect(page.getByTestId("room")).toContainText("US$10.50");
     await expect(page.getByTestId("room")).toContainText("US$10.50 against a limit of US$120.00, over 1 position at the broker");
     await expect(page.getByTestId("risk-caps")).toContainText("US$1.25 or less");

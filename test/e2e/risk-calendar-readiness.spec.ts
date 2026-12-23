@@ -28,6 +28,28 @@ test.describe("readiness, calendar and risk at a glance", () => {
     expect(await scan(page)).toEqual([]);
   });
 
+  test("Calendar: today's half day closes at 13:00 New York, whatever offset the calendar writes it in", async ({ page, scenario }) => {
+    // The mock writes the close in UTC, as an instant: read as text it would say 18:00, or 17:00 in summer.
+    await scenario("expiry_half_day");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("calendar-session")).toContainText("9:30 to 13:00 New York");
+    await expect(page.getByTestId("calendar-session")).toContainText("options flat by 11:45");
+  });
+
+  test("Risk says a limit is passed though one engine's snapshot could not be read", async ({ page, scenario }) => {
+    await scenario("over_limit_unread");
+    await page.goto("/risk");
+    const room = page.getByTestId("room");
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", "Positions held at the broker: 3; the limit is 2");
+    await expect(room).toContainText("Over the limit");
+    await expect(room).toContainText("How many the engines list is not known.");
+    await expect(room).not.toContainText("The engines list");
+    await page.goto("/");
+    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
+    await expect(page.getByTestId("tile-protect-broker@live-main")).toContainText("Not every engine's snapshot is here to compare");
+    await expect(page.getByTestId("safety-panel")).not.toContainText("no engine lists");
+  });
+
   test("Calendar: with no calendar, no week is drawn from a guess", async ({ page, scenario }) => {
     await scenario("first_live");
     await page.goto("/calendar");
@@ -38,17 +60,23 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await scenario("options_trade");
     await page.goto("/risk");
     const room = page.getByTestId("room");
-    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", /^Positions held by the engines: \d+; the limit is 2$/);
+    await expect(room.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", /^Positions held at the broker: \d+; the limit is 2$/);
     await expect(room.getByRole("meter", { name: "Gross exposure" })).toHaveAttribute("aria-valuetext", /against a limit of US\$120\.00/);
     expect(await scan(page)).toEqual([]);
   });
 
   test("Risk: a total that is not known draws no bar, never an empty one", async ({ page, scenario }) => {
-    await scenario("bad_account_row");
+    await scenario("armed_snapshots_down");
     await page.goto("/risk");
     const room = page.getByTestId("room");
-    await expect(room).toContainText("Not known");
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(2);
+    await expect(room).toContainText("The broker's count was not sent, or could not be read.");
     await expect(room.getByRole("meter", { name: "Positions held" })).toHaveCount(0);
+    // One account row that could not be read: the engines' total is not known, and the broker's count still is.
+    await scenario("bad_account_row");
+    await page.goto("/risk");
+    await expect(room.getByText("Not known", { exact: true })).toHaveCount(1);
+    await expect(room).toContainText("Positions held at the broker: 1; the limit is 2");
   });
 
   test("Risk: a zero cap with positions held says 'Over the limit' in words, with no bar to show it", async ({ page, scenario }) => {

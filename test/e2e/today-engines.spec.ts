@@ -23,6 +23,29 @@ test.describe("Today's line for each other engine", () => {
     await expect(page.getByTestId("tile-protect-gap_hunter")).toContainText("Not protected");
   });
 
+  test("a stop that covers part of a position is not called no stop, and is still red", async ({ page, scenario }) => {
+    await scenario("partly_protected");
+    await page.goto("/");
+    const panel = page.getByTestId("safety-panel");
+    await expect(panel).toHaveAttribute("data-overall", "unprotected");
+    await expect(panel).toContainText("1 position is not fully protected at the broker.");
+    await expect(panel).not.toContainText("no protective stop");
+  });
+
+  test("delivered shares no engine lists: never all clear, on Today and Live, and Risk counts them", async ({ page, scenario }) => {
+    await scenario("delivered");
+    for (const path of ["/", "/live"]) {
+      await page.goto(path);
+      const panel = page.getByTestId("safety-panel");
+      await expect(panel).toHaveAttribute("data-overall", "unknown");
+      await expect(panel).toContainText("The broker holds 1 position that no engine lists");
+      await expect(panel).not.toContainText("All clear");
+    }
+    await page.goto("/risk");
+    await expect(page.getByTestId("room")).toContainText("every position at the broker. The engines list 0.");
+    await expect(page.getByRole("meter", { name: "Positions held" })).toHaveAttribute("aria-valuetext", "Positions held at the broker: 1; the limit is 2");
+  });
+
   test("a kill beside an unprotected position: the verdict says both", async ({ page, scenario }) => {
     await scenario("unprotected_killed");
     await page.goto("/");
