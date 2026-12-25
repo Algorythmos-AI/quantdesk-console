@@ -49,10 +49,13 @@ export interface StandingView {
   granted: boolean | null;
   grantedAt: string | null;
   figures: StandingFigures | null;
-  /** True or false only as the api said it; null for anything else. */
+  /** True or false only as the api said it of this yes; null for anything else. */
   figuresMatch: boolean | null;
-  /** The api says the server has not checked the figures yet (`figures_match` is null, not missing). */
+  /** The server has not checked these figures yet: the api says so (`figures_match` is null, not missing), or its last
+   * check is from before this yes was given. */
   notChecked: boolean;
+  /** The server's last check is from before this yes was given: what it found was of other limits. */
+  checkedBefore: boolean;
   checkedAt: string | null;
   /** Null when the api does not say that anything ended a yes. */
   endedBy: StandingEnd | null;
@@ -76,7 +79,7 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{
 const isInstant = (v: unknown): v is string => isStr(v) && INSTANT.test(v) && Number.isFinite(Date.parse(v));
 const STATES: readonly string[] = ["on", "off", "suspended", "not_known"];
 
-const NOTHING = { reasonCode: null, since: null, reportedAt: null, granted: null, grantedAt: null, figures: null, figuresMatch: null, notChecked: false, checkedAt: null, endedBy: null } as const;
+const NOTHING = { reasonCode: null, since: null, reportedAt: null, granted: null, grantedAt: null, figures: null, figuresMatch: null, notChecked: false, checkedBefore: false, checkedAt: null, endedBy: null } as const;
 
 /** The view of a read that failed: not known, and nothing else is known either. */
 export const READ_FAILED: StandingView = { state: "not_known", why: "read_failed", ...NOTHING };
@@ -114,6 +117,10 @@ export function standingView(body: unknown): StandingView {
   // yes is in force disagrees with itself: not known, never on.
   const state: SwitchState = said === null || (said === "on" && granted !== true) ? "not_known" : said;
   const why: NotKnownWhy | null = state !== "not_known" ? null : said === null ? "not_said" : said === "on" ? "disagrees" : "no_report";
+  const grantedAt = isInstant(auto.granted_at) ? auto.granted_at : null;
+  const checkedAt = isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null;
+  const dated = grantedAt !== null && checkedAt !== null;
+  const checkedBefore = dated && Date.parse(checkedAt) < Date.parse(grantedAt);
   return {
     state,
     why,
@@ -121,12 +128,14 @@ export function standingView(body: unknown): StandingView {
     since: sw !== null && isInstant(sw.since) ? sw.since : null,
     reportedAt: sw !== null && isInstant(sw.reported_at) ? sw.reported_at : null,
     granted,
-    grantedAt: isInstant(auto.granted_at) ? auto.granted_at : null,
+    grantedAt,
     figures: figuresOf(auto.grant_figures),
-    figuresMatch: auto.figures_match === true ? true : auto.figures_match === false ? false : null,
-    notChecked: auto.figures_match === null,
-    checkedAt: isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null,
-    endedBy: endOf(auto.ended_by),
+    // A match counts only with both times there to say that the check is of this yes.
+    figuresMatch: checkedBefore ? null : auto.figures_match === true && dated ? true : auto.figures_match === false ? false : null,
+    notChecked: auto.figures_match === null || (checkedBefore && typeof auto.figures_match === "boolean"),
+    checkedBefore,
+    checkedAt,
+    endedBy: sw !== null ? endOf(sw.ended_by) : null,
   };
 }
 
@@ -175,14 +184,12 @@ const END_WORDS: Readonly<Record<string, string>> = {
   disarm: "trading was disarmed",
   kill: "a kill was set",
   kill_clear: "a kill was cleared",
-  standing_revoke: "your standing yes was withdrawn",
 };
 
 function endWords(e: StandingEnd): string {
   const listed = e.action === null ? null : known(END_WORDS, e.action);
   const what = listed ?? (e.action === null ? "of an action that could not be read" : `of the action ${e.action}, which is not in the list yet`);
-  // A withdrawal is its own reason.
-  if (e.reason === null) return e.action === "standing_revoke" ? what : `${what} (no reason was reported)`;
+  if (e.reason === null) return `${what} (no reason was reported)`;
   if (e.reason === "") return `${what} (the reason could not be read)`;
   if (e.reason === "OWNER") return `${what} by the owner`;
   const why = known(REASON_WORDS, e.reason);
@@ -249,7 +256,7 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
 export function matchWords(v: StandingView): { word: "yes" | "no" | "not checked yet" | "not known"; tone: SwitchTone; detail: string | null } {
   if (v.figuresMatch === true) return { word: "yes", tone: "good", detail: null };
   if (v.figuresMatch === false) return { word: "no", tone: "bad", detail: "Your yes was given for other limits than the server holds now. It must be given again." };
-  if (v.notChecked) return { word: "not checked yet", tone: "neutral", detail: null };
+  if (v.notChecked) return { word: "not checked yet", tone: "warn", detail: v.checkedBefore ? "The server's last check was before you gave this yes." : null };
   return { word: "not known", tone: "warn", detail: "The api does not say whether these limits are the ones the server holds now." };
 }
 
@@ -364,7 +371,6 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
 };
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
-const SEND_AGAIN = "Load this page again and send it again. Until it is taken, a kill (Stop, at the top of this page) needs no account and stops new entries.";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
 
 /**
@@ -396,7 +402,7 @@ export function standingOutcome(action: StandingAction, status: number, body: un
       const w = known(REFUSAL_WORDS, c);
       return w === null ? notListed(c) : `${w} (${c})`;
     });
-    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.${action === REVOKE && has("INVALID") ? ` ${SEND_AGAIN}` : ""}` };
+    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.` };
   }
   return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${CHECK}` };
 }
