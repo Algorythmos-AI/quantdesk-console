@@ -34,7 +34,7 @@ test.describe("live: protected at broker, budgets, reconcile, SLOs", () => {
     await page.goto("/live");
     await expect(page.getByTestId("position-row").first()).toContainText("Protected");
     await expect(page.getByTestId("engine-gap_hunter")).toContainText("Order acknowledged");
-    await expect(page.getByText("Reconcile").first()).toBeVisible();
+    await expect(page.getByText("Live account check").first()).toBeVisible();
   });
   test("says a position with no stop is not protected", async ({ page, scenario }) => {
     await scenario("unprotected");

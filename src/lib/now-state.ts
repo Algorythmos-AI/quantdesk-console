@@ -62,7 +62,7 @@ export function hero({ snapshot, kill, market = null }: HeroInput): Hero {
   }
   if (s.positions.length > 0) return { word: "In a trade", tone: "info", line: `${plural(s.positions.length, "position")}, all protected at the broker.${s.working_orders.length ? ` ${plural(s.working_orders.length, "order")} working.` : ""}` };
   if (s.working_orders.length > 0) return { word: "Orders resting", tone: "info", line: `${plural(s.working_orders.length, "order")} working at the broker. Nothing has filled.` };
-  if (!s.armed) return { word: "Not armed", tone: "neutral", line: "Trading is off until the owner arms it. Flat." };
+  if (!s.armed) return { word: "Not armed", tone: "neutral", line: "This engine is not armed to trade. Flat." };
   return { word: "Armed, flat", tone: "info", line: "Armed and waiting. No position and no working order." };
 }
 

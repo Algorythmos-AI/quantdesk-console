@@ -24,7 +24,7 @@ test.describe("a service that is not ok, and a room left from a late snapshot", 
     expect(await scan(page)).toEqual([]);
   });
 
-  test("Live: Reconcile from a STALE execution reads Not known, never OK", async ({ page, scenario }) => {
+  test("Live: the live account check from a STALE execution reads Not known, never OK", async ({ page, scenario }) => {
     await scenario("stale_service");
     await page.goto("/live");
     const rec = page.getByTestId("reconcile-unknown");
@@ -123,7 +123,7 @@ test.describe("a service that is not ok, and a room left from a late snapshot", 
     await scenario("reconcile_down");
     await page.goto("/live");
     await expect(page.getByTestId("reconcile-unknown")).toHaveCount(0);
-    const rec = page.getByRole("region", { name: "Reconcile" });
+    const rec = page.getByRole("region", { name: "Live account check" });
     await expect(rec.locator('[data-slot="badge"][data-tone="bad"]')).toContainText("Down");
     await expect(rec).toContainText("UNKNOWN_POSITION");
   });

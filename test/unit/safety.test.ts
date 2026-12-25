@@ -138,7 +138,7 @@ describe("safety tiles", () => {
       }),
     );
     expect(tile(latched, "arm-live-main").word).toBe("Not armed");
-    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a latch tripped \(the latch tile says which\)\. Trading is off until the owner arms it\.$/);
+    expect(tile(latched, "arm-live-main").detail).toMatch(/^Disarmed .*a latch tripped \(the latch tile says which\)\. Trading is off: no arming is in force\.$/);
   });
   it("says checking, never clear, when a position finding is seen on one poll only", () => {
     const v = safetyView(input({ snapshots: { gap_hunter: snap("gap_hunter"), options_clone: snap("options_clone", (r) => (r.state.health = { status: "degraded", codes: ["POSITION_SHORTFALL_UNCONFIRMED"] })) } }));
