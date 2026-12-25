@@ -1,0 +1,632 @@
+import { describe, expect, it } from "vitest";
+import { morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
+import type { Calendar } from "@/lib/types";
+
+// The morning page's rules, on invented nights. A week in February, New York in winter (UTC-5): Mon the 8th to Fri the
+// 12th are sessions (Wed a half day), the weekend is closed, and Mon the 15th is a holiday here.
+type Day = Calendar["days"][number];
+const day = (date: string, open: string | null = "09:30:00", close: string | null = "16:00:00", half = false): Day => ({ date, open: open && `${date}T${open}-05:00`, close: close && `${date}T${close}-05:00`, half_day: half });
+const shut = (date: string): Day => day(date, null, null);
+const WEEK: Day[] = [day("2027-02-08"), day("2027-02-09"), day("2027-02-10", "09:30:00", "13:00:00", true), day("2027-02-11"), day("2027-02-12"), shut("2027-02-13"), shut("2027-02-14"), shut("2027-02-15"), day("2027-02-16")];
+const at = (iso: string) => Date.parse(iso);
+
+const SESSION: Night = { kind: "session", day: "2027-02-09", runningNow: false };
+const WEEKEND: Night = { kind: "closed", day: "2027-02-13", lastSession: "2027-02-12", runningNow: false };
+
+/** A night on which everything was read and was good. Each test changes one thing. */
+function night(over: Partial<MorningInput> = {}): MorningInput {
+  return {
+    night: SESSION,
+    armRecordInControl: { fact: "yes", day: "2027-02-09" },
+    armTakenUp: { fact: "yes", day: "2027-02-09" },
+    whyNotArmed: null,
+    stops: { read: "yes", events: [] },
+    latches: [],
+    trades: { read: "yes", count: 1 },
+    account: { positionsOpen: 0, withoutStop: 0, workingOrders: 0, fresh: "yes", brokerViewOk: "yes", openSeenBeforeClose: false },
+    unaccounted: [],
+    books: { state: "read", day: "2027-02-09", result: "OK", mismatches: 0, orphans: 0 },
+    botFinished: { fact: "yes", day: "2027-02-09" },
+    pageKnownLost: "no",
+    oneContractTest: "passed",
+    backupDay: "2027-02-09",
+    ...over,
+  };
+}
+const kind = (over: Partial<MorningInput> = {}) => morningView(night(over)).verdict.kind;
+const row = (v: ReturnType<typeof morningView>, key: string) => v.rows.find((r) => r.key === key)!;
+const flat = night().account;
+
+describe("the verdict: the first rule that applies decides", () => {
+  it("a night that was read whole, for its own session, with nothing wrong, worked", () => {
+    const v = morningView(night());
+    expect(v.verdict).toMatchObject({ kind: "green", word: "Worked", headline: "Worked as planned" });
+    expect(v.needsYou).toEqual([]);
+    expect(v.rows.map((r) => r.label)).toEqual(["Bot ran start to finish", "Armed", "Trades", "Everything closed", "Books match the broker"]);
+    expect(v.rows.every((r) => r.chip.word !== "" && r.note !== "")).toBe(true);
+  });
+
+  describe("a problem: a fault that was read decides, however little else was", () => {
+    const reds: [string, Partial<MorningInput>, RegExp][] = [
+      ["a fault disarm", { stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "JOURNAL_FAILURE", since: null }] } }, /switched trading off/],
+      ["a disarm by the system that gives no reason", { stops: { read: "yes", events: [{ what: "disarm", by: "system", code: null, since: null }] } }, /switched trading off/],
+      ["a kill the owner did not set", { stops: { read: "yes", events: [{ what: "kill", by: "system", engine: null, standing: true }] } }, /kill switch/],
+      ["a position open after the close", { account: { ...flat, positionsOpen: 1 } }, /1 position still open after the close/],
+      ["a position without a stop", { account: { ...flat, positionsOpen: 2, withoutStop: 1 } }, /1 position without a stop/],
+      ["books that do not match", { books: { state: "read", day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 } }, /books do not match/],
+      ["a position the end-of-day check found still held", { books: { state: "read", day: "2027-02-09", result: "EOD_NOT_FLAT", mismatches: 0, orphans: 0 } }, /end-of-day check found a position still held/],
+      ["a page known to be lost", { pageKnownLost: "yes" }, /known to be lost/],
+      ["an order at the broker the desk did not send", { unaccounted: ["order"] }, /an order the desk did not send/],
+      ["a position at the broker the desk cannot explain", { unaccounted: ["position"] }, /positions do not agree/],
+    ];
+    it.each(reds)("%s", (_name, over, headline) => {
+      const v = morningView(night(over));
+      expect(v.verdict.kind).toBe("red");
+      expect(v.verdict.word).toBe("Problem");
+      expect(v.verdict.headline).toMatch(headline);
+      expect(v.needsYou.length).toBeGreaterThan(0);
+    });
+    it.each(reds)("%s stays red when the rest of the night cannot be seen", (_name, over) => {
+      expect(kind({ books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, trades: { read: "not_known", count: null }, ...over })).toBe("red");
+    });
+    it("a position seen open in an old reading is still red, said as last heard", () => {
+      const v = morningView(night({ account: { ...flat, positionsOpen: 1, fresh: "no" } }));
+      expect(v.verdict.kind).toBe("red");
+      expect(v.verdict.headline).toMatch(/when last heard/);
+    });
+    it("names every fault, the first in the headline and the others after it", () => {
+      const v = morningView(night({ pageKnownLost: "yes", account: { ...flat, positionsOpen: 1 } }));
+      expect(v.verdict.headline).toMatch(/still open after the close/);
+      expect(v.verdict.sentence).toMatch(/known to be lost/);
+      expect(v.needsYou).toHaveLength(2);
+    });
+  });
+
+  describe("a problem: every latch a snapshot row carries", () => {
+    const WORDS: [string, RegExp][] = [
+      // The names execution's snapshot lists today: the latch's own name, in capitals.
+      ["DAY", /the loss limit for the day is on/],
+      ["WEEK", /the loss limit for the week is on/],
+      ["CORRELATED", /engines lost together/],
+      ["ENGINE", /an engine reached its own loss limit/],
+      ["UNPROTECTED", /a position was left without a stop/],
+      ["STOP_SLIPPAGE", /stops filled worse than they should/],
+      ["FOLDER", /the latch files could not be read/],
+      // The same latches named as an alert names them, with the prefix or the reason: the same words.
+      ["LATCH_UNPROTECTED", /a position was left without a stop/],
+      ["DAY_LOSS", /the loss limit for the day is on/],
+      ["ENGINE_SILENT", /an engine went silent/],
+      ["LATCH_ENGINE_SILENT", /an engine went silent/],
+      ["LATCH_EXIT_NOT_FLAT", /an exit did not get the position flat/],
+      ["LATCH_SELL_REFUSED", /the broker refused a sell/],
+      ["LATCH_HELD_PAST_CLOSE", /a position was held past the close/],
+      ["LATCH_BLIND_EXITS", /exits were sent blind more than once/],
+    ];
+    it.each(WORDS)("%s is red and said in plain words", (code, words) => {
+      const v = morningView(night({ latches: [code] }));
+      expect(v.verdict.kind).toBe("red");
+      expect(v.verdict.headline).toMatch(words);
+    });
+    it("a latch code with no words here is red too, shown as its own code and never hidden", () => {
+      const v = morningView(night({ latches: ["LATCH_NEW_ONE"] }));
+      expect(v.verdict.kind).toBe("red");
+      expect(v.verdict.headline).toBe("A latch tripped (LATCH_NEW_ONE)");
+      // A code that happens to be a name every object has is still only a code.
+      expect(morningView(night({ latches: ["constructor"] })).verdict.headline).toBe("A latch tripped (constructor)");
+      expect(morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "toString", since: null }] } })).verdict.headline).toMatch(/\(code toString\)$/);
+    });
+    it("a loss limit that tripped arrives as a latch, and is a problem like any other", () => {
+      const v = morningView(night({ latches: ["DAY"] }));
+      expect(v.verdict.kind).toBe("red");
+      expect(v.verdict.headline).toBe("A safety latch is on: the loss limit for the day is on");
+      expect(v.needsYou.length).toBeGreaterThan(0);
+    });
+    it("one latch under two names is said once", () => {
+      const v = morningView(night({ latches: ["DAY", "DAY_LOSS"] }));
+      expect(v.verdict.sentence).not.toMatch(/Also/);
+    });
+    it("every latch is named, not only the first", () => {
+      const v = morningView(night({ latches: ["LATCH_SELL_REFUSED", "ODD_CODE"] }));
+      expect(`${v.verdict.headline} ${v.verdict.sentence}`).toMatch(/the broker refused a sell/);
+      expect(`${v.verdict.headline} ${v.verdict.sentence}`).toContain("a latch tripped (ODD_CODE)");
+    });
+    it("a latch is red on a closed day and while the rest is not known", () => {
+      expect(kind({ night: WEEKEND, latches: ["LATCH_ENGINE_SILENT"] })).toBe("red");
+      expect(kind({ night: { kind: "not_known" }, latches: ["LATCH_ENGINE_SILENT"] })).toBe("red");
+    });
+  });
+
+  describe("not known: something the verdict rests on was not read for this session", () => {
+    const missing: [string, Partial<MorningInput>][] = [
+      ["the session's arming", { armRecordInControl: { fact: "not_known", day: null } }],
+      ["its stops and kills", { stops: { read: "not_known", events: [] } }],
+      ["the trades", { trades: { read: "not_known", count: null } }],
+      ["positions that could not be read", { account: { ...flat, positionsOpen: null } }],
+      ["working orders that could not be read", { account: { ...flat, workingOrders: null } }],
+      ["the books check", { books: { state: "not_known" } }],
+      ["the bot's finish", { botFinished: { fact: "not_known", day: null } }],
+      ["the calendar", { night: { kind: "not_known" } }],
+    ];
+    it.each(missing)("%s", (_name, over) => {
+      const v = morningView(night(over));
+      expect(v.verdict).toMatchObject({ kind: "not_known", word: "Not known", headline: "Do not assume it worked" });
+      // Never "nothing needs you" over a night that could not be seen: what is missing, and where to look.
+      expect(v.needsYou.length > 0 || /cannot check the whole night/.test(v.needsNote)).toBe(true);
+      expect(v.needsNote).not.toMatch(/needs you/i);
+    });
+    it("says the owner's own stop too: it is known, though the rest is not", () => {
+      const stopped = (standing: boolean) => morningView(night({ books: { state: "not_visible" }, stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing }] } })).verdict;
+      expect(stopped(true)).toMatchObject({ kind: "not_known" });
+      expect(stopped(true).sentence).toMatch(/^You switched trading off, and it is still off\. This page could not see/);
+      expect(stopped(false).sentence).toMatch(/^You switched trading off\. This page could not see/);
+    });
+    it("asks the reader for nothing he cannot do: what the console cannot show is said once, and is no task", () => {
+      const v = morningView(night({ books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, armTakenUp: { fact: "not_visible", day: null } }));
+      expect(v.needsYou).toEqual([]);
+      expect(v.needsNote).toMatch(/Nothing you can do on this page/);
+    });
+    it.each<[string, Partial<MorningInput>]>([
+      ["the arming", { armRecordInControl: { fact: "not_visible", day: null } }],
+      ["the books check", { books: { state: "not_visible" } }],
+      ["the bot's finish", { botFinished: { fact: "not_visible", day: null } }],
+    ])("%s the api does not serve yet is not known, and its row says not visible here", (_name, over) => {
+      const v = morningView(night(over));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(v.rows.some((r) => r.chip.word === "Not visible here" && r.note === "Not shown on this console yet.")).toBe(true);
+      // Plain words only: the reader is not asked to know what an api or a night record is.
+      expect(JSON.stringify(v)).not.toMatch(/\bapi\b|night record/i);
+    });
+    it.each<[string, Partial<MorningInput>]>([
+      ["an arming record", { armRecordInControl: { fact: "yes", day: "2027-02-08" } }],
+      ["a books check", { books: { state: "read", day: "2027-02-08", result: "OK", mismatches: 0, orphans: 0 } }],
+      ["an arming taken up", { armTakenUp: { fact: "yes", day: "2027-02-08" } }],
+      ["a bot finish", { botFinished: { fact: "yes", day: "2027-02-08" } }],
+    ])("%s for another session says nothing of this one", (_name, over) => {
+      expect(kind(over)).toBe("not_known");
+    });
+    it("is decided before the owner's own stop, a day with no session and a night to check", () => {
+      const unknown: Partial<MorningInput> = { botFinished: { fact: "not_visible", day: null } };
+      expect(kind({ ...unknown, stops: { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: true }] } })).toBe("not_known");
+      expect(kind({ ...unknown, armRecordInControl: { fact: "no", day: "2027-02-09" } })).toBe("not_known");
+    });
+  });
+
+  describe("the owner's own stop is said as that, and not as a fault", () => {
+    it.each<[string, Stop]>([
+      ["a kill", { what: "kill", by: "owner", engine: null, standing: true }],
+      ["a disarm", { what: "disarm", by: "owner", openingRow: false, standing: true }],
+    ])("%s", (_name, stop) => {
+      const v = morningView(night({ armRecordInControl: { fact: "no", day: "2027-02-09" }, stops: { read: "yes", events: [stop] } }));
+      expect(v.verdict).toMatchObject({ kind: "owner_off", word: "Off by you" });
+      expect(v.verdict.sentence).toMatch(/not a fault/);
+      expect(v.verdict.sentence).toMatch(/Your stop is still on/);
+      expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict.sentence).toMatch(/Your stop is no longer on/);
+      expect(v.needsYou).toEqual([]);
+    });
+    it("is decided before a day with no session, a night to check and a night that worked", () => {
+      const stops = { read: "yes" as Fact, events: [{ what: "disarm", by: "owner", openingRow: false, standing: true } as Stop] };
+      expect(kind({ stops })).toBe("owner_off");
+      expect(kind({ stops, night: WEEKEND })).toBe("owner_off");
+    });
+    it("a fault beside the owner's stop is still red", () => {
+      expect(kind({ stops: { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: true }, { what: "disarm", by: "system", code: "CLOCK_SKEW", since: null }] } })).toBe("red");
+    });
+  });
+
+  describe("a day with no session", () => {
+    // Only the calendar, the control state and what is open now are needed: no session, so no books and no bot.
+    const quiet: Partial<MorningInput> = { night: WEEKEND, armRecordInControl: { fact: "not_known", day: null }, trades: { read: "not_known", count: null }, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null } };
+    it("reads closed once the little such a day rests on was read", () => {
+      const v = morningView(night(quiet));
+      expect(v.verdict).toMatchObject({ kind: "closed", word: "Closed" });
+      expect(v.verdict.sentence).toContain("Fri, Feb 12");
+      // The rows tell of that session, and what could not be seen of it is said: closed is not "it went well".
+      expect(v.rowsAbout).toBe("2027-02-12");
+      expect(v.verdict.sentence).toMatch(/could not see .*books match the broker.*do not count that session as checked/);
+      expect(v.needsYou).toEqual([]);
+    });
+    it("says so when the last session is not in the calendar it read", () => {
+      expect(morningView(night({ ...quiet, night: { ...WEEKEND, lastSession: null } })).verdict.sentence).toMatch(/last session is not in the calendar/);
+    });
+    it("is red with a position open", () => {
+      expect(kind({ ...quiet, account: { ...flat, positionsOpen: 1 } })).toBe("red");
+    });
+    it("is not known when the control state or the positions could not be read", () => {
+      expect(kind({ ...quiet, stops: { read: "not_known", events: [] } })).toBe("not_known");
+      expect(kind({ ...quiet, account: { ...flat, positionsOpen: null } })).toBe("not_known");
+    });
+  });
+
+  describe("a night to check: it ended clean, but something did not run", () => {
+    it("did not arm, with the reason when there is one", () => {
+      const v = morningView(night({ armRecordInControl: { fact: "no", day: "2027-02-09" }, trades: { read: "yes", count: 0 } }));
+      expect(v.verdict).toMatchObject({ kind: "amber", word: "Check", headline: "It did not arm" });
+      expect(row(v, "armed").note).toMatch(/not shown on this console yet/);
+      expect(v.needsYou.length).toBeGreaterThan(0);
+      const why = morningView(night({ armRecordInControl: { fact: "no", day: "2027-02-09" }, whyNotArmed: "The pre-open check failed." }));
+      expect(row(why, "armed").note).toContain("The pre-open check failed.");
+    });
+    it("the bot did not run to its finish", () => {
+      const v = morningView(night({ botFinished: { fact: "no", day: "2027-02-09" } }));
+      expect(v.verdict.kind).toBe("amber");
+      expect(row(v, "bot").chip.word).toBe("No");
+    });
+    it("an order still working after the close, with no position", () => {
+      const v = morningView(night({ account: { ...flat, workingOrders: 2 } }));
+      expect(v.verdict.kind).toBe("amber");
+      expect(row(v, "closed").chip.word).toBe("No");
+    });
+  });
+
+  describe("a night that worked", () => {
+    it("holds no result of a trade: a losing trade and a winning one read the same", () => {
+      // The input holds how many trades closed and nothing of what they made, so no figure can change the verdict.
+      expect(Object.keys(night().trades).sort()).toEqual(["count", "read"]);
+      expect(kind({ trades: { read: "yes", count: 3 } })).toBe("green");
+    });
+    it.each<[MorningInput["oneContractTest"], RegExp]>([
+      ["passed", /passed/i],
+      ["not_yet", /not yet/i],
+      ["failed", /failed/i],
+      ["not_known", /not known/i],
+      ["not_visible", /not visible here/i],
+    ])("a night with no trade still worked, and the one-contract test has a line of its own: %s", (test, words) => {
+      const v = morningView(night({ trades: { read: "yes", count: 0 }, oneContractTest: test }));
+      expect(v.verdict.kind).toBe("green");
+      expect(v.oneContractTest?.chip.word).toMatch(words);
+    });
+    it("a failed one-contract test is put to the owner, whatever the verdict", () => {
+      expect(morningView(night({ oneContractTest: "failed" })).needsYou.join(" ")).toMatch(/one-contract test/);
+    });
+  });
+
+  describe("the trades row is a count and a word, never a figure of money", () => {
+    it.each<[MorningInput["trades"], string]>([
+      [{ read: "yes", count: 0 }, "None"],
+      [{ read: "yes", count: 1 }, "1 trade"],
+      [{ read: "yes", count: 3 }, "3 trades"],
+      [{ read: "not_known", count: 2 }, "At least 2"],
+      [{ read: "not_known", count: 0 }, "Not known"],
+      [{ read: "not_known", count: null }, "Not known"],
+      [{ read: "yes", count: null }, "Not known"],
+      [{ read: "not_visible", count: null }, "Not visible here"],
+    ])("%o reads %s", (trades, word) => {
+      const v = morningView(night({ trades }));
+      expect(row(v, "trades").chip.word).toBe(word);
+      // A count that is not whole is never a green night.
+      expect(v.verdict.kind).toBe(trades.read === "yes" && trades.count !== null ? "green" : "not_known");
+      expect(JSON.stringify(v)).not.toMatch(/\$|USD/);
+    });
+  });
+});
+
+describe("what must not be taken for something else", () => {
+  it("the arming is its record and execution's taking it up, each named for what it is: an engine that is running is neither", () => {
+    expect(Object.keys(night()).filter((k) => /arm/i.test(k))).toEqual(["armRecordInControl", "armTakenUp", "whyNotArmed"]);
+    // The bot ran from start to finish and the control state holds no arming: it did not arm.
+    const v = morningView(night({ botFinished: { fact: "yes", day: "2027-02-09" }, armRecordInControl: { fact: "no", day: "2027-02-09" } }));
+    expect(row(v, "bot").chip.word).toBe("Yes");
+    expect(row(v, "armed").chip.word).toBe("None on record");
+    expect(v.verdict.kind).toBe("amber");
+  });
+
+  describe("an arming on record is a request: only execution taking it up is armed", () => {
+    it.each<[Fact, string]>([
+      ["not_visible", "On record"],
+      ["not_known", "On record"],
+    ])("a record with its taking up %s is said as a record, and the night is not known", (fact, word) => {
+      const v = morningView(night({ armTakenUp: { fact, day: null } }));
+      expect(row(v, "armed").chip).toMatchObject({ word, unknown: true });
+      expect(row(v, "armed").chip.tone).not.toBe("good");
+      expect(v.verdict.kind).toBe("not_known");
+      expect(v.verdict.sentence).toMatch(/whether the arming was taken up/);
+    });
+    it("a record that was not taken up did not arm", () => {
+      const v = morningView(night({ armTakenUp: { fact: "no", day: "2027-02-09" } }));
+      expect(v.verdict).toMatchObject({ kind: "amber", headline: "It did not arm" });
+      expect(row(v, "armed").chip.word).toBe("Not taken up");
+    });
+    it("nothing on record is nothing to take up: whatever is said of the taking up, it did not arm", () => {
+      for (const fact of ["yes", "no", "not_known", "not_visible"] as const) expect(kind({ armRecordInControl: { fact: "no", day: "2027-02-09" }, armTakenUp: { fact, day: "2027-02-09" } })).toBe("amber");
+    });
+  });
+
+  describe("the books: a match is the check's OK with zero in both of its counts", () => {
+    const books = (result: string, mismatches: number | null, orphans: number | null): Partial<MorningInput> => ({ books: { state: "read", day: "2027-02-09", result, mismatches, orphans } });
+    it("OK, none and none is a match", () => {
+      expect(row(morningView(night(books("OK", 0, 0))), "books").chip.word).toBe("Yes");
+    });
+    it.each<[string, number | null, number | null]>([
+      ["a count of mismatches that is missing", null, 0],
+      ["a count of orphans that is missing", 0, null],
+    ])("OK with %s is not known", (_name, m, o) => {
+      const v = morningView(night(books("OK", m, o)));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(row(v, "books").chip.word).toBe("Not known");
+    });
+    it("OK with an order nobody accounts for is not a match", () => {
+      expect(kind(books("OK", 0, 1))).toBe("red");
+      expect(kind(books("OK", 2, 0))).toBe("red");
+    });
+    it("a check that found a difference is not a match, with or without its counts", () => {
+      expect(kind(books("RECONCILE_MISMATCH", 0, 0))).toBe("red");
+      expect(kind(books("RECONCILE_MISMATCH", null, null))).toBe("red");
+    });
+    it.each(["EOD_RECONCILE_FAILED", "EOD_RECONCILE_BROKER_UNREADABLE", "EOD_POSITIONS_UNREADABLE", "SOME_NEW_CODE"])("a check that could not be made (%s) is not known: neither a match nor a difference", (code) => {
+      for (const n of [null, 0]) {
+        const v = morningView(night(books(code, n, n)));
+        expect(v.verdict.kind).toBe("not_known");
+        expect(row(v, "books").chip.word).toBe("Not known");
+      }
+      // A difference it did count is still one.
+      expect(kind(books(code, 1, null))).toBe("red");
+    });
+  });
+
+  it("a closed day tells of the last session, and its faults stay a problem until the next one", () => {
+    const friday = { armRecordInControl: { fact: "yes" as Fact, day: "2027-02-12" }, armTakenUp: { fact: "yes" as Fact, day: "2027-02-12" }, botFinished: { fact: "yes" as Fact, day: "2027-02-12" } };
+    const books = (result: string): MorningInput["books"] => ({ state: "read", day: "2027-02-12", result, mismatches: 0, orphans: 0 });
+    const good = morningView(night({ night: WEEKEND, ...friday, books: books("OK") }));
+    expect(good.verdict.kind).toBe("closed");
+    expect(good.verdict.sentence).not.toMatch(/could not see/);
+    expect(row(good, "books").chip.word).toBe("Yes");
+    expect(kind({ night: WEEKEND, ...friday, books: books("RECONCILE_MISMATCH") })).toBe("red");
+    // With no last session to tell of, the rows say there was none.
+    const none = morningView(night({ night: { ...WEEKEND, lastSession: null } as Night }));
+    expect(row(none, "books").chip.word).toBe("No session");
+    expect(none.oneContractTest).toBeNull();
+  });
+
+  it("a fault from before the session says since when trading has been off", () => {
+    const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "LATCH", since: "2027-02-03" }] } }));
+    expect(v.verdict.kind).toBe("red");
+    expect(v.verdict.headline).toMatch(/still off since Wed, Feb 3/);
+  });
+
+  it("a fault whose day is not known says so, and never passes for the last night's own", () => {
+    const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "LATCH", since: "not_known" }] } }));
+    expect(v.verdict.kind).toBe("red");
+    expect(v.verdict.headline).toMatch(/on a day this page does not know/);
+  });
+
+  it("on a closed day the owner's own stop does not hide what was not seen of the last session, nor that the market was closed", () => {
+    const v = morningView(night({ night: WEEKEND, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, stops: { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }] } }));
+    expect(v.verdict.kind).toBe("owner_off");
+    expect(v.verdict.sentence).toMatch(/market was closed\. The last session was Fri, Feb 12\. .*could not see .*do not count that session as checked/);
+    expect(v.needsNote).toMatch(/could not check the whole of the last session/);
+    // The same under Closed.
+    expect(morningView(night({ night: WEEKEND, books: { state: "not_visible" } })).needsNote).toMatch(/could not check the whole of the last session/);
+  });
+
+  it("a kill switch on one engine names it, and never says that the whole desk is off", () => {
+    const kill = (engine: string | null): MorningInput["stops"]["events"][number] => ({ what: "kill", by: "owner", engine, standing: true });
+    const one = morningView(night({ stops: { read: "yes", events: [kill("gap_hunter")] } })).verdict;
+    expect(one.headline).toBe("You set the kill switch of Gap Hunter");
+    expect(one.sentence).toMatch(/still on: Gap Hunter opens no trade until you lift it\. An engine's switch stops that engine only/);
+    expect(one.sentence).not.toMatch(/the desk opens no trade/);
+    for (const events of [[kill(null)], [kill("gap_hunter"), kill(null)]]) expect(morningView(night({ stops: { read: "yes", events } })).verdict.sentence).toMatch(/the desk opens no trade until you lift it/);
+    // A desk-wide stop that is over does not lend its reach to the engine's switch that is still on.
+    const mixed = morningView(night({ stops: { read: "yes", events: [{ ...kill(null), standing: false } as Stop, kill("gap_hunter")] } })).verdict;
+    expect(mixed.sentence).toMatch(/Gap Hunter opens no trade/);
+  });
+
+  it("what is said to be still on is only what is, when another stop of the owner's has ended", () => {
+    const events = (list: Stop[], over: Partial<MorningInput> = {}) => morningView(night({ stops: { read: "yes", events: list }, ...over })).verdict;
+    const engine = (name: string, standing: boolean): Stop => ({ what: "kill", by: "owner", engine: name, standing });
+    const disarmed: Stop = { what: "disarm", by: "owner", openingRow: false, standing: false };
+    expect(events([disarmed, engine("gap_hunter", true)], { books: { state: "not_visible" } }).sentence).toMatch(/^You set the kill switch of Gap Hunter, and it is still on\./);
+    expect(events([disarmed, engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
+    expect(events([engine("options_clone", false), engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
+    expect(events([disarmed]).headline).toBe("You switched trading off");
+  });
+
+  it("an order last heard working is not known now: it may have filled since, so a closed day is not calm over it", () => {
+    for (const over of [{ fresh: "no" as Fact }, { brokerViewOk: "no" as Fact }]) {
+      const v = morningView(night({ night: WEEKEND, account: { ...flat, workingOrders: 2, ...over } }));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(row(v, "closed").chip.word).toBe("Not known");
+      expect(row(v, "closed").note).toMatch(/2 orders were working when last heard/);
+      expect(v.needsYou.join(" ")).toMatch(/2 orders were working when last heard/);
+      expect(JSON.stringify(v)).not.toMatch(/still working/);
+    }
+  });
+
+  it("an arming on record that was not taken up is never said to be missing from the record", () => {
+    const v = morningView(night({ armTakenUp: { fact: "no", day: "2027-02-09" }, books: { state: "not_visible" } }));
+    expect(v.verdict.sentence).not.toMatch(/No arming is on record/);
+  });
+
+  it("a kill switch in force is on, and a disarm in force is off", () => {
+    const said = (event: Stop) => morningView(night({ books: { state: "not_visible" }, stops: { read: "yes", events: [event] } })).verdict.sentence;
+    expect(said({ what: "kill", by: "owner", engine: null, standing: true })).toMatch(/^You set a kill switch, and it is still on\./);
+    expect(said({ what: "disarm", by: "owner", openingRow: false, standing: true })).toMatch(/^You switched trading off, and it is still off\./);
+  });
+
+  it("a position last seen before the close is never said to be open after it", () => {
+    const v = morningView(night({ account: { ...flat, positionsOpen: 1, fresh: "no", openSeenBeforeClose: true } }));
+    expect(v.verdict.kind).toBe("red");
+    expect(v.verdict.headline).toBe("1 position was open when last heard, before the close");
+    expect(row(v, "closed").note).toBe("1 position was open when last heard, before the close.");
+    expect(JSON.stringify(v)).not.toMatch(/after the close/);
+  });
+
+  it("without the calendar a missing stop is no fault, since a session may be running, and it is still said", () => {
+    const v = morningView(night({ night: { kind: "not_known" }, account: { ...flat, positionsOpen: 1, withoutStop: 1 } }));
+    expect(v.verdict.kind).toBe("not_known");
+    expect(v.needsYou.join(" ")).toMatch(/1 position without a stop/);
+    expect(row(v, "closed").chip.word).toBe("Not known");
+  });
+
+  it("a session that never armed says so in the verdict, on a closed day too", () => {
+    const none = { armRecordInControl: { fact: "no" as Fact, day: "2027-02-12" }, books: { state: "not_visible" as const } };
+    expect(morningView(night({ night: WEEKEND, ...none })).verdict).toMatchObject({ kind: "closed", sentence: expect.stringContaining("No arming is on record for it.") });
+    const v = morningView(night({ ...none, armRecordInControl: { fact: "no", day: "2027-02-09" } })).verdict;
+    expect(v).toMatchObject({ kind: "not_known", sentence: expect.stringContaining("No arming is on record for the session.") });
+  });
+
+  it("while a session runs, a position the desk cannot explain is that session's too", () => {
+    expect(kind({ night: { ...SESSION, runningNow: true }, unaccounted: ["position"] })).toBe("not_known");
+  });
+
+  it("while a session runs, what is open or without a stop is that session's, not a fault of the last night", () => {
+    for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
+      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 1, withoutStop: 1 }, unaccounted: ["order"] }));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(row(v, "closed").chip.word).toBe("Not known");
+    }
+  });
+
+  it("books that match say nothing of what is still held: a position open after the close is a problem", () => {
+    const v = morningView(night({ account: { ...flat, positionsOpen: 1 } }));
+    expect(row(v, "books").chip.word).toBe("Yes");
+    expect(row(v, "closed").chip.word).toBe("No");
+    expect(v.verdict.kind).toBe("red");
+  });
+
+  it("the disarm written when a journal is first made is nobody's decision, so not the owner's stop", () => {
+    const opening: Stop = { what: "disarm", by: "owner", openingRow: true, standing: true };
+    expect(kind({ stops: { read: "yes", events: [opening] } })).toBe("green");
+    expect(kind({ armRecordInControl: { fact: "no", day: "2027-02-09" }, stops: { read: "yes", events: [opening] } })).toBe("amber");
+    expect(kind({ night: WEEKEND, stops: { read: "yes", events: [opening] } })).toBe("closed");
+  });
+
+  it("the last backup's day is printed, and no rule looks at it", () => {
+    for (const backupDay of [null, "2027-02-09", "2027-01-01"]) {
+      expect(kind({ backupDay })).toBe("green");
+      expect(kind({ backupDay, armRecordInControl: { fact: "no", day: "2027-02-09" } })).toBe("amber");
+      expect(kind({ backupDay, pageKnownLost: "yes" })).toBe("red");
+    }
+    expect(morningView(night({ backupDay: "2027-02-09" })).backup).toContain("Tue, Feb 9");
+    expect(morningView(night({ backupDay: null })).backup).toBeNull();
+  });
+
+  it("of alerts the page says only what it knows", () => {
+    const said = morningView(night({ pageKnownLost: "no" })).pages;
+    expect(said.chip.word).toBe("None known lost");
+    for (const fact of ["yes", "no", "not_known", "not_visible"] as const) {
+      const p = morningView(night({ pageKnownLost: fact })).pages;
+      expect(`${p.chip.word} ${p.note}`).not.toMatch(/\bnone lost\b|\bno lost\b|\bno page (was|is) lost\b/i);
+    }
+  });
+
+  describe("nothing open is only as good as the reading behind it", () => {
+    it("is yes only from a fresh reading with execution's own check of its broker view ok", () => {
+      const v = morningView(night());
+      expect(row(v, "closed").chip.word).toBe("Yes");
+    });
+    it.each<[string, Partial<MorningInput["account"]>]>([
+      ["an old reading", { fresh: "no" }],
+      ["a reading of unknown age", { fresh: "not_known" }],
+      ["a broker view execution's check does not vouch for", { brokerViewOk: "no" }],
+      ["a broker view whose check is missing", { brokerViewOk: "not_known" }],
+    ])("%s is last seen, not yes", (_name, over) => {
+      const v = morningView(night({ account: { ...flat, ...over } }));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(row(v, "closed").chip.word).toBe("Last seen");
+      expect(row(v, "closed").note).toMatch(/nothing open/i);
+    });
+  });
+
+  describe("while a session is running", () => {
+    const running: Night = { kind: "session", day: "2027-02-09", runningNow: true };
+    it("a position that is open and protected is not after the close: not red, and the night's end is not known", () => {
+      const v = morningView(night({ night: running, account: { ...flat, positionsOpen: 1, workingOrders: 1 } }));
+      expect(v.verdict.kind).toBe("not_known");
+      expect(row(v, "closed").note).toMatch(/session is running now/);
+    });
+    it("a flat account now is not a yes for the night either", () => {
+      expect(kind({ night: running })).toBe("not_known");
+    });
+  });
+});
+
+describe("with the books check and the bot's finish not visible, as today", () => {
+  it("no combination of the other facts is green or amber", () => {
+    const facts: Fact[] = ["yes", "no", "not_known", "not_visible"];
+    const nights: Night[] = [SESSION, { ...SESSION, runningNow: true }, WEEKEND, { ...WEEKEND, runningNow: true }, { kind: "not_known" }];
+    const stops: MorningInput["stops"][] = [
+      { read: "yes", events: [] },
+      { read: "not_known", events: [] },
+      { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: true, standing: true }] },
+      { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] },
+      { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: true }] },
+      { read: "yes", events: [{ what: "disarm", by: "system", code: "LATCH", since: null }] },
+    ];
+    const accounts: MorningInput["account"][] = [];
+    for (const positionsOpen of [0, 1, null]) for (const workingOrders of [0, 1, null]) for (const fresh of facts) for (const brokerViewOk of facts) accounts.push({ positionsOpen, withoutStop: positionsOpen === null ? null : 0, workingOrders, fresh, brokerViewOk, openSeenBeforeClose: false });
+    const seen = new Set<string>();
+    let n = 0;
+    for (const nightOf of nights)
+      for (const arm of facts)
+        for (const s of stops)
+          for (const account of accounts)
+            for (const read of facts)
+              for (const pageKnownLost of facts)
+                for (const latches of [[], ["LATCH_SELL_REFUSED"]]) {
+                  const k = kind({ night: nightOf, armRecordInControl: { fact: arm, day: "2027-02-09" }, armTakenUp: { fact: "not_visible", day: null }, stops: s, account, trades: { read, count: read === "yes" ? 0 : null }, pageKnownLost, latches, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, oneContractTest: "not_visible", backupDay: null });
+                  seen.add(k);
+                  n += 1;
+                }
+    expect(n).toBeGreaterThan(100_000);
+    expect([...seen].sort()).toEqual(["closed", "not_known", "owner_off", "red"]);
+  });
+});
+
+describe("the night that is reported", () => {
+  it("after the close, the session that has just ended", () => {
+    expect(reportedNight(WEEK, at("2027-02-09T16:05:00-05:00"))).toEqual({ kind: "session", day: "2027-02-09", runningNow: false });
+  });
+  it("a half day is over at its own close", () => {
+    expect(reportedNight(WEEK, at("2027-02-10T13:00:00-05:00"))).toEqual({ kind: "session", day: "2027-02-10", runningNow: false });
+    expect(reportedNight(WEEK, at("2027-02-10T12:59:00-05:00"))).toEqual({ kind: "session", day: "2027-02-09", runningNow: true });
+  });
+  it("before the open, the day before", () => {
+    expect(reportedNight(WEEK, at("2027-02-10T08:00:00-05:00"))).toEqual({ kind: "session", day: "2027-02-09", runningNow: false });
+  });
+  it("while a session runs, the last finished day, and it says a session is running", () => {
+    expect(reportedNight(WEEK, at("2027-02-09T11:00:00-05:00"))).toEqual({ kind: "session", day: "2027-02-08", runningNow: true });
+  });
+  it("a Friday session is still the night reported when it is read just after its close", () => {
+    expect(reportedNight(WEEK, at("2027-02-12T16:30:00-05:00"))).toEqual({ kind: "session", day: "2027-02-12", runningNow: false });
+  });
+  it("a weekend day is closed, and names the last session", () => {
+    expect(reportedNight(WEEK, at("2027-02-13T10:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-13", lastSession: "2027-02-12", runningNow: false });
+    expect(reportedNight(WEEK, at("2027-02-14T18:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-14", lastSession: "2027-02-12", runningNow: false });
+  });
+  it("a holiday is closed too, and the morning after it reports the holiday", () => {
+    expect(reportedNight(WEEK, at("2027-02-15T12:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-15", lastSession: "2027-02-12", runningNow: false });
+    expect(reportedNight(WEEK, at("2027-02-16T08:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-15", lastSession: "2027-02-12", runningNow: false });
+    expect(reportedNight(WEEK, at("2027-02-16T10:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-15", lastSession: "2027-02-12", runningNow: true });
+  });
+  it("a closed day whose last session is not in the calendar says so, never a guess", () => {
+    expect(reportedNight([shut("2027-02-13"), shut("2027-02-14")], at("2027-02-14T10:00:00-05:00"))).toEqual({ kind: "closed", day: "2027-02-14", lastSession: null, runningNow: false });
+  });
+  it("is not known with no calendar, with today not in it, or with a day it cannot read", () => {
+    expect(reportedNight([], at("2027-02-09T17:00:00-05:00"))).toEqual({ kind: "not_known" });
+    expect(reportedNight(WEEK, at("2027-03-09T17:00:00-05:00"))).toEqual({ kind: "not_known" });
+    const odd = [day("2027-02-09", "09:30:00", null)];
+    expect(reportedNight(odd, at("2027-02-09T17:00:00-05:00"))).toEqual({ kind: "not_known" });
+    // Before the open the day before is wanted, and it is not in the calendar.
+    expect(reportedNight([day("2027-02-09")], at("2027-02-09T08:00:00-05:00"))).toEqual({ kind: "not_known" });
+  });
+});
+
+describe("tonight", () => {
+  it("the next session when it opens within a day", () => {
+    expect(tonightOf(WEEK, at("2027-02-09T16:05:00-05:00"))).toEqual({ kind: "tonight", day: "2027-02-10", open: "2027-02-10T09:30:00-05:00", close: "2027-02-10T13:00:00-05:00", halfDay: true });
+  });
+  it("no session tonight before a weekend, with the next one named", () => {
+    expect(tonightOf(WEEK, at("2027-02-12T16:05:00-05:00"))).toEqual({ kind: "none", next: { day: "2027-02-16", open: "2027-02-16T09:30:00-05:00", close: "2027-02-16T16:00:00-05:00", halfDay: false } });
+  });
+  it("a session that is running now", () => {
+    expect(tonightOf(WEEK, at("2027-02-09T11:00:00-05:00"))).toEqual({ kind: "running", day: "2027-02-09", close: "2027-02-09T16:00:00-05:00" });
+  });
+  it("no session tonight and none in the calendar after it", () => {
+    expect(tonightOf([shut("2027-02-13"), shut("2027-02-14")], at("2027-02-13T10:00:00-05:00"))).toEqual({ kind: "none", next: null });
+  });
+  it("is not known when the calendar does not reach tomorrow, or cannot be read", () => {
+    expect(tonightOf([day("2027-02-09")], at("2027-02-09T16:05:00-05:00"))).toEqual({ kind: "not_known" });
+    expect(tonightOf([], at("2027-02-09T16:05:00-05:00"))).toEqual({ kind: "not_known" });
+    expect(tonightOf([day("2027-02-09"), day("2027-02-10", "09:30:00", null)], at("2027-02-09T16:05:00-05:00"))).toEqual({ kind: "not_known" });
+  });
+});
