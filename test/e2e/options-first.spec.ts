@@ -7,7 +7,7 @@ test("the nav puts Options straight after Today, and labels Gap Hunter as next p
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Sections" });
   await expect(nav.getByTestId("nav-sections").getByRole("link")).toHaveText(["Desk", "Risk", "Review", "System", "Gap Hunternext phase"]);
-  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Today", "Options", "Live"]);
+  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Morning", "Today", "Options", "Live"]);
   await expect(nav.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "page");
 });
 
