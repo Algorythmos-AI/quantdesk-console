@@ -114,10 +114,18 @@ test("no calendar: the night and tonight are not known, never a weekday guess", 
 test("a latch on a snapshot row is a problem, said in plain words", async ({ page, scenario }) => {
   await scenario("latched");
   await page.goto("/morning");
-  await expect(verdict(page)).toHaveAttribute("data-verdict", "red");
-  await expect(page.getByTestId("verdict-word")).toHaveText("Problem");
+  await expect(verdict(page)).toBeVisible();
+  // While a session is open the night reported is the day before: the limit of today is told as now, and is asked for,
+  // but it is no fault of that night. The seeded calendar opens every weekday, 09:30 to 16:00 New York.
+  const ny = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
+  const minute = ny.getHours() * 60 + ny.getMinutes();
+  const running = ny.getDay() % 6 !== 0 && minute >= 570 && minute < 960;
+  await expect(page.getByTestId("morning-running")).toHaveCount(running ? 1 : 0);
+  await expect(verdict(page)).toHaveAttribute("data-verdict", running ? "not_known" : "red");
+  await expect(page.getByTestId("verdict-word")).toHaveText(running ? "Not known" : "Problem");
   await expect(verdict(page)).toContainText(/the loss limit for the day is on/i);
-  await expect(page.getByTestId("morning-needs").locator("li").first()).toBeVisible();
+  if (running) await expect(verdict(page)).toContainText("Now, and no part of this night: a safety latch is on");
+  await expect(page.getByTestId("morning-needs")).toContainText("Open Today to see the latch and what it holds off.");
 });
 
 test("the page only reads: no button, form or field of its own, and automatic arming is one read-only line", async ({ page }) => {
