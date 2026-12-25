@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import { GiveForm, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
 import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
 import { EMPTY_GRANT, grantBody, grantFigures, grantProblems, LIMITS_DIFFER_WORDS, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
-import { autoAnswer } from "../mock-api/auto";
+import { autoAnswer, KILLS_READ } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
 const CODE = "913527";
@@ -17,7 +17,7 @@ const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max
 const read = (state: unknown, autoOver: Record<string, unknown> = {}, swOver: Record<string, unknown> = {}, asOf = "2026-12-01T14:59:58Z"): StandingRead => ({
   ok: true,
   asOf,
-  view: standingView({ as_of: asOf, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: "2026-12-01T14:48:00Z", ...autoOver }, { state, reported_at: "2026-12-01T14:59:30Z", ...swOver }) }),
+  view: standingView({ as_of: asOf, kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: "2026-12-01T14:48:00Z", ...autoOver }, { state, reported_at: "2026-12-01T14:59:30Z", ...swOver }) }),
 });
 const FAILED: StandingRead = { ok: false, reason: "unavailable", view: READ_FAILED };
 const NO_AUTO: StandingRead = { ok: true, asOf: "2026-12-01T14:59:58Z", view: standingView({ as_of: "2026-12-01T14:59:58Z" }) };
@@ -98,6 +98,13 @@ describe("the state card", () => {
 });
 
 describe("the limits it covers", () => {
+  it("never says that no yes is in force while the kill files cannot be read", () => {
+    const unread: StandingRead = { ok: true, asOf: "2026-12-01T14:59:58Z", view: standingView({ as_of: "2026-12-01T14:59:58Z", kill: { ...KILLS_READ, root: { state: 1, unreadable: true } }, auto: autoAnswer() }) };
+    expect(limits(unread)).not.toContain("No standing yes is in force");
+    expect(limits(unread)).toContain("The api&#x27;s answer carries no limits this page can read");
+    expect(state(unread)).toContain("Not known: the kill files could not be read");
+  });
+
   it("lists the figures as the Live page lists an arming's", () => {
     const html = limits(read("on"));
     expect(html).toContain('data-testid="dollar-limits"');

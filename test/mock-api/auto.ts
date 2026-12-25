@@ -17,3 +17,6 @@ export function autoAnswer(over: Record<string, unknown> = {}, sw: Record<string
     ...over,
   };
 }
+
+/** `kill` of the same answer when every kill file could be read and none is set, key for key as the api gives it. */
+export const KILLS_READ = { root: { state: null, unreadable: false }, engines: { gap_hunter: { state: null, unreadable: false, source: "none" }, options_clone: { state: null, unreadable: false, source: "none" } } } as const;

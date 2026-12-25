@@ -28,7 +28,7 @@ import {
   withdrawNames,
   type StandingView,
 } from "@/lib/standing-switch";
-import { autoAnswer } from "../mock-api/auto";
+import { autoAnswer, KILLS_READ } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
 const CODE = "913527";
@@ -36,6 +36,7 @@ const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max
 const SINCE = "2026-12-01T14:49:00Z";
 const auto = (sw: unknown, over: Record<string, unknown> = {}) => ({
   as_of: "2026-12-01T15:00:00Z",
+  kill: KILLS_READ,
   auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: "2026-12-01T14:48:00Z", switch: sw, ...over }),
 });
 const sw = (state: unknown, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: "2026-12-01T14:59:30Z", ended_by: null, ...over });
@@ -109,7 +110,7 @@ describe("the state, as the api said it", () => {
     for (const body of [{ auto: { switch: { state: "on", since: 5, reason_code: {} }, granted: true, grant_figures: "x", figures_match: "yes" } }, { auto: { switch: { state: "suspended", reason_code: 7, since: {} } } }]) {
       expect(() => standingView(body)).not.toThrow();
     }
-    expect(standingView({ auto: { granted: true, switch: { state: "suspended", reason_code: 7, since: {} } } })).toMatchObject({ state: "suspended", reasonCode: null, since: null });
+    expect(standingView({ kill: KILLS_READ, auto: { granted: true, switch: { state: "suspended", reason_code: 7, since: {} } } })).toMatchObject({ state: "suspended", reasonCode: null, since: null });
   });
 
   it("takes figures_match as true or false, null as not checked yet, and anything else as not known", () => {
@@ -196,13 +197,13 @@ describe("the state in plain words", () => {
   const API_OFF = { granted: false, granted_at: null, grant_figures_sha256: null, grant_figures: null, figures_match: null, figures_checked_at: null, night: { ny_date: "2026-12-01", attempted: false, refused: false, armed: false, taken: false, judged: false }, outcome: "pending", switch: { state: "off", reason_code: null, since: null, reported_at: null, ended_by: null } };
 
   it("reads an answer as the api gives it: why it is off, and nothing made up when it does not say", () => {
-    const say = (ended_by: unknown) => head(standingView({ as_of: "2026-12-01T14:50:00+00:00", auto: { ...API_OFF, switch: { ...API_OFF.switch, reported_at: "2026-12-01T14:48:00+00:00", ended_by } } })).sentence;
+    const say = (ended_by: unknown) => head(standingView({ as_of: "2026-12-01T14:50:00+00:00", kill: KILLS_READ, auto: { ...API_OFF, switch: { ...API_OFF.switch, reported_at: "2026-12-01T14:48:00+00:00", ended_by } } })).sentence;
     expect(say({ action: "disarm", reason: "LATCH", ts: "2026-12-01T14:48:00+00:00" })).toBe("Off since Wed, Dec 2, 01:48 Sydney (Tue, Dec 1, 09:48 New York) because trading was disarmed: a safety latch stopped trading. It stays off until you switch it on again.");
     expect(say({ action: "kill_clear", reason: "FIXED", ts: "2026-12-01T14:48:00+00:00" })).toContain("because a kill was cleared, with the reason code FIXED.");
     // A withdrawal, a kill made on the server itself, and no yes ever given all read the same: none is told apart.
     expect(say(null)).toBe("Automatic arming is off.");
     // Where the api does not put it, it is not read.
-    expect(head(standingView({ auto: { ...API_OFF, ended_by: { action: "disarm", reason: "LATCH", ts: SINCE } } })).sentence).toBe("Automatic arming is off.");
+    expect(head(standingView({ kill: KILLS_READ, auto: { ...API_OFF, ended_by: { action: "disarm", reason: "LATCH", ts: SINCE } } })).sentence).toBe("Automatic arming is off.");
   });
 
   it("is given the api's own keys by the mock api and by these tests", () => {
@@ -605,13 +606,44 @@ describe("calls on their way", () => {
   });
 });
 
+/** `kill` as the api gives it while the kill folder cannot be read: each reading counts as a kill, and is unreadable. */
+const FOLDER_GONE = { root: { state: 1, unreadable: true }, engines: { gap_hunter: { state: 1, unreadable: true, source: "root" }, options_clone: { state: 1, unreadable: true, source: "root" } } };
+
+describe("off while the kill files cannot be read", () => {
+  // The api holds a yes for not standing while it cannot read the kill folder's time (standing_yes.py `_folder_unchanged`).
+  // It writes no row for that, so it names nothing that ended the yes, and the yes stands again once the folder is read.
+  const off = (kill: unknown, ended_by: unknown = null) => standingView({ kill, auto: autoAnswer({}, { state: "off", ended_by }) });
+  const oneEngine = { ...KILLS_READ, engines: { ...KILLS_READ.engines, options_clone: { state: 1, unreadable: true, source: "engine" } } };
+  it("is not known when no row ended the yes, whichever file it is, and says why", () => {
+    for (const kill of [FOLDER_GONE, oneEngine, { ...KILLS_READ, root: { state: 1, unreadable: true } }]) {
+      expect(off(kill), JSON.stringify(kill)).toMatchObject({ state: "not_known", why: "kill_unread", granted: null });
+      expect(switchHead(off(kill), "current")).toMatchObject({ word: "Not known", tone: "warn", unknown: true, sentence: "Not known: the kill files could not be read, so a yes you gave may still stand. Do not count on it being off." });
+      for (const age of ["current", "late", "unknown"] as const) expect(armingOf(off(kill), age)).toBe("not_known");
+    }
+  });
+  it("is not known when the answer does not show that every kill file was read", () => {
+    for (const kill of [undefined, null, "clear", [], {}, { root: KILLS_READ.root }, { engines: KILLS_READ.engines }, { ...KILLS_READ, root: { state: null } }, { ...KILLS_READ, engines: { gap_hunter: null } }, { ...KILLS_READ, engines: [] }]) expect(off(kill), JSON.stringify(kill)).toMatchObject({ state: "not_known", why: "kill_unread" });
+  });
+  it("stays off when a row ended the yes: no reading of a file brings that one back", () => {
+    for (const kill of [FOLDER_GONE, undefined]) expect(off(kill, { action: "disarm", reason: "LATCH", ts: SINCE })).toMatchObject({ state: "off", granted: false });
+    // An end that does not say what it was is no proof that there was one.
+    expect(off(FOLDER_GONE, {}).state).toBe("not_known");
+  });
+  it("stays off when the files were read, also with a kill on: never given, withdrawn, or ended by a kill on the server", () => {
+    for (const kill of [KILLS_READ, { ...KILLS_READ, root: { state: 3, unreadable: false } }]) expect(off(kill)).toMatchObject({ state: "off", why: null, granted: false });
+  });
+  it("leaves every other state as the api says it", () => {
+    for (const [state, want] of [["on", "on"], ["suspended", "suspended"], ["not_known", "not_known"]] as const) expect(standingView({ kill: FOLDER_GONE, auto: autoAnswer({ granted: true }, { state }) })).toMatchObject({ state: want, granted: true });
+  });
+});
+
 describe("an answer that disagrees with itself", () => {
   it("off, with the yes said to be in force, is not known: it is never trusted as off", () => {
-    expect(standingView({ auto: autoAnswer({ granted: true }, { state: "off" }) })).toMatchObject({ state: "not_known", why: "disagrees" });
-    expect(standingView({ auto: autoAnswer({ granted: false }, { state: "off" }) }).state).toBe("off");
+    expect(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true }, { state: "off" }) })).toMatchObject({ state: "not_known", why: "disagrees" });
+    expect(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: false }, { state: "off" }) }).state).toBe("off");
   });
   it("off is off only with the api's own word that no yes stands: that word missing, or malformed, is not known", () => {
-    for (const granted of [null, undefined, "false", 0, "true"]) expect(standingView({ auto: autoAnswer({ granted }, { state: "off" }) }), String(granted)).toMatchObject({ state: "not_known", why: "not_said" });
+    for (const granted of [null, undefined, "false", 0, "true"]) expect(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted }, { state: "off" }) }), String(granted)).toMatchObject({ state: "not_known", why: "not_said" });
   });
 });
 
@@ -622,26 +654,26 @@ describe("no words of the state say or imply off, unless the api says that no ye
     let seen = 0;
     for (const state of ["on", "off", "suspended", "not_known", "ON", null])
       for (const granted of [true, false, null, undefined])
-        for (const reason_code of [null, "LATCH", "not a code"]) {
-          const v = standingView({ auto: autoAnswer({ granted }, { state, reason_code }) });
+        for (const [reason_code, kill] of [[null, KILLS_READ], ["LATCH", KILLS_READ], ["not a code", KILLS_READ], [null, FOLDER_GONE], ["LATCH", undefined]] as const) {
+          const v = standingView({ kill, auto: autoAnswer({ granted }, { state, reason_code }) });
           for (const words of told(v)) {
             seen += 1;
-            if (state === "off" && granted === false) expect(words).toMatch(/^Off/);
+            if (state === "off" && granted === false && kill === KILLS_READ) expect(words).toMatch(/^Off/);
             else expect(words.replace("Do not count on it being off.", "").replace("To be sure it does not, switch it off here.", ""), words).not.toMatch(/\boff\b/i);
           }
         }
-    expect(seen).toBe(6 * 4 * 3 * 3);
+    expect(seen).toBe(6 * 4 * 5 * 3);
     for (const v of [standingView({}), standingView(null), READ_FAILED]) for (const words of told(v)) expect(words).toMatch(/Do not count on it being off\.$/);
   });
   it("a missing report beside a yes in force says that the desk may still arm itself, and only then that the yes stands", () => {
-    const of = (granted: unknown) => switchHead(standingView({ auto: autoAnswer({ granted }, { state: "not_known" }) }), "current").sentence;
+    const of = (granted: unknown) => switchHead(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted }, { state: "not_known" }) }), "current").sentence;
     expect(of(true)).toBe("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
     for (const granted of [false, null]) expect(of(granted)).toBe("Not known: the order service has not reported. Do not count on it being off.");
   });
 });
 
 describe("a yes given for other limits than the server holds now", () => {
-  const differs = (state: string) => standingView({ auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
+  const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
   it("says that it does not count, and neither on nor off on the badge, at any age and with the report missing too", () => {
     expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. Give it again. Until then do not count on it being off.");
     for (const state of ["on", "not_known"])
@@ -659,7 +691,7 @@ describe("a yes given for other limits than the server holds now", () => {
 });
 
 describe("one reading of the state for both pages", () => {
-  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ auto: autoAnswer({ granted: true, ...over }, { state }) }), age);
+  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, ...over }, { state }) }), age);
   it("names what each answer comes to", () => {
     expect(of("on")).toBe("on");
     expect(of("on", { figures_match: false })).toBe("limits_differ");
@@ -676,7 +708,7 @@ describe("one reading of the state for both pages", () => {
       for (const [state, over] of [["on", {}], ["off", { granted: false }], ["suspended", {}], ["not_known", {}]] as const) expect(of(state, over, age)).toBe("late");
       expect(of("off", {}, age)).toBe("not_known");
     }
-    const off = standingView({ auto: autoAnswer({ granted: false }, { state: "off" }) });
+    const off = standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: false }, { state: "off" }) });
     expect(switchHead(off, "late").sentence).toBe("When last read: automatic arming is off.");
     expect(switchHead(off, "unknown").sentence).toBe("By an answer of no known age: automatic arming is off.");
   });

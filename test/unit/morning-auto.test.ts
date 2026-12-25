@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { autoOf } from "@/lib/morning-auto";
 import { READ_FAILED, standingView, switchHead, type StandingRead } from "@/lib/standing-switch";
-import { autoAnswer } from "../mock-api/auto";
+import { autoAnswer, KILLS_READ } from "../mock-api/auto";
 
 const apiGet = vi.fn();
 vi.mock("@/lib/api", () => ({ apiGet: (path: string) => apiGet(path) }));
@@ -10,7 +10,7 @@ const { readStanding } = await import("@/lib/standing-read");
 // What the morning page takes from the state of automatic arming: the Switch page's own reading of it, and no other.
 const NOW = Date.parse("2027-02-10T07:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
-const read = (auto: unknown, asOf: string | null = iso(NOW - 2_000)): StandingRead => ({ ok: true, view: standingView(auto === undefined ? {} : { auto }), asOf });
+const read = (auto: unknown, asOf: string | null = iso(NOW - 2_000)): StandingRead => ({ ok: true, view: standingView(auto === undefined ? {} : { kill: KILLS_READ, auto }), asOf });
 const GRANTED = { granted: true, granted_at: iso(NOW - 3_600_000), figures_match: true, figures_checked_at: iso(NOW - 60_000) };
 const on = autoAnswer(GRANTED, { state: "on" });
 
