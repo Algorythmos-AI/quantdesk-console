@@ -5,7 +5,10 @@ import { checkReading } from "./health";
 import { reportedNight, sessionOf, type CalendarDay, type Fact, type MorningInput, type Night, type Stop } from "./morning";
 import { nyDate, nyDayBefore, nyInstant } from "./ny";
 import { readAudit, readCalendar, readCalendarAhead, readControlState, readHealth, readSnapshot, readTrades } from "./reads";
+import { autoOf } from "./morning-auto";
 import { controlFreshness, protectionOf } from "./safety";
+import { readStanding } from "./standing-read";
+import type { StandingRead } from "./standing-switch";
 import { stampNow } from "./stamp";
 import type { AuditRow, Calendar, ControlState, Counted, HealthView, SnapshotRow, TradesView } from "./types";
 
@@ -43,6 +46,8 @@ export interface MorningReads {
   calendarAhead: ApiResult<Calendar>;
   /** The days before today. */
   calendarBack: ApiResult<Calendar>;
+  /** Automatic arming, as the Switch page reads it. */
+  standing: StandingRead;
 }
 
 /** The calendar's rows from both reads, each day once. */
@@ -357,22 +362,24 @@ export function morningInput(r: MorningReads): MorningInput {
     pageKnownLost: pageLostOf(r),
     oneContractTest: "not_visible",
     backupDay: null,
+    auto: autoOf(r.standing, r.atMs).state,
   };
 }
 
 /** The reads of one draw. A read that fails is kept as it failed: the page says so in its place and still draws. */
 export async function readMorning(): Promise<MorningReads> {
   const startedAt = stampNow();
-  const [control, audit, health, trades, calendarAhead, calendarBack] = await Promise.all([
+  const [control, audit, health, trades, calendarAhead, calendarBack, standing] = await Promise.all([
     readControlState(),
     readAudit(AUDIT_ROWS),
     readHealth(),
     readTrades(TRADES_DAYS_BACK),
     readCalendarAhead(),
     readCalendar(nyDayBefore(startedAt, CALENDAR_BACK_DAYS), nyDayBefore(startedAt, 1)),
+    readStanding(),
   ]);
   const engines = control.ok ? Object.keys(control.data.kill.engines).sort() : [...KNOWN_ENGINES];
   const answers = await Promise.all(engines.map((e) => readSnapshot(e)));
   // "As at" is when the reads were done, as the desk's own loader takes it: the ages are judged against this moment.
-  return { atMs: Date.now(), control, audit, engines, snapshots: Object.fromEntries(engines.map((e, i) => [e, answers[i]!])), health, trades, calendarAhead, calendarBack };
+  return { atMs: Date.now(), control, audit, engines, snapshots: Object.fromEntries(engines.map((e, i) => [e, answers[i]!])), health, trades, calendarAhead, calendarBack, standing };
 }

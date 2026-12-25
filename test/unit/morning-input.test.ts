@@ -3,8 +3,10 @@ import type { ApiResult } from "@/lib/api";
 import { morningView } from "@/lib/morning";
 import { AUDIT_ROWS, morningInput, type MorningReads } from "@/lib/morning-input";
 import { parseAudit, parseControlState, parseHealth, parseSnapshots, parseTrades } from "@/lib/reads";
+import { standingView } from "@/lib/standing-switch";
 import type { Calendar, ControlState, Counted, HealthView, SnapshotRow, TradesView } from "@/lib/types";
 import { ACCOUNT, buildFixtures, ENGINES, iso } from "../fixtures/data";
+import { autoAnswer } from "../mock-api/auto";
 
 // What the morning page takes from the reads the api serves today, on an invented week: Mon 8 to Fri 12 February are
 // sessions, the weekend is closed and Mon the 15th is a holiday here. New York in winter (UTC-5).
@@ -66,6 +68,7 @@ function reads(nowMs: number = AFTER_CLOSE, over: Partial<MorningReads> = {}): M
     trades: ok(trades),
     calendarAhead: calendar(DAYS.filter((d) => d.date >= today)),
     calendarBack: calendar(DAYS.filter((d) => d.date < today)),
+    standing: { ok: true, view: standingView({}), asOf: iso(nowMs), notServed: true },
     ...over,
   };
 }
@@ -205,6 +208,11 @@ describe("stops, kills and latches", () => {
   it("the owner's disarm is the owner's stop only when the audit list shows an arming before it", () => {
     const armedFirst = audit([auditRow(1, at("2027-02-09T09:00:00-05:00"), "arm"), auditRow(2, AFTER_CLOSE - 60_000, "disarm")]);
     expect(morningInput(reads(AFTER_CLOSE, { control: disarmedBy("OWNER"), audit: armedFirst })).stops).toEqual({ read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] });
+    // A standing yes given after the disarm writes no arm row: the disarm still reads as standing, and the desk can arm itself.
+    const standing: MorningReads["standing"] = { ok: true, asOf: iso(AFTER_CLOSE), view: standingView({ auto: autoAnswer({ granted: true, granted_at: iso(AFTER_CLOSE) }, { state: "on" }) }) };
+    const said = morningView(morningInput(reads(AFTER_CLOSE, { control: disarmedBy("OWNER"), audit: armedFirst, standing }))).verdict.sentence;
+    expect(said).toMatch(/^You switched trading off\. You have given a new yes since\. Automatic arming is on, so the desk can arm itself\. This page could not see/);
+    expect(said).not.toMatch(/still off|no trade/);
   });
   it("an owner disarm with no arming before it may be the row a journal opens with: not counted, and not known", () => {
     for (const a of [audit([]), FAILED]) {

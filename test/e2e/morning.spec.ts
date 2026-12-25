@@ -1,6 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { autoAnswer } from "../mock-api/auto";
 import { expect, scan, test } from "./fixtures";
+
+const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 
 // The morning page, drawn by the real console against the mock api. The mock desk lives on the real clock, so which
 // night is reported changes with the hour and the day the tests run: what is asserted here holds at any hour. The
@@ -142,5 +145,23 @@ test("each link under Look closer leads to its page", async ({ page }) => {
     await page.goto("/morning");
     await page.getByTestId("morning-closer").getByRole("link", { name: new RegExp(`^${name}`) }).click();
     await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : `${path}$`}`));
+  }
+});
+
+test("automatic arming is said in the Switch page's own word, and leads there", async ({ page, request }) => {
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const given = { granted: true, granted_at: at, figures_match: true, figures_checked_at: new Date().toISOString() };
+  for (const [auto, word] of [
+    [autoAnswer(given, { state: "on", reported_at: at }), "On"],
+    [autoAnswer(), "Off"],
+    [autoAnswer(given, { state: "not_known" }), "Not known"],
+  ] as const) {
+    await request.post(`${API}/__auto`, { data: { auto } });
+    await page.goto("/morning");
+    await expect(page.getByTestId("morning-auto")).toHaveText(new RegExp(`Automatic arming:\\s*${word}\\s*Open Switch`));
+    await scan(page);
+    await page.getByTestId("morning-auto").getByRole("link").click();
+    await expect(page).toHaveURL(/\/switch$/);
+    await expect(page.getByTestId("switch-state")).toContainText(word);
   }
 });

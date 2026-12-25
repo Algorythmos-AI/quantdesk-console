@@ -8,6 +8,7 @@ import { PageTitle, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { morningView, nightWords, tonightOf, type Chip, type MorningLine, type Tonight, type VerdictKind } from "@/lib/morning";
+import { autoOf } from "@/lib/morning-auto";
 import { calendarDays, morningInput, readMorning, type MorningReads } from "@/lib/morning-input";
 import { nyStamp } from "@/lib/ny";
 import { label } from "@/lib/safety";
@@ -92,6 +93,7 @@ function Night({ r }: { r: MorningReads }) {
   const tonight = tonightOf(calendarDays(r), r.atMs);
   const asAt = new Date(r.atMs).toISOString();
   const look = LOOK[view.verdict.kind];
+  const auto = autoOf(r.standing, r.atMs).chip;
   const calendarFailed = !r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null;
   return (
     <div className="space-y-4">
@@ -171,7 +173,14 @@ function Night({ r }: { r: MorningReads }) {
           {calendarFailed ? <ReadFailed what="Session calendar" r={calendarFailed} /> : null}
           <p data-testid="morning-auto" className="flex flex-wrap items-center gap-2">
             <span>Automatic arming:</span>
-            <Badge tone="neutral" unknown>not visible here</Badge>
+            {auto === null ? (
+              <Badge tone="neutral" unknown>not visible here</Badge>
+            ) : (
+              <>
+                <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
+                <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
+              </>
+            )}
           </p>
         </div>
       </Card>

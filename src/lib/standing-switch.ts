@@ -62,7 +62,7 @@ export interface StandingView {
 }
 
 /** What the page's read of the control state came to. A failed read still has a view: not known. */
-export type StandingRead = { ok: true; view: StandingView; asOf: string | null } | { ok: false; reason: string; view: StandingView };
+export type StandingRead = { ok: true; view: StandingView; asOf: string | null; /** The answer has no `auto` at all: this api does not have automatic arming. */ notServed?: true } | { ok: false; reason: string; view: StandingView };
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
