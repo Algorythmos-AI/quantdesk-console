@@ -68,7 +68,7 @@ function reads(nowMs: number = AFTER_CLOSE, over: Partial<MorningReads> = {}): M
     trades: ok(trades),
     calendarAhead: calendar(DAYS.filter((d) => d.date >= today)),
     calendarBack: calendar(DAYS.filter((d) => d.date < today)),
-    standing: { ok: true, view: standingView({}), asOf: iso(nowMs), notServed: true },
+    standing: { ok: true, view: standingView({}), asOf: iso(nowMs) },
     ...over,
   };
 }
@@ -211,7 +211,7 @@ describe("stops, kills and latches", () => {
     // A standing yes given after the disarm writes no arm row: the disarm still reads as standing, and the desk can arm itself.
     const standing: MorningReads["standing"] = { ok: true, asOf: iso(AFTER_CLOSE), view: standingView({ auto: autoAnswer({ granted: true, granted_at: iso(AFTER_CLOSE) }, { state: "on" }) }) };
     const said = morningView(morningInput(reads(AFTER_CLOSE, { control: disarmedBy("OWNER"), audit: armedFirst, standing }))).verdict.sentence;
-    expect(said).toMatch(/^You switched trading off\. You have given a new yes since\. Automatic arming is on, so the desk may arm itself\. This page could not see/);
+    expect(said).toMatch(/^You switched trading off, and you have given a new yes since\. Automatic arming is on, so the desk may arm itself\. This page could not see/);
     expect(said).not.toMatch(/still off|no trade/);
   });
   it("an owner disarm with no arming before it may be the row a journal opens with: not counted, and not known", () => {

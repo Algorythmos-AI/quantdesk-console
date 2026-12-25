@@ -16,8 +16,7 @@ export const readStanding = cache(async (): Promise<StandingRead> => {
     if (!r.ok) return { ok: false, reason: r.reason, view: READ_FAILED };
     if (findDenied(r.data).length > 0) return { ok: false, reason: "invalid", view: READ_FAILED };
     const asOf = typeof r.data === "object" && r.data !== null && typeof (r.data as { as_of?: unknown }).as_of === "string" ? (r.data as { as_of: string }).as_of : null;
-    const notServed = typeof r.data === "object" && r.data !== null && !Array.isArray(r.data) && !("auto" in r.data);
-    return { ok: true, view: standingView(r.data), asOf, ...(notServed ? { notServed } : {}) };
+    return { ok: true, view: standingView(r.data), asOf };
   } catch {
     return { ok: false, reason: "unavailable", view: READ_FAILED };
   }

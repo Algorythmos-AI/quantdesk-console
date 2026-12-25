@@ -274,6 +274,11 @@ export function StandingSwitch({ accounts, known = accounts, engines, envs, list
     setNamed("");
     setForm(afterAttempt);
   };
+  /** Back to the limits: a code typed for the ones just reviewed is not kept for others. */
+  const back = () => {
+    setReview(false);
+    setForm((f) => ({ ...f, code: "" }));
+  };
   const close = () => {
     dialog.current?.close();
     closed();
@@ -292,7 +297,7 @@ export function StandingSwitch({ accounts, known = accounts, engines, envs, list
     if (pending !== GRANT || !mayGive) return;
     if (problems.length > 0) {
       setTried(true);
-      setReview(false);
+      back();
       return;
     }
     if (!review) return setReview(true);
@@ -348,7 +353,7 @@ export function StandingSwitch({ accounts, known = accounts, engines, envs, list
             ) : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
-              {pending === GRANT && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
+              {pending === GRANT && review ? <Button type="button" variant="outline" onClick={back}>Back</Button> : null}
               {pending === REVOKE ? (
                 <Button type="submit" variant="danger" disabled={held}>Withdraw it</Button>
               ) : (
@@ -368,11 +373,10 @@ const offeredOrUnpicked = (account: string, env: EnvGate): boolean => account ==
 // ---- on the page -----------------------------------------------------------------------------------------------------
 
 const NONE: readonly string[] = [];
-/** The accounts this browser last knew. Kept outside any component: a later read that failed does not take them away. */
+/** The accounts the control state listed when this browser last read it. Kept outside any component: a later read that failed does not take them away. */
 let known: readonly string[] = NONE;
 function knownNow(): readonly string[] {
-  const { accounts, envs } = controlListsNow().lists;
-  const next = withdrawNames(accounts, known, envs);
+  const next = withdrawNames(controlListsNow().lists.accounts, known);
   if (next.length !== known.length || next.some((a, i) => a !== known[i])) known = next;
   return known;
 }

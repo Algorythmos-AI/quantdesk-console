@@ -23,7 +23,7 @@ test("on a 390 px phone: one heading, the night named, the verdict as an icon an
   await expect(page.locator("h1")).toHaveText("Last night");
   await expect(page.getByTestId("morning-night")).toBeVisible();
   // The word and the icon together, never colour alone.
-  await expect(page.getByTestId("verdict-word")).toHaveText(/^(Problem|Not known|Closed|Off by you)$/);
+  await expect(page.getByTestId("verdict-word")).toHaveText(/^(Problem|Not known|Closed|Off by you|Stopped by you)$/);
   await expect(verdict(page).locator("svg").first()).toBeVisible();
   await expect(page.getByTestId("morning-as-at")).toContainText(/As at \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York/);
   // The reader's own clock is added in the browser, beside New York's.
@@ -124,7 +124,7 @@ test("the page only reads: no button, form or field of its own, and automatic ar
   await page.goto("/morning");
   await expect(verdict(page)).toBeVisible();
   await expect(page.locator("main").locator("button, form, input, select, textarea, [role='switch'], [role='checkbox']")).toHaveCount(0);
-  await expect(page.getByTestId("morning-auto")).toHaveText(/Automatic arming:\s*not visible here/);
+  await expect(page.getByTestId("morning-auto")).toHaveText(/Automatic arming:\s*Not known\s*Open Switch/);
   // No amount of money anywhere on it: trades are a count and a word.
   await expect(page.locator("main")).not.toContainText(/\$|USD/);
 });
@@ -153,15 +153,33 @@ test("automatic arming is said in the Switch page's own word, and leads there", 
   const given = { granted: true, granted_at: at, figures_match: true, figures_checked_at: new Date().toISOString() };
   for (const [auto, word] of [
     [autoAnswer(given, { state: "on", reported_at: at }), "On"],
+    [autoAnswer({ ...given, figures_match: false }, { state: "on", reported_at: at }), "Limits differ"],
     [autoAnswer(), "Off"],
     [autoAnswer(given, { state: "not_known" }), "Not known"],
   ] as const) {
     await request.post(`${API}/__auto`, { data: { auto } });
     await page.goto("/morning");
     await expect(page.getByTestId("morning-auto")).toHaveText(new RegExp(`Automatic arming:\\s*${word}\\s*Open Switch`));
-    await scan(page);
+    expect(await scan(page)).toEqual([]);
     await page.getByTestId("morning-auto").getByRole("link").click();
     await expect(page).toHaveURL(/\/switch$/);
     await expect(page.getByTestId("switch-state")).toContainText(word);
+  }
+});
+
+test("at twice the text size on a 375 px phone, nothing of Morning or of Switch runs past the screen", async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const at = new Date(Date.now() - 60_000).toISOString();
+  await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: at, figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });
+  for (const path of ["/morning", "/switch"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toContainText("Automatic arming");
+    if (path === "/morning") await expect(page.getByTestId("local-time").first()).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const past = await page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      return [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > width + 1).map((e) => `${e.closest("[data-testid]")?.getAttribute("data-testid")}: ${(e.textContent ?? "").slice(0, 40)}`);
+    });
+    expect(past, path).toEqual([]);
   }
 });

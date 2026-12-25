@@ -1,5 +1,6 @@
 import { nyDate, nyStamp } from "./ny";
 import { label, type Tone } from "./safety";
+import { LIMITS_DIFFER_WORDS, type Arming } from "./standing-switch";
 import type { Calendar } from "./types";
 
 // The morning page: one verdict on the night that has just ended, for a reader who was away from the desk.
@@ -117,9 +118,6 @@ export type Stop =
   /** `engine`: the one engine the switch stops, or null for the switch that stops the whole desk. */
   | { what: "kill"; by: "owner" | "system"; engine: string | null; standing: boolean };
 
-/** Automatic arming now, as the api says it. "not_served": this api does not have it. */
-export type AutoArming = "not_served" | "on" | "off" | "suspended" | "not_known";
-
 /** The end-of-day check of the books against the broker, as recorded for one session. */
 export type Books = { state: "not_visible" } | { state: "not_known" } | { state: "read"; day: string; result: string; mismatches: number | null; orphans: number | null };
 
@@ -157,8 +155,8 @@ export interface MorningInput {
   oneContractTest: "passed" | "not_yet" | "failed" | "not_known" | "not_visible";
   /** The last backup's day, printed for the reader when there is one. No rule looks at it. */
   backupDay: string | null;
-  /** No verdict looks at it: it only decides what may be said of a stop, for a new yes lets the desk arm itself after one. */
-  auto: AutoArming;
+  /** Automatic arming now. A yes in force makes the owner's earlier disarm a thing of the past; and it may itself ask something of him. */
+  auto: Arming;
 }
 
 export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "green";
@@ -257,13 +255,22 @@ function forNight(r: Recorded, night: Night): Fact {
 }
 
 /** What is said of automatic arming beside a stop of the owner's: lifting a stop does not switch it on, a new yes does. */
-const AUTO_NOTE: Record<AutoArming, string> = {
-  not_served: "",
+const AUTO_NOTE: Record<Arming, string> = {
   on: " Automatic arming is on, so the desk may arm itself.",
   off: " Automatic arming is off: it takes a new yes on the Switch page.",
   suspended: " Automatic arming is suspended: the Switch page says why.",
+  limits_differ: ` ${LIMITS_DIFFER_WORDS}`,
+  unreported: " Your yes stands, but the order service has not reported: the desk may still arm itself.",
   not_known: " This page could not read whether automatic arming is on: do not count on it being off.",
+  late: " The last answer on automatic arming is late, or of no known age: do not count on it being off.",
 };
+/** What automatic arming itself asks of the owner, on any night. */
+const AUTO_TODO: Partial<Record<Arming, string>> = {
+  suspended: "Automatic arming is suspended. Open Switch to see why, and once the cause is fixed give a new yes there.",
+  limits_differ: "Your yes was given for other limits than the server holds now. Give a new yes on the Switch page.",
+};
+/** The api ends a yes at any disarm and any kill: one that is in force was given after every such stop. */
+const YES_IN_FORCE: readonly Arming[] = ["on", "limits_differ", "suspended", "unreported"];
 
 /** Whether it armed: no record is no; a record is a yes only once execution took it up, and otherwise says as much as that does. */
 function armedFact(input: MorningInput): { fact: Fact; record: Fact } {
@@ -336,7 +343,7 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
   for (const headline of new Set(input.latches.map(latchHeadline))) out.push({ headline, todo: "Open Today to see the latch and what it holds off." });
-  const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : input.auto === "not_served" ? `, and it is still off since ${nyStamp(s.since)}` : ` on ${nyStamp(s.since)}, and nothing has armed it since`}`] : [])));
+  const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : ` on ${nyStamp(s.since)}, and nothing has armed it since`}`] : [])));
   for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: "Open Today and find out why the desk switched trading off." });
   if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: "Open Today and look at the kill switches." });
   if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
@@ -412,34 +419,34 @@ export function morningView(input: MorningInput): MorningView {
   const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
   const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: look at it before the next session." : null;
   const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
-  const extras = [bare, ordersLeft, testFailed].filter((x): x is string => x !== null);
+  const extras = [bare, ordersLeft, testFailed, AUTO_TODO[input.auto] ?? null].filter((x): x is string => x !== null);
 
   let verdict: MorningView["verdict"];
   let needsYou: string[];
   let needsNote = "Nothing seen here needs you.";
-  // Those still in force are the ones to tell of; one that has ended only when none is.
-  const inForce = ownStops.filter((s) => s.standing);
+  // Those still in force are the ones to tell of; one that is over only when none is. A disarm is over too once a
+  // newer yes is in force; a kill is not, for it blocks an automatic arming as well.
+  const renewed = YES_IN_FORCE.includes(input.auto);
+  const inForce = ownStops.filter((s) => s.standing && !(s.what === "disarm" && renewed));
   const told = inForce.length > 0 ? inForce : ownStops;
   const killed = told.length > 0 && told.every((s) => s.what === "kill");
   const names = (stops: typeof ownStops): string[] => [...new Set(stops.flatMap((s) => (s.engine === null ? [] : [label(s.engine)])))];
   // One engine's switch is that engine's alone: the desk is off only by the root switch or a disarm.
   const ownWords = !killed ? "You switched trading off" : told.some((s) => s.engine === null) ? "You set a kill switch" : `You set the kill switch of ${list(names(told))}`;
-  // A kill in force blocks an automatic arming too. A disarm does not: a yes given after it lets the desk arm itself.
   const rootKill = inForce.some((s) => s.what === "kill" && s.engine === null);
-  const byDisarmAlone = inForce.some((s) => s.what === "disarm") && !rootKill;
-  const rearmable = byDisarmAlone && (input.auto === "on" || input.auto === "not_known");
-  const autoNote = ownStops.length === 0 || (input.auto === "on" && !rearmable && inForce.length > 0) ? "" : AUTO_NOTE[input.auto];
-  const ownNow = `${inForce.length === 0 || rearmable ? "" : killed ? ", and it is still on" : ", and it is still off"}.${rearmable && input.auto === "on" ? " You have given a new yes since." : ""}${autoNote}`;
-  const stopNow = rearmable
-    ? input.auto === "on"
-      ? "You have given a new yes since."
-      : "Your stop is on record."
-    : inForce.length === 0
-      ? "Your stop is no longer on."
-      : inForce.some((s) => s.engine === null)
-        ? "Your stop is still on: the desk opens no trade until you lift it."
-        : `Your stop is still on: ${list(names(inForce))} ${names(inForce).length === 1 ? "opens" : "open"} no trade until you lift it. An engine's switch stops that engine only.`;
-  const lifted = `${stopNow}${autoNote}`;
+  // Whether a disarm still holds is not known when automatic arming could not be read: a newer yes would have ended it.
+  const mayBeOver = inForce.some((s) => s.what === "disarm") && !rootKill && (input.auto === "not_known" || input.auto === "late");
+  const autoNote = ownStops.length === 0 || (inForce.length > 0 && renewed && input.auto !== "suspended") ? "" : AUTO_NOTE[input.auto];
+  // A stop that is over: what it was and what became of it, beside the verdict the night has without it.
+  const over = ownStops.length === 0 || inForce.length > 0 ? "" : `${ownWords}, and ${ownStops.some((s) => s.standing) ? "you have given a new yes since" : "that stop is no longer on"}.${autoNote}`;
+  const after = over === "" ? "" : ` ${over}`;
+  const ownNow = over !== "" ? over : `${ownWords}${mayBeOver ? "" : killed ? ", and it is still on" : ", and it is still off"}.${autoNote}`;
+  const stopNow = mayBeOver
+    ? "Your stop is on record."
+    : inForce.some((s) => s.engine === null)
+      ? "Your stop is still on: the desk opens no trade until you lift it."
+      : `Your stop is still on: ${list(names(inForce))} ${names(inForce).length === 1 ? "opens" : "open"} no trade until you lift it. An engine's switch stops that engine only.`;
+  const ownStop = `${stopNow}${autoNote}`;
   // On a closed day: the last session, and what is known and not known of it, whichever verdict that day has.
   const unseen = unseenOf(facts);
   const lastOne =
@@ -454,27 +461,27 @@ export function morningView(input: MorningInput): MorningView {
     verdict = { kind: "red", word: "Problem", headline: faults[0]!.headline, sentence: rest.length > 0 ? `Also: ${rest.join("; ")}.` : "This is a fault. What to do is under Needs you." };
     needsYou = [...new Set(faults.map((f) => f.todo))];
   } else if (missing.length > 0) {
-    verdict = { kind: "not_known", word: "Not known", headline: "Do not assume it worked", sentence: `${ownStops.length > 0 ? `${ownWords}${ownNow} ` : ""}${arming.record === "no" ? "No arming is on record for the session. " : ""}This page could not see ${list(missing.map((m) => m.what))}.` };
+    verdict = { kind: "not_known", word: "Not known", headline: "Do not assume it worked", sentence: `${ownStops.length > 0 ? `${ownNow} ` : ""}${arming.record === "no" ? "No arming is on record for the session. " : ""}This page could not see ${list(missing.map((m) => m.what))}.` };
     // What this console cannot show at all is said once, above: there is nothing the reader can press for it.
     needsYou = missing.flatMap((m) => (m.visible ? [m.todo ?? `This page could not read ${m.what}.`] : []));
     needsNote = "Nothing you can do on this page. It cannot check the whole night yet, so do not count the night as checked.";
-  } else if (ownStops.length > 0) {
-    verdict = { kind: "owner_off", word: rearmable ? "Stopped by you" : "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${lifted}${lastOne === "" ? "" : ` The market was closed. ${lastOne}`}` };
+  } else if (inForce.length > 0) {
+    verdict = { kind: "owner_off", word: mayBeOver ? "Stopped by you" : "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${ownStop}${lastOne === "" ? "" : ` The market was closed. ${lastOne}`}` };
     needsYou = [];
   } else if (night.kind === "closed") {
-    verdict = { kind: "closed", word: "Closed", headline: "No session: the market was closed", sentence: lastOne };
+    verdict = { kind: "closed", word: "Closed", headline: "No session: the market was closed", sentence: `${lastOne}${after}` };
     needsYou = [];
   } else if (armed === "no" || bot === "no" || closed.fact === "no") {
     const why = [armed === "no" ? "It did not arm" : null, bot === "no" ? "The bot did not run to its finish" : null, closed.fact === "no" ? "Orders are still working after the close" : null].filter((x): x is string => x !== null);
     const rest = why.slice(1).map(lowerFirst);
-    verdict = { kind: "amber", word: "Check", headline: why[0]!, sentence: `No position is open and the books match the broker.${rest.length > 0 ? ` Also: ${rest.join("; ")}.` : ""}` };
+    verdict = { kind: "amber", word: "Check", headline: why[0]!, sentence: `No position is open and the books match the broker.${rest.length > 0 ? ` Also: ${rest.join("; ")}.` : ""}${after}` };
     needsYou = [
-      ...(armed === "no" ? [input.whyNotArmed ? `It did not arm. ${input.whyNotArmed}` : "Find out why it did not arm: this console does not show the reason yet."] : []),
+      ...(armed === "no" ? [input.whyNotArmed ? `It did not arm. ${input.whyNotArmed}` : `Find out why it did not arm${over === "" ? "" : ", unless your own stop is the reason"}: this console does not show the reason yet.`] : []),
       ...(bot === "no" ? ["Find out why the bot stopped before its finish: this console does not show the reason yet."] : []),
     ];
   } else {
     const closedTrades = count(input.trades.count) ?? 0;
-    verdict = { kind: "green", word: "Worked", headline: "Worked as planned", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.` };
+    verdict = { kind: "green", word: "Worked", headline: "Worked as planned", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}` };
     needsYou = [];
   }
   // A fault's own steps come first; an order left working and a failed one-contract test are said under any verdict.

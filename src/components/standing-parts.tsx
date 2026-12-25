@@ -37,16 +37,12 @@ export function SwitchStateCard({ read, now }: { read: StandingRead; now: Date }
       {!read.ok ? <p className="text-warn mt-1 text-sm">{failureWords(read)}</p> : null}
       {v.state !== "not_known" && age !== "current" ? (
         <p className="text-warn mt-1 text-sm" data-testid="switch-late">
-          {age === "late" ? "The answer this comes from is late: it may no longer hold." : "The answer this comes from carries no usable time, so it is not known how old it is."}
+          {age === "late" ? "The answer this comes from is late: it may no longer hold. Do not count on it being off." : "The answer this comes from carries no usable time, so it is not known how old it is. Do not count on it being off."}
         </p>
       ) : null}
-      {v.state === "on" && v.figuresMatch !== true ? (
+      {v.state === "on" && v.figuresMatch === null ? (
         <p className="text-warn mt-1 text-sm">
-          {v.figuresMatch === false
-            ? "The limits it was given for are not the ones the server holds now: see below."
-            : v.notChecked
-              ? "The server has not checked its limits yet: see below."
-              : "Whether its limits are the ones the server holds now is not known: see below."}
+          {v.notChecked ? "The server has not checked its limits yet: see below." : "Whether its limits are the ones the server holds now is not known: see below."}
         </p>
       ) : null}
       {given !== null || reported !== null ? (

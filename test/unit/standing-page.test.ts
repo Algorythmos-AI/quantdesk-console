@@ -7,7 +7,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 import { GiveForm, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
 import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
-import { EMPTY_GRANT, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
+import { EMPTY_GRANT, grantBody, grantFigures, grantProblems, LIMITS_DIFFER_WORDS, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
 import { autoAnswer } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
@@ -36,6 +36,16 @@ const controls = (over: Partial<Parameters<typeof StandingSwitch>[0]> = {}) => r
 const badge = (html: string) => /<span data-slot="badge" data-tone="([a-z]+)"[^>]*>(<svg[^>]*>.*?<\/svg>)([^<]*)<\/span>/.exec(html);
 
 describe("the state card", () => {
+  it("a yes for other limits: the words once, and no word on the card that it is on", () => {
+    const html = state(read("on", { figures_match: false }));
+    expect(html).toContain(LIMITS_DIFFER_WORDS);
+    expect(html).toContain("Limits differ");
+    expect(html).not.toMatch(/arming is on|>On[,<]|see below/);
+  });
+  it("an old answer: what it said, and that it is not to be counted on being off", () => {
+    for (const asOf of ["2026-12-01T14:58:00Z", "not a time"]) for (const r of [read("on", {}, {}, asOf), read("off", { granted: false }, {}, asOf)]) expect(state(r)).toContain("Do not count on it being off.");
+  });
+
   it("says each state in words, with an icon and a word beside any colour", () => {
     expect(state(read("on"))).toContain("Automatic arming is on.");
     expect(state(EVERY[1]![1])).toContain("Automatic arming is off.");
@@ -255,5 +265,36 @@ describe("the form to give it", () => {
     }
     expect(form({ review: false })).not.toContain('data-testid="give-env-blocked"');
     expect(form({ review: false })).toContain("Environment of paper-main");
+  });
+});
+
+describe("what the review shows and what is sent", () => {
+  const engines = ["gap_hunter", "options_clone"];
+  const env = { env: "paper", late: false, armable: true } as unknown as Parameters<typeof GiveForm>[0]["env"];
+  const form = (over: Partial<typeof EMPTY_GRANT> = {}) => ({ ...EMPTY_GRANT, account: "paper-main", budgets: { gap_hunter: "30", options_clone: "70" }, trade: "5", day: "15", week: "40", positions: "2", gross: "90", ...over });
+  const shown = (f: typeof EMPTY_GRANT) => {
+    const html = renderToStaticMarkup(h(GiveForm, { form: f, review: true, accounts: ["paper-main"], engines, env, refusal: null, onChange: () => undefined, onBudget: () => undefined })).replace(/<!-- -->/g, "");
+    const of = (name: string) => new RegExp(`<li>${name}: (?:US\\$)?([^<]*)</li>`).exec(html)?.[1];
+    return { budgets: [{ engine: "gap_hunter", usd: of("Budget, gap hunter") }, { engine: "options_clone", usd: of("Budget, options clone") }], per_trade_max_loss_usd: of("Most lost on one trade"), per_day_max_loss_usd: of("Most lost in a day"), per_week_max_loss_usd: of("Most lost in a week"), max_gross_usd: of("Most gross exposure"), max_positions: of("Most positions") };
+  };
+  const TYPED = ["1", "5", "4.99", "4.9", "70.01", "1234.56", "100000", " 8 ", "4.999", "70.005", "1.004", "0.999", "1e3", "0x10", "1,000", "2.5"];
+  it("are the same figure, field by field, for everything the form lets through", () => {
+    let through = 0;
+    const fields: [string, (t: string) => typeof EMPTY_GRANT][] = [["trade", (t) => form({ trade: t })], ["day", (t) => form({ day: t })], ["week", (t) => form({ week: t })], ["gross", (t) => form({ gross: t })], ["positions", (t) => form({ positions: t })], ...engines.map((e): [string, (t: string) => typeof EMPTY_GRANT] => [e, (t) => form({ budgets: { ...form().budgets, [e]: t } })])];
+    for (const [name, make] of fields)
+      for (const t of TYPED) {
+        const f = make(t);
+        const figures = grantFigures(f, engines);
+        if (grantProblems(figures, "paper-main").length > 0) continue;
+        through += 1;
+        const sent = grantBody("paper-main", "paper", figures) as Record<string, unknown> & { budgets: { engine: string; usd: number }[] };
+        const words = shown(f);
+        const plain = (v: string | undefined) => (v ?? "nothing shown").replaceAll(",", "");
+        for (const k of ["per_trade_max_loss_usd", "per_day_max_loss_usd", "per_week_max_loss_usd", "max_gross_usd"] as const) expect(plain(words[k]), `${name} ${t} ${k}`).toBe((sent as unknown as Record<string, number>)[k]!.toFixed(2));
+        for (const k of ["per_trade_max_loss_usd", "per_day_max_loss_usd", "per_week_max_loss_usd", "max_gross_usd"] as const) expect(Number(plain(words[k])), `${name} ${t} ${k}`).toBe((sent as unknown as Record<string, number>)[k]);
+        expect(Number(words.max_positions), `${name} ${t}`).toBe(sent.max_positions);
+        expect(words.budgets.map((b) => ({ engine: b.engine, usd: Number(plain(b.usd)) })), `${name} ${t}`).toEqual(sent.budgets);
+      }
+    expect(through).toBeGreaterThan(30);
   });
 });

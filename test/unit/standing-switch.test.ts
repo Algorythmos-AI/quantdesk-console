@@ -4,6 +4,7 @@ import { POST } from "@/app/api/control/[action]/route";
 import { CONTROL_ACTIONS, forwardHeaders, isAction, STEP_UP_ACTIONS } from "@/lib/control";
 import {
   afterAttempt,
+  armingOf,
   beginStanding,
   bothTimes,
   EMPTY_GRANT,
@@ -12,6 +13,7 @@ import {
   grantFigures,
   grantHeaders,
   grantProblems,
+  LIMITS_DIFFER_WORDS,
   matchWords,
   NO_CALLS,
   postStanding,
@@ -242,7 +244,7 @@ describe("the state in plain words", () => {
   });
 
   it("says on with figures that do not match, or are not checked, as that, never as a plain on", () => {
-    expect(head(viewOf("on", {}, { figures_match: false }))).toMatchObject({ word: "On, limits differ", tone: "warn" });
+    expect(head(viewOf("on", {}, { figures_match: false }))).toEqual({ word: "Limits differ", tone: "warn", unknown: false, sentence: LIMITS_DIFFER_WORDS });
     expect(head(viewOf("on", {}, { figures_match: null }))).toMatchObject({ word: "On, limits not checked", tone: "warn", unknown: true });
   });
 
@@ -341,6 +343,17 @@ describe("giving the standing yes", () => {
     expect(h).toEqual({ "content-type": "application/json", "x-qd-console": "1", "x-qd-step-up": CODE });
   });
 
+  it("takes a figure as plain digits with at most two decimals, so that none can be read in two ways", () => {
+    const of = (t: string) => grantFigures({ ...filled, budgets: { options_clone: t }, trade: t, day: t, week: t, gross: t }, ["options_clone"]);
+    const all = (t: string) => { const f = of(t); return [f.budgets[0]!.usd, f.per_trade_max_loss_usd, f.per_day_max_loss_usd, f.per_week_max_loss_usd, f.max_gross_usd]; };
+    for (const [t, n] of [["5", 5], ["4.99", 4.99], ["70.5", 70.5], [" 5 ", 5], ["100000", 100000]] as const) expect(all(t), t).toEqual([n, n, n, n, n]);
+    for (const t of ["4.999", "70.005", "5.", ".5", "1e3", "0x10", "1,000", "$5", "-5", "+5", "5 0", "Infinity", "٥", "1234567890"]) {
+      for (const n of all(t)) expect(n, t).toBeNaN();
+      expect(grantProblems(of(t), "paper-main").join(" "), t).toMatch(/digits only, with at most two decimals/);
+    }
+    for (const t of ["2.5", "2.0", "1e1", "0x2", "-1"]) expect(grantFigures({ ...filled, positions: t }, ["options_clone"]).max_positions, t).toBeNaN();
+  });
+
   it("says what is missing before the code is asked for", () => {
     const none = grantProblems(grantFigures({ ...filled, day: "", positions: "0" }, ["options_clone"]), "paper-main");
     expect(none.join(" ")).toContain("per day");
@@ -375,11 +388,10 @@ describe("withdrawing it", () => {
     // The one that is listed is the one, whatever was typed before the list came.
     expect(revokeBody(["paper-main"], "paper-second")).toEqual({ account_ref: "paper-main" });
   });
-  it("still knows the account after a read that failed: the last list read, then the accounts of the snapshots", () => {
-    expect(withdrawNames(["paper-main"], ["paper-old"], {})).toEqual(["paper-main"]);
-    expect(withdrawNames([], ["paper-main"], { "live-main": {} })).toEqual(["paper-main"]);
-    expect(withdrawNames([], [], { "paper-second": {}, "paper-main": {} })).toEqual(["paper-main", "paper-second"]);
-    expect(withdrawNames([], [], {})).toEqual([]);
+  it("names only an account the control state lists, now or when it was last read; with none it names none, which ends every yes", () => {
+    expect(withdrawNames(["paper-main"], ["paper-old"])).toEqual(["paper-main"]);
+    expect(withdrawNames([], ["paper-main"])).toEqual(["paper-main"]);
+    expect(revokeBody(withdrawNames([], []))).toEqual({});
   });
 });
 
@@ -440,6 +452,40 @@ describe("the api's answer in plain words", () => {
       }
     }
   });
+});
+
+describe("every code the api can answer with", () => {
+  // Read from the api's own code at 1d3f31d (standing.py, control.py, security.py, cfaccess.py, app.py), with the status it sends.
+  const REFUSED: Record<string, [number, string[]][]> = {
+    standing_grant: [
+      [422, ["UNKNOWN_ACCOUNT_REF", "ENV_MISMATCH", "UNKNOWN_ENGINE", "DUPLICATE_ENGINE", "BUDGET_ABOVE_CEILING", "TOTAL_BUDGET_ABOVE_CEILING", "PER_TRADE_LOSS_ABOVE_CEILING", "PER_DAY_LOSS_ABOVE_CEILING", "PER_WEEK_LOSS_ABOVE_CEILING", "GROSS_ABOVE_CEILING", "POSITIONS_ABOVE_CEILING", "ARM_ZERO_LIMIT", "AUTO_NOT_PAPER", "KILL_IN_FORCE", "ARM_TOO_LONG", "ARM_INVALID", "INVALID"]],
+      [403, ["STEP_UP_MISSING", "STEP_UP_INVALID", "STEP_UP_REUSED"]],
+      [429, ["STEP_UP_LOCKED"]],
+    ],
+    standing_revoke: [[422, ["UNKNOWN_ACCOUNT_REF", "INVALID"]]],
+  };
+  const ANY: [number, string[]][] = [[401, ["UNAUTHORIZED", "NO_ACCESS_TOKEN"]], [403, ["NOT_OWNER", "MACHINE_KEY_REFUSED", "BAD_ORIGIN", "BAD_REQUEST"]], [404, ["NOT_FOUND"]], [413, ["TOO_LARGE"]], [415, ["BAD_CONTENT_TYPE"]]];
+  const BROKE: Record<string, string[]> = { standing_grant: ["STEP_UP_UNAVAILABLE", "AUDIT_UNAVAILABLE", "ACCESS_JWKS_UNAVAILABLE", "NOT_CONFIGURED", "INTERNAL"], standing_revoke: ["AUDIT_UNAVAILABLE", "ACCESS_JWKS_UNAVAILABLE", "NOT_CONFIGURED", "INTERNAL"] };
+  for (const action of ["standing_grant", "standing_revoke"] as const) {
+    it(`has words for each refusal of ${action}`, () => {
+      for (const [status, codes] of [...REFUSED[action]!, ...ANY]) for (const code of codes) {
+        const o = standingOutcome(action, status, { error: code, codes: [code] });
+        expect(o, code).toMatchObject({ tone: "bad", headline: "Refused" });
+        expect(o.detail, code).toMatch(/^Nothing changed\. Why: /);
+        expect(o.detail, code).toContain(`(${code})`);
+        expect(o.detail, code).not.toContain("not in the list yet");
+      }
+    });
+    it(`says why when the api broke on ${action}, and never that nothing changed`, () => {
+      for (const code of BROKE[action]!) {
+        const o = standingOutcome(action, code === "INTERNAL" ? 500 : 503, { error: code, codes: [code] });
+        expect(o, code).toMatchObject({ tone: "warn", headline: "Outcome unknown" });
+        expect(o.detail, code).toContain(`(${code})`);
+        expect(o.detail, code).not.toMatch(/not in the list yet|Nothing changed/);
+        expect(o.detail, code).toContain("may have taken effect");
+      }
+    });
+  }
 });
 
 describe("sending", () => {
@@ -555,8 +601,10 @@ describe("calls on their way", () => {
 describe("an answer that disagrees with itself", () => {
   it("off, with the yes said to be in force, is not known: it is never trusted as off", () => {
     expect(standingView({ auto: autoAnswer({ granted: true }, { state: "off" }) })).toMatchObject({ state: "not_known", why: "disagrees" });
-    // Off with no yes, or with nothing said of one, stays off.
-    for (const granted of [false, null]) expect(standingView({ auto: autoAnswer({ granted }, { state: "off" }) }).state).toBe("off");
+    expect(standingView({ auto: autoAnswer({ granted: false }, { state: "off" }) }).state).toBe("off");
+  });
+  it("off is off only with the api's own word that no yes stands: that word missing, or malformed, is not known", () => {
+    for (const granted of [null, undefined, "false", 0, "true"]) expect(standingView({ auto: autoAnswer({ granted }, { state: "off" }) }), String(granted)).toMatchObject({ state: "not_known", why: "not_said" });
   });
 });
 
@@ -571,7 +619,7 @@ describe("no words of the state say or imply off, unless the api says that no ye
           const v = standingView({ auto: autoAnswer({ granted }, { state, reason_code }) });
           for (const words of told(v)) {
             seen += 1;
-            if (state === "off" && granted !== true) expect(words).toMatch(/^Off/);
+            if (state === "off" && granted === false) expect(words).toMatch(/^Off/);
             else expect(words.replace("Do not count on it being off.", "").replace("To be sure it does not, switch it off here.", ""), words).not.toMatch(/\boff\b/i);
           }
         }
@@ -582,5 +630,47 @@ describe("no words of the state say or imply off, unless the api says that no ye
     const of = (granted: unknown) => switchHead(standingView({ auto: autoAnswer({ granted }, { state: "not_known" }) }), "current").sentence;
     expect(of(true)).toBe("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
     for (const granted of [false, null]) expect(of(granted)).toBe("Not known: the order service has not reported. Do not count on it being off.");
+  });
+});
+
+describe("a yes given for other limits than the server holds now", () => {
+  const differs = (state: string) => standingView({ auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
+  it("says that it does not count, and neither on nor off on the badge, at any age and with the report missing too", () => {
+    expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. Give it again. Until then do not count on it being off.");
+    for (const state of ["on", "not_known"])
+      for (const age of ["current", "late", "unknown"] as const) {
+        const h = switchHead(differs(state), age);
+        expect(h.word, `${state} ${age}`).toMatch(/^Limits differ/);
+        expect(h.word).not.toMatch(/\bon\b|\boff\b/i);
+        expect(h.tone).toBe("warn");
+        expect(h.sentence.toLowerCase()).toContain(LIMITS_DIFFER_WORDS.toLowerCase());
+        expect(h.sentence).not.toMatch(/arming is on/);
+      }
+    // A suspension is the graver of the two, and is what the badge says.
+    expect(switchHead(differs("suspended"), "current").word).toBe("Suspended");
+  });
+});
+
+describe("one reading of the state for both pages", () => {
+  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ auto: autoAnswer({ granted: true, ...over }, { state }) }), age);
+  it("names what each answer comes to", () => {
+    expect(of("on")).toBe("on");
+    expect(of("on", { figures_match: false })).toBe("limits_differ");
+    expect(of("off", { granted: false })).toBe("off");
+    expect(of("suspended")).toBe("suspended");
+    expect(of("suspended", { figures_match: false })).toBe("suspended");
+    expect(of("not_known")).toBe("unreported");
+    expect(of("not_known", { figures_match: false })).toBe("limits_differ");
+    for (const [state, over] of [["not_known", { granted: false }], ["on", { granted: false }], ["off", {}], ["off", { granted: null }], ["ON", {}], [null, {}]] as const) expect(of(state, over), `${String(state)} ${JSON.stringify(over)}`).toBe("not_known");
+    expect(armingOf(READ_FAILED, "current")).toBe("not_known");
+  });
+  it("an answer that is late, or of no known age, says what it said and that it may not hold", () => {
+    for (const age of ["late", "unknown"] as const) {
+      for (const [state, over] of [["on", {}], ["off", { granted: false }], ["suspended", {}], ["not_known", {}]] as const) expect(of(state, over, age)).toBe("late");
+      expect(of("off", {}, age)).toBe("not_known");
+    }
+    const off = standingView({ auto: autoAnswer({ granted: false }, { state: "off" }) });
+    expect(switchHead(off, "late").sentence).toBe("When last read: automatic arming is off.");
+    expect(switchHead(off, "unknown").sentence).toBe("By an answer of no known age: automatic arming is off.");
   });
 });

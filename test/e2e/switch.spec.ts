@@ -87,7 +87,8 @@ test.describe("the state, in plain words", () => {
     await expect(page.getByTestId("dollar-limits")).toContainText("US$15.00");
     await setAuto({ ...AUTO.on(), figures_match: false });
     await page.reload();
-    await expect(stateCard(page)).toContainText("On, limits differ");
+    await expect(stateCard(page)).toContainText("Limits differ");
+    await expect(stateCard(page)).not.toContainText("Automatic arming is on");
     await expect(stateCard(page).locator('[data-tone="good"]')).toHaveCount(0);
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: no");
     await expect(page.getByTestId("switch-limits")).toContainText("Your yes was given for other limits than the server holds now. It must be given again.");
@@ -315,6 +316,93 @@ test.describe("giving", () => {
     await expect(dlg.getByLabel(/One-time step-up code/)).toHaveCount(0);
     expect(await posts("standing_grant")).toHaveLength(0);
   });
+});
+
+test.describe("nothing is sent twice, too early, or with what was typed before", () => {
+  const dialog = (page: Page) => page.getByRole("dialog");
+  /** Two presses in one go, before the page can draw again. */
+  const pressTwice = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true }).evaluate((b: HTMLButtonElement) => { b.click(); b.click(); });
+
+  test("two presses send one withdrawal, and one standing yes", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await setAuto(AUTO.off());
+    await page.goto("/switch");
+    await page.route("**/api/control/**", async (r) => { await new Promise((d) => setTimeout(d, 600)); await r.continue(); });
+    await page.getByTestId("give-open").click();
+    await fillLimits(page);
+    await dialog(page).getByLabel(/One-time step-up code/).fill(RIGHT);
+    await pressTwice(page, "Give the standing yes");
+    await expect(result(page)).toContainText("Accepted and audited");
+    await page.getByTestId("withdraw-open").click();
+    await pressTwice(page, "Withdraw it");
+    await expect(page.locator('[data-call="standing_revoke"]')).toContainText("Accepted and audited");
+    await page.waitForTimeout(1500);
+    expect(await posts("standing_grant")).toHaveLength(1);
+    expect(await posts("standing_revoke")).toHaveLength(1);
+  });
+
+  test("two presses on Review only open the review: a yes is sent from the second step alone", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await page.goto("/switch");
+    await page.getByTestId("give-open").click();
+    await fillLimits(page);
+    await expect(dialog(page).getByTestId("give-review")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Back", exact: true }).click();
+    await pressTwice(page, "Review");
+    await expect(dialog(page).getByTestId("give-review")).toBeVisible();
+    await expect(dialog(page).getByLabel(/One-time step-up code/)).toHaveValue("");
+    await page.waitForTimeout(800);
+    expect(await posts("standing_grant")).toHaveLength(0);
+  });
+
+  test("the code does not stay for other limits after Back, nor the code and the account after Escape or Cancel", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await page.goto("/switch");
+    const code = dialog(page).getByLabel(/One-time step-up code/);
+    await page.getByTestId("give-open").click();
+    await fillLimits(page);
+    await code.fill(RIGHT);
+    await dialog(page).getByRole("button", { name: "Back", exact: true }).click();
+    await dialog(page).getByRole("button", { name: "Review", exact: true }).click();
+    await expect(code).toHaveValue("");
+    for (const leave of [() => page.keyboard.press("Escape"), () => dialog(page).getByRole("button", { name: "Cancel", exact: true }).click()]) {
+      await code.fill(RIGHT);
+      await leave();
+      await expect(dialog(page)).toBeHidden();
+      await page.getByTestId("give-open").click();
+      await expect(dialog(page).getByLabel("Account")).toHaveValue("");
+      await fillLimits(page);
+      await expect(code).toHaveValue("");
+    }
+    expect(await posts("standing_grant")).toHaveLength(0);
+  });
+
+  test("a figure finer than a cent is refused before the review, for it would be shown rounded", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await page.goto("/switch");
+    await page.getByTestId("give-open").click();
+    await fillLimits(page);
+    await dialog(page).getByRole("button", { name: "Back", exact: true }).click();
+    await dialog(page).getByLabel("Most it may lose on one trade (US$)").fill("4.999");
+    await dialog(page).getByRole("button", { name: "Review", exact: true }).click();
+    await expect(dialog(page).getByTestId("give-problems")).toContainText("at most two decimals");
+    await expect(dialog(page).getByTestId("give-review")).toHaveCount(0);
+  });
+});
+
+test("left open with no new answer, the state is marked late on this page and on Morning", async ({ page }) => {
+  await setAuto(AUTO.off());
+  await page.clock.install();
+  for (const [path, id] of [["/switch", "switch-state"], ["/morning", "morning-auto"]] as const) {
+    await page.goto(path);
+    await expect(page.getByTestId(id)).toContainText("Off");
+    await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toHaveCount(0);
+    // No new draw comes.
+    await page.route(/_rsc=/, () => undefined);
+    await page.clock.runFor(35_000);
+    await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
+    await page.unroute(/_rsc=/);
+  }
 });
 
 test.describe("on a phone, by touch and by keyboard", () => {

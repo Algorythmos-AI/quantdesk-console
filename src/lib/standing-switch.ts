@@ -16,8 +16,8 @@ export type StandingAction = typeof GRANT | typeof REVOKE;
 export type SwitchState = "on" | "off" | "suspended" | "not_known";
 /**
  * Why the state is not known: the api says the order service has not reported (`no_report`), the answer carries no
- * state or a word that is not one (`not_said`), it says on without saying granted, or off and granted (`disagrees`), or it could not be
- * read at all (`read_failed`).
+ * state or a word that is not one, or says off without saying whether a yes is in force (`not_said`), it says on
+ * without saying granted, or off and granted (`disagrees`), or it could not be read at all (`read_failed`).
  */
 export type NotKnownWhy = "no_report" | "not_said" | "disagrees" | "read_failed";
 
@@ -62,7 +62,7 @@ export interface StandingView {
 }
 
 /** What the page's read of the control state came to. A failed read still has a view: not known. */
-export type StandingRead = { ok: true; view: StandingView; asOf: string | null; /** The answer has no `auto` at all: this api does not have automatic arming. */ notServed?: true } | { ok: false; reason: string; view: StandingView };
+export type StandingRead = { ok: true; view: StandingView; asOf: string | null } | { ok: false; reason: string; view: StandingView };
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -115,10 +115,11 @@ export function standingView(body: unknown): StandingView {
   const said = sw !== null && isStr(sw.state) && STATES.includes(sw.state) ? (sw.state as SwitchState) : null;
   // "On" is a standing yes in force with the order service reporting. An answer that says on and does not say the
   // yes is in force disagrees with itself: not known, never on. So does one that says off with the yes in force: it is
-  // not to be trusted as off either.
+  // not to be trusted as off either. The api always says whether a yes is in force: off without that word is not said.
   const disagrees = (said === "on" && granted !== true) || (said === "off" && granted === true);
-  const state: SwitchState = said === null || disagrees ? "not_known" : said;
-  const why: NotKnownWhy | null = state !== "not_known" ? null : said === null ? "not_said" : disagrees ? "disagrees" : "no_report";
+  const unsaid = said === null || (said === "off" && granted === null);
+  const state: SwitchState = unsaid || disagrees ? "not_known" : said;
+  const why: NotKnownWhy | null = state !== "not_known" ? null : unsaid ? "not_said" : disagrees ? "disagrees" : "no_report";
   const grantedAt = isInstant(auto.granted_at) ? auto.granted_at : null;
   const checkedAt = isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null;
   const dated = grantedAt !== null && checkedAt !== null;
@@ -231,32 +232,55 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
 };
 
 /**
+ * What an answer comes to: the one reading of it, which both this page and the morning page take their words from.
+ * `limits_differ`: a yes is in force for other limits than the server holds, so nothing arms under it. `unreported`: a
+ * yes is in force and the order service has not reported. `late`: what the answer said may no longer hold.
+ */
+export type Arming = "on" | "limits_differ" | "off" | "suspended" | "unreported" | "not_known" | "late";
+function readOf(v: StandingView): Exclude<Arming, "late"> {
+  if (v.state === "off" || v.state === "suspended") return v.state;
+  const unreported = v.why === "no_report" && v.granted === true;
+  if (v.state === "not_known" && !unreported) return "not_known";
+  return v.figuresMatch === false ? "limits_differ" : unreported ? "unreported" : "on";
+}
+export function armingOf(v: StandingView, age: AnswerAge): Arming {
+  const read = readOf(v);
+  return age === "current" || read === "not_known" ? read : "late";
+}
+
+export const LIMITS_DIFFER_WORDS = "Your yes was given for other limits than the server holds now, so it does not count as it stands. Give it again. Until then do not count on it being off.";
+
+/**
  * The state as the owner reads it: a word, a tone and one sentence. Green is for one case only: on, with figures the
  * api says match the server, from an answer that is current. An old answer keeps its word and says it is late.
  */
 export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
-  if (v.state === "not_known") {
+  const read = readOf(v);
+  if (read === "not_known" || read === "unreported") {
     // The api refuses nothing for a missing report: with a yes in force the desk may arm itself all the same.
     const sentence =
-      v.why === "no_report" && v.granted === true
+      read === "unreported"
         ? "Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here."
         : `Not known: ${NOT_KNOWN_WORDS[v.why ?? "not_said"]}. Do not count on it being off.`;
     return { word: "Not known", tone: "warn", unknown: true, sentence };
   }
   const aged = (word: string, tone: SwitchTone, unknown = false): Pick<SwitchHead, "word" | "tone" | "unknown"> =>
     age === "current" ? { word, tone, unknown } : age === "late" ? { word: `${word}, but late`, tone: tone === "bad" ? "bad" : "warn", unknown } : { word: `${word}, age unknown`, tone: tone === "bad" ? "bad" : "warn", unknown: true };
-  if (v.state === "off") {
+  // What an old answer says is said as that, in one place for every state.
+  const told = (sentence: string): string => (age === "current" ? sentence : `${age === "late" ? "When last read" : "By an answer of no known age"}: ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`);
+  if (read === "off") {
     const sentence = v.endedBy === null ? "Automatic arming is off." : `Off since ${bothTimes(v.endedBy.ts) ?? NO_TIME} because ${endWords(v.endedBy)}. It stays off until you switch it on again.`;
-    return { ...aged("Off", "neutral"), sentence };
+    return { ...aged("Off", "neutral"), sentence: told(sentence) };
   }
-  if (v.state === "suspended") {
+  if (read === "suspended") {
     const since = bothTimes(v.since) ?? NO_TIME;
-    return { ...aged("Suspended", "bad"), sentence: `Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays suspended until the cause is fixed and you switch it on again.` };
+    return { ...aged("Suspended", "bad"), sentence: told(`Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays suspended until the cause is fixed and you switch it on again.`) };
   }
+  if (read === "limits_differ") return { ...aged("Limits differ", "warn"), sentence: told(LIMITS_DIFFER_WORDS) };
   const sentence = "Automatic arming is on.";
-  if (age !== "current") return { ...aged("On", "warn"), sentence };
+  if (age !== "current") return { ...aged("On", "warn"), sentence: told(sentence) };
   if (v.figuresMatch === true) return { word: "On", tone: "good", unknown: false, sentence };
-  return v.figuresMatch === false ? { word: "On, limits differ", tone: "warn", unknown: false, sentence } : { word: "On, limits not checked", tone: "warn", unknown: true, sentence };
+  return { word: "On, limits not checked", tone: "warn", unknown: true, sentence };
 }
 
 /** "Matches the server": yes, no, not checked yet or not known, and for no what that means in words. */
@@ -282,17 +306,20 @@ export interface GrantForm {
 }
 export const EMPTY_GRANT: GrantForm = { account: "", budgets: {}, trade: "", day: "", week: "", positions: "", gross: "", code: "" };
 
-const num = (s: string | undefined): number => (s === undefined || s.trim() === "" ? Number.NaN : Number(s));
+/** Dollars as the review draws them: digits, and cents at most. A finer figure would be shown rounded and sent as typed. */
+const USD_TYPED = /^[0-9]{1,9}(\.[0-9]{1,2})?$/;
+const COUNT_TYPED = /^[0-9]{1,3}$/;
+const typed = (s: string | undefined, as: RegExp): number => (as.test((s ?? "").trim()) ? Number(s) : Number.NaN);
 
-/** The six figures as numbers (NaN for a field left empty); a budget only for an engine given one. */
+/** The six figures as numbers, NaN for a field left empty or not typed plainly; a budget only for an engine given one. */
 export function grantFigures(form: GrantForm, engines: readonly string[]): StandingFigures {
   return {
-    budgets: engines.filter((e) => (form.budgets[e] ?? "").trim() !== "").map((e) => ({ engine: e, usd: num(form.budgets[e]) })),
-    per_trade_max_loss_usd: num(form.trade),
-    per_day_max_loss_usd: num(form.day),
-    per_week_max_loss_usd: num(form.week),
-    max_positions: num(form.positions),
-    max_gross_usd: num(form.gross),
+    budgets: engines.filter((e) => (form.budgets[e] ?? "").trim() !== "").map((e) => ({ engine: e, usd: typed(form.budgets[e], USD_TYPED) })),
+    per_trade_max_loss_usd: typed(form.trade, USD_TYPED),
+    per_day_max_loss_usd: typed(form.day, USD_TYPED),
+    per_week_max_loss_usd: typed(form.week, USD_TYPED),
+    max_positions: typed(form.positions, COUNT_TYPED),
+    max_gross_usd: typed(form.gross, USD_TYPED),
   };
 }
 
@@ -302,7 +329,9 @@ export function grantFigures(form: GrantForm, engines: readonly string[]): Stand
  * the hour passed here only satisfies that rule.
  */
 export function grantProblems(figures: StandingFigures, account: string): string[] {
-  return armProblems({ ...figures, account, hours: 1 });
+  const problems = armProblems({ ...figures, account, hours: 1 });
+  const dollars = [...figures.budgets.map((b) => b.usd), figures.per_trade_max_loss_usd, figures.per_day_max_loss_usd, figures.per_week_max_loss_usd, figures.max_gross_usd];
+  return dollars.some(Number.isNaN) ? [...problems, "Type each dollar figure as digits only, with at most two decimals, such as 4.99."] : problems;
 }
 
 /** The body of a grant: the account, the environment the dialog showed, and the six figures. Never the code. */
@@ -316,11 +345,12 @@ export function grantHeaders(code: string): Record<string, string> {
 }
 
 /**
- * The accounts a withdrawal may name: the ones the control state lists now; after a read that failed, the ones this
- * browser last knew (`before`); before any, the ones the engines' snapshots name.
+ * The accounts a withdrawal may name: the ones the control state lists now, or listed when this browser last read it
+ * (`before`). Never one that only a snapshot names: the api refuses an account it does not serve, and a withdrawal
+ * that names none ends every yes.
  */
-export function withdrawNames(listed: readonly string[], before: readonly string[], envs: Readonly<Record<string, unknown>>): readonly string[] {
-  return listed.length > 0 ? listed : before.length > 0 ? before : Object.keys(envs).sort();
+export function withdrawNames(listed: readonly string[], before: readonly string[]): readonly string[] {
+  return listed.length > 0 ? listed : before;
 }
 
 /**
@@ -375,7 +405,19 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   NOT_CONFIGURED: "the console is not configured to reach the api",
   MACHINE_KEY_REFUSED: "the api takes this from the signed-in owner only",
   AUDIT_UNAVAILABLE: "the api could not write its audit log",
+  ARM_TOO_LONG: "a full trading day is longer than the api lets one arming last, so no night could arm under it",
+  ARM_INVALID: "these limits do not make an arming the api can take",
+  STEP_UP_UNAVAILABLE: "the api could not check one-time codes",
+  ACCESS_JWKS_UNAVAILABLE: "the api could not check who is signed in",
+  UNAUTHORIZED: "the api did not take your sign-in; sign in to the console again",
+  NOT_OWNER: "the api takes this from the owner only",
+  TOO_LARGE: "the request was too large",
+  BAD_REQUEST: "the request did not come from the console's own page",
+  BAD_CONTENT_TYPE: "the request was not in the form the console takes",
+  INTERNAL: "something broke in the api",
 };
+
+const refusalWords = (codes: readonly string[]): string => codes.map((c) => { const w = known(REFUSAL_WORDS, c); return w === null ? notListed(c) : `${w} (${c})`; }).join("; ");
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
@@ -405,13 +447,10 @@ export function standingOutcome(action: StandingAction, status: number, body: un
   if (status >= 400 && status < 500) {
     // The umbrella words ("refused") say nothing beside a code that says why.
     const why = codes.length > 1 ? codes.filter((c) => c !== "GRANT_REFUSED" && c !== "STEP_UP_REFUSED") : codes;
-    const words = (why.length > 0 ? why : codes).map((c) => {
-      const w = known(REFUSAL_WORDS, c);
-      return w === null ? notListed(c) : `${w} (${c})`;
-    });
-    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.` };
+    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${refusalWords(why.length > 0 ? why : codes)}.` };
   }
-  return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${CHECK}` };
+  const said = codes.filter((c) => !c.startsWith("HTTP_"));
+  return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${said.length > 0 ? `Why: ${refusalWords(said)}. ` : ""}${CHECK}` };
 }
 
 /**

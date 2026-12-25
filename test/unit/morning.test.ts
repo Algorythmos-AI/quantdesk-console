@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
+import { LIMITS_DIFFER_WORDS } from "@/lib/standing-switch";
 import type { Calendar } from "@/lib/types";
 
 // The morning page's rules, on invented nights. A week in February, New York in winter (UTC-5): Mon the 8th to Fri the
@@ -30,7 +31,7 @@ function night(over: Partial<MorningInput> = {}): MorningInput {
     pageKnownLost: "no",
     oneContractTest: "passed",
     backupDay: "2027-02-09",
-    auto: "not_served",
+    auto: "off",
     ...over,
   };
 }
@@ -158,8 +159,8 @@ describe("the verdict: the first rule that applies decides", () => {
     it("says the owner's own stop too: it is known, though the rest is not", () => {
       const stopped = (standing: boolean) => morningView(night({ books: { state: "not_visible" }, stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing }] } })).verdict;
       expect(stopped(true)).toMatchObject({ kind: "not_known" });
-      expect(stopped(true).sentence).toMatch(/^You switched trading off, and it is still off\. This page could not see/);
-      expect(stopped(false).sentence).toMatch(/^You switched trading off\. This page could not see/);
+      expect(stopped(true).sentence).toMatch(/^You switched trading off, and it is still off\. .*This page could not see/);
+      expect(stopped(false).sentence).toMatch(/^You switched trading off, and that stop is no longer on\. .*This page could not see/);
     });
     it("asks the reader for nothing he cannot do: what the console cannot show is said once, and is no task", () => {
       const v = morningView(night({ books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, armTakenUp: { fact: "not_visible", day: null } }));
@@ -201,7 +202,7 @@ describe("the verdict: the first rule that applies decides", () => {
       expect(v.verdict).toMatchObject({ kind: "owner_off", word: "Off by you" });
       expect(v.verdict.sentence).toMatch(/not a fault/);
       expect(v.verdict.sentence).toMatch(/Your stop is still on/);
-      expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict.sentence).toMatch(/Your stop is no longer on/);
+      expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict).toMatchObject({ kind: "green", sentence: expect.stringMatching(/, and that stop is no longer on\./) });
       expect(v.needsYou).toEqual([]);
     });
     it("is decided before a day with no session, a night to check and a night that worked", () => {
@@ -381,7 +382,7 @@ describe("what must not be taken for something else", () => {
   it("a fault from before the session says since when trading has been off", () => {
     const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "LATCH", since: "2027-02-03" }] } }));
     expect(v.verdict.kind).toBe("red");
-    expect(v.verdict.headline).toMatch(/still off since Wed, Feb 3/);
+    expect(v.verdict.headline).toMatch(/on Wed, Feb 3, and nothing has armed it since/);
   });
 
   it("a fault whose day is not known says so, and never passes for the last night's own", () => {
@@ -391,7 +392,7 @@ describe("what must not be taken for something else", () => {
   });
 
   it("on a closed day the owner's own stop does not hide what was not seen of the last session, nor that the market was closed", () => {
-    const v = morningView(night({ night: WEEKEND, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, stops: { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }] } }));
+    const v = morningView(night({ night: WEEKEND, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, stops: { read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: true }] } }));
     expect(v.verdict.kind).toBe("owner_off");
     expect(v.verdict.sentence).toMatch(/market was closed\. The last session was Fri, Feb 12\. .*could not see .*do not count that session as checked/);
     expect(v.needsNote).toMatch(/could not check the whole of the last session/);
@@ -418,7 +419,7 @@ describe("what must not be taken for something else", () => {
     expect(events([disarmed, engine("gap_hunter", true)], { books: { state: "not_visible" } }).sentence).toMatch(/^You set the kill switch of Gap Hunter, and it is still on\./);
     expect(events([disarmed, engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
     expect(events([engine("options_clone", false), engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
-    expect(events([disarmed]).headline).toBe("You switched trading off");
+    expect(events([disarmed])).toMatchObject({ headline: "Worked as planned", sentence: expect.stringContaining("You switched trading off, and that stop is no longer on.") });
   });
 
   it("an order last heard working is not known now: it may have filled since, so a closed day is not calm over it", () => {
@@ -640,37 +641,66 @@ describe("tonight", () => {
 describe("a stop of the owner's beside automatic arming", () => {
   const disarm = (standing = true): Stop => ({ what: "disarm", by: "owner", openingRow: false, standing });
   const kill = (engine: string | null, standing = true): Stop => ({ what: "kill", by: "owner", engine, standing });
-  const AUTOS: MorningInput["auto"][] = ["not_served", "on", "off", "suspended", "not_known"];
+  type Auto = MorningInput["auto"];
+  const AUTOS: Auto[] = ["on", "limits_differ", "off", "suspended", "unreported", "not_known", "late"];
+  /** The api ends a yes at any stop: one that is in force beside a disarm was given after it. */
+  const YES_IN_FORCE: Auto[] = ["on", "limits_differ", "suspended", "unreported"];
+  const view = (auto: Auto, events: Stop[], over: Partial<MorningInput> = {}) => morningView(night({ auto, stops: { read: "yes", events }, ...over }));
+  const UNREAD = { books: { state: "not_visible" } as const };
   /** The two verdicts that speak of the owner's stop: the night read whole, and one that could not be. */
-  const both = (auto: MorningInput["auto"], events: Stop[]) => [{}, { books: { state: "not_visible" } as const }].map((over) => morningView(night({ auto, stops: { read: "yes", events }, ...over })).verdict.sentence);
+  const both = (auto: Auto, events: Stop[]) => [{}, UNREAD].map((over) => view(auto, events, over).verdict.sentence);
+  const NIGHTS: Partial<MorningInput>[] = [{}, { night: WEEKEND }, UNREAD, { latches: ["DAY"] }, { armRecordInControl: { fact: "no", day: "2027-02-09" } }, { armRecordInControl: { fact: "no", day: "2027-02-09" }, auto: "off" }];
 
-  it("a disarm and then a new yes: never that no trade opens or that trading is still off, for the desk can arm itself", () => {
-    for (const s of both("on", [disarm()])) {
-      expect(s).not.toMatch(/no trade|still off|still on/);
-      expect(s).toMatch(/new yes/);
-      expect(s).toMatch(/the desk may arm itself/);
+  it("a stop that is lifted, or that a newer yes replaced, colours neither the badge nor the headline, on any night", () => {
+    const spent: [Auto, Stop[]][] = [
+      ...AUTOS.flatMap((auto): [Auto, Stop[]][] => [[auto, [kill(null, false)]], [auto, [kill("gap_hunter", false)]], [auto, [disarm(false)]]]),
+      ...YES_IN_FORCE.flatMap((auto): [Auto, Stop[]][] => [[auto, [disarm()]], [auto, [disarm(), kill(null, false)]]]),
+    ];
+    for (const over of NIGHTS)
+      for (const [auto, events] of spent) {
+        const [v, plain] = [view(auto, events, { ...over, auto }), view(auto, [], { ...over, auto })];
+        expect({ ...v.verdict, sentence: "" }, JSON.stringify([over, auto, events])).toEqual({ ...plain.verdict, sentence: "" });
+        expect(v.verdict.word).not.toMatch(/by you/);
+        expect(v.verdict.sentence).not.toMatch(/still o|no trade until/);
+      }
+  });
+  it("such a stop is still told of, with what became of it", () => {
+    expect(view("on", [kill(null, false)], { night: WEEKEND }).verdict.sentence).toMatch(/You set a kill switch, and that stop is no longer on\. Automatic arming is on, so the desk may arm itself\./);
+    expect(view("on", [disarm()], { night: WEEKEND }).verdict.sentence).toMatch(/You switched trading off, and you have given a new yes since\. Automatic arming is on, so the desk may arm itself\./);
+    for (const s of both("off", [disarm(false)])) expect(s).toMatch(/You switched trading off, and that stop is no longer on\. Automatic arming is off/);
+  });
+  it("a disarm, a new yes and then a suspension: only the suspension holds", () => {
+    for (const s of both("suspended", [disarm()])) {
+      expect(s).toMatch(/you have given a new yes since\. Automatic arming is suspended/);
+      expect(s).not.toMatch(/still on|still off|no trade/);
     }
   });
-  it("the badge does not say that the desk is off once a new yes was given", () => {
-    const word = (auto: MorningInput["auto"], events: Stop[]) => morningView(night({ auto, stops: { read: "yes", events } })).verdict.word;
-    expect(word("on", [disarm()])).toBe("Stopped by you");
-    expect(word("not_known", [disarm()])).toBe("Stopped by you");
-    for (const auto of ["not_served", "off", "suspended"] as const) expect(word(auto, [disarm()])).toBe("Off by you");
-    expect(word("on", [kill(null)])).toBe("Off by you");
+  it("a stop in force is the verdict of the night, and is not mixed with one that is over", () => {
+    for (const auto of AUTOS) expect(view(auto, [kill("gap_hunter"), disarm(false)]).verdict).toMatchObject({ kind: "owner_off", headline: "You set the kill switch of Gap Hunter" });
+    expect(view("on", [kill("gap_hunter"), disarm()]).verdict.headline).toBe("You set the kill switch of Gap Hunter");
   });
-  it("a disarm, and automatic arming that could not be read: no promise that the desk stays off", () => {
-    for (const s of both("not_known", [disarm()])) {
-      expect(s).not.toMatch(/no trade|still off/);
-      expect(s).toMatch(/could not read whether automatic arming is on/);
-      expect(s).toMatch(/do not count on it being off/);
-    }
+  it("the badge says off by you only while the stop is known to hold", () => {
+    expect(view("off", [disarm()]).verdict.word).toBe("Off by you");
+    for (const auto of ["not_known", "late"] as const) expect(view(auto, [disarm()]).verdict.word).toBe("Stopped by you");
+    for (const auto of AUTOS) expect(view(auto, [kill(null)]).verdict.word).toBe("Off by you");
+  });
+  it("a disarm, and automatic arming that could not be read or is of an old answer: no promise that the desk stays off", () => {
+    for (const [auto, words] of [["not_known", /could not read whether automatic arming is on/], ["late", /last answer on automatic arming is late, or of no known age/]] as const)
+      for (const s of both(auto, [disarm()])) {
+        expect(s).not.toMatch(/no trade|still off/);
+        expect(s).toMatch(words);
+        expect(s).toMatch(/do not count on it being off/);
+      }
+  });
+  it("the yes in force is said as the Switch page says it: other limits, and no report", () => {
+    for (const s of both("limits_differ", [disarm()])) expect(s).toContain(LIMITS_DIFFER_WORDS);
+    for (const s of both("unreported", [disarm()])) expect(s).toMatch(/your yes stands, but the order service has not reported: the desk may still arm itself/i);
+  });
+  it("only an answer that says so makes it off", () => {
+    for (const auto of AUTOS) for (const events of [[disarm()], [kill(null)], [kill(null, false)]]) for (const s of both(auto, events)) expect(/arming is off/.test(s), `${auto}: ${s}`).toBe(auto === "off");
   });
   it("automatic arming off: a stop that is lifted, or was, does not bring it back, and what does is said", () => {
     for (const events of [[disarm()], [kill(null)], [kill("gap_hunter")], [kill(null, false)]]) for (const s of both("off", events)) expect(s).toMatch(/Automatic arming is off.*new yes on the Switch page/);
-    for (const s of both("off", [kill(null, false)])) expect(s).not.toMatch(/still on/);
-  });
-  it("automatic arming suspended is said beside the stop", () => {
-    for (const s of both("suspended", [disarm()])) expect(s).toMatch(/Automatic arming is suspended/);
   });
   it("a kill in force blocks trading whatever automatic arming says, and stays said so", () => {
     for (const auto of AUTOS) {
@@ -680,32 +710,33 @@ describe("a stop of the owner's beside automatic arming", () => {
     }
   });
   it("beside a kill in force it is never said that the desk may arm itself, whatever the two reads say", () => {
-    for (const events of [[kill(null)], [kill(null), disarm()], [kill("gap_hunter")]]) for (const s of both("on", events)) expect(s).not.toMatch(/arm itself/);
+    for (const auto of AUTOS) for (const events of [[kill(null)], [kill(null), disarm()], [kill("gap_hunter")]]) for (const s of both(auto, events)) expect(s).not.toMatch(/arm itself/);
   });
-  it("an api that does not serve it: the words are the ones without it", () => {
-    expect(both("not_served", [disarm()])[0]).toBe("This is your own stop, not a fault. Your stop is still on: the desk opens no trade until you lift it.");
-    expect(both("not_served", [disarm()])[1]).toMatch(/^You switched trading off, and it is still off\. This page could not see/);
-    for (const s of both("not_served", [kill(null)])) expect(s).not.toMatch(/utomatic arming/);
-  });
-  it("the desk's own older stop is not said to be still off once automatic arming is there to end it", () => {
+  it("the desk's own older stop is never said to be still off: an automatic arming may end it", () => {
     const old: Stop = { what: "disarm", by: "system", code: "JOURNAL_FAILURE", since: "2027-02-03" };
-    const said = (auto: MorningInput["auto"]) => morningView(night({ auto, stops: { read: "yes", events: [old] } })).verdict;
-    expect(said("not_served").headline).toMatch(/still off since Wed, Feb 3/);
-    for (const auto of AUTOS.slice(1)) {
-      expect(said(auto).kind).toBe("red");
-      expect(said(auto).headline).toMatch(/on Wed, Feb 3/);
-      expect(said(auto).headline).not.toMatch(/still off/);
+    for (const auto of AUTOS) {
+      const { kind, headline } = view(auto, [old]).verdict;
+      expect(kind).toBe("red");
+      expect(headline).toMatch(/on Wed, Feb 3/);
+      expect(headline).not.toMatch(/still off/);
     }
   });
-  it("it never changes which verdict a night has, nor what the owner is asked to do", () => {
-    const nights: Partial<MorningInput>[] = [{}, { night: WEEKEND }, { books: { state: "not_visible" } }, { latches: ["DAY"] }, { armRecordInControl: { fact: "no", day: "2027-02-09" } }];
-    for (const over of nights)
-      for (const events of [[], [disarm()], [disarm(false)], [kill(null)], [kill("gap_hunter")]]) {
-        const of = (auto: MorningInput["auto"]) => {
-          const v = morningView(night({ ...over, auto, stops: { read: "yes", events } }));
-          return { kind: v.verdict.kind, headline: v.verdict.headline, needs: v.needsYou, rows: v.rows };
-        };
-        for (const auto of AUTOS) expect(of(auto)).toEqual(of("not_served"));
+  it("with no stop of the owner's it changes no verdict", () => {
+    for (const over of NIGHTS) for (const auto of AUTOS) expect(view(auto, [], { ...over, auto }).verdict).toEqual(view("off", [], { ...over, auto: "off" }).verdict);
+  });
+  it("a new yes is asked for when it is suspended or was given for other limits, on every night, and for nothing else", () => {
+    for (const over of NIGHTS)
+      for (const auto of AUTOS) {
+        const { needsYou } = view(auto, [], { ...over, auto });
+        const asked = needsYou.filter((x) => /new yes/.test(x));
+        expect(asked, `${auto} ${JSON.stringify(over)}`).toHaveLength(auto === "suspended" || auto === "limits_differ" ? 1 : 0);
       }
+    expect(view("suspended", []).needsYou.join()).toMatch(/suspended\. Open Switch to see why.*once the cause is fixed.*new yes/);
+    expect(view("limits_differ", []).needsYou.join()).toMatch(/other limits than the server holds now.*new yes on the Switch page/);
+  });
+  it("a night that did not arm beside the owner's own stop does not ask him for a reason he may be himself", () => {
+    const no = { armRecordInControl: { fact: "no", day: "2027-02-09" } } as const;
+    expect(view("on", [kill(null, false)], no).needsYou.join()).toMatch(/unless your own stop is the reason/);
+    expect(view("on", [], no).needsYou.join()).not.toMatch(/your own stop/);
   });
 });

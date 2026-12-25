@@ -54,7 +54,7 @@ export default async function MorningPage() {
 
 function Chipped({ chip }: { chip: Chip }) {
   return (
-    <Badge tone={chip.tone} unknown={chip.unknown} size="md" className="shrink-0">
+    <Badge tone={chip.tone} unknown={chip.unknown} size="md" className="max-w-full shrink-0">
       {chip.word}
     </Badge>
   );
@@ -64,8 +64,9 @@ function Chipped({ chip }: { chip: Chip }) {
 function Line({ line, testId }: { line: MorningLine; testId: string }) {
   return (
     <li data-testid={testId} className="py-3 first:pt-0 last:pb-0">
-      <div className="flex items-start justify-between gap-3">
-        <span data-testid="morning-label" className="pt-1 font-semibold">{line.label}</span>
+      {/* The state stands beside its name, and under it when the text is so large that both do not fit. */}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <span data-testid="morning-label" className="min-w-0 flex-1 basis-28 pt-1 font-semibold">{line.label}</span>
         <Chipped chip={line.chip} />
       </div>
       <p className="text-muted-foreground mt-1 text-sm">{line.note}</p>
@@ -127,7 +128,7 @@ function Night({ r }: { r: MorningReads }) {
         <p className="mt-3">{view.verdict.sentence}</p>
         <p data-testid="morning-as-at" className="text-muted-foreground mt-2 text-sm">
           As at{" "}
-          <span className="whitespace-nowrap">
+          <span className="inline-block">
             <NyTime iso={asAt} />
           </span>
           <LocalTime iso={asAt} />
@@ -175,16 +176,10 @@ function Night({ r }: { r: MorningReads }) {
           {calendarFailed ? <ReadFailed what="Session calendar" r={calendarFailed} /> : null}
           <p data-testid="morning-auto" className="flex flex-wrap items-center gap-2">
             <span>Automatic arming:</span>
-            {auto === null ? (
-              <Badge tone="neutral" unknown>not visible here</Badge>
-            ) : (
-              <>
-                <Sourced f={autoAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}>
-                  <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
-                </Sourced>
-                <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
-              </>
-            )}
+            <Sourced f={autoAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}>
+              <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
+            </Sourced>
+            <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
           </p>
         </div>
       </Card>
@@ -232,7 +227,7 @@ function Next({ tonight }: { tonight: Tonight }) {
 /** A session's open and close, each on its own line so neither breaks on a phone. */
 function Hours({ open, close }: { open: string; close: string }) {
   return (
-    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+    <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
       <dt className="text-muted-foreground">Opens</dt>
       <dd><NyTime iso={open} /><LocalTime iso={open} /></dd>
       <dt className="text-muted-foreground">Closes</dt>
