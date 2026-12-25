@@ -11,7 +11,8 @@ import type { Calendar } from "./types";
 //
 // The rules are tried in a fixed order and the first that applies decides (`morningView`): a fault that was read;
 // then something the verdict rests on that was not read; then the owner's own stop; then a day with no session; then
-// a clean night on which something did not run; and last, with nothing left to doubt, a night that worked (rule 7).
+// a clean night on which something did not run; and last, with nothing left to doubt, a night that worked (rule 7):
+// as planned only when no stop of the owner's, though it is over by now, was in it.
 
 /** One fact as it was read. "not_visible": the api does not serve it yet, so no read could have found it. */
 export type Fact = "yes" | "no" | "not_known" | "not_visible";
@@ -159,7 +160,7 @@ export interface MorningInput {
   auto: Arming;
 }
 
-export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "green";
+export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "own_stop" | "green";
 
 /** A state as a word with its tone; `unknown` draws the question mark. Never colour alone (rule 7). */
 export interface Chip {
@@ -481,7 +482,8 @@ export function morningView(input: MorningInput): MorningView {
     ];
   } else {
     const closedTrades = count(input.trades.count) ?? 0;
-    verdict = { kind: "green", word: "Worked", headline: "Worked as planned", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}` };
+    const as = over === "" ? ({ kind: "green", headline: "Worked as planned" } as const) : ({ kind: "own_stop", headline: "Worked, with a stop of yours" } as const);
+    verdict = { ...as, word: "Worked", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}` };
     needsYou = [];
   }
   // A fault's own steps come first; an order left working and a failed one-contract test are said under any verdict.

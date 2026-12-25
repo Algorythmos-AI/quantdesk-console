@@ -31,6 +31,7 @@ const LOOK: Record<VerdictKind, { Icon: LucideIcon; edge: string; mark: string; 
   owner_off: { Icon: Hand, edge: "border-l-info", mark: "border-info bg-info-bg text-info", word: "text-info" },
   closed: { Icon: Moon, edge: "border-l-muted-foreground", mark: "border-border bg-muted text-muted-foreground", word: "text-muted-foreground" },
   amber: { Icon: TriangleAlert, edge: "border-l-warn", mark: "border-warn bg-warn-bg text-warn", word: "text-warn" },
+  own_stop: { Icon: Hand, edge: "border-l-muted-foreground", mark: "border-border bg-muted text-muted-foreground", word: "text-muted-foreground" },
   green: { Icon: CircleCheck, edge: "border-l-good", mark: "border-good bg-good-bg text-good", word: "text-good" },
 };
 

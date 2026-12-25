@@ -202,7 +202,7 @@ describe("the verdict: the first rule that applies decides", () => {
       expect(v.verdict).toMatchObject({ kind: "owner_off", word: "Off by you" });
       expect(v.verdict.sentence).toMatch(/not a fault/);
       expect(v.verdict.sentence).toMatch(/Your stop is still on/);
-      expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict).toMatchObject({ kind: "green", sentence: expect.stringMatching(/, and that stop is no longer on\./) });
+      expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict).toMatchObject({ kind: "own_stop", sentence: expect.stringMatching(/, and that stop is no longer on\./) });
       expect(v.needsYou).toEqual([]);
     });
     it("is decided before a day with no session, a night to check and a night that worked", () => {
@@ -419,7 +419,7 @@ describe("what must not be taken for something else", () => {
     expect(events([disarmed, engine("gap_hunter", true)], { books: { state: "not_visible" } }).sentence).toMatch(/^You set the kill switch of Gap Hunter, and it is still on\./);
     expect(events([disarmed, engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
     expect(events([engine("options_clone", false), engine("gap_hunter", true)]).headline).toBe("You set the kill switch of Gap Hunter");
-    expect(events([disarmed])).toMatchObject({ headline: "Worked as planned", sentence: expect.stringContaining("You switched trading off, and that stop is no longer on.") });
+    expect(events([disarmed])).toMatchObject({ headline: "Worked, with a stop of yours", sentence: expect.stringContaining("You switched trading off, and that stop is no longer on.") });
   });
 
   it("an order last heard working is not known now: it may have filled since, so a closed day is not calm over it", () => {
@@ -483,6 +483,20 @@ describe("what must not be taken for something else", () => {
     expect(row(v, "books").chip.word).toBe("Yes");
     expect(row(v, "closed").chip.word).toBe("No");
     expect(v.verdict.kind).toBe("red");
+  });
+
+  it("a night that worked with a stop of the owner's in it is never green, and never said to be as planned", () => {
+    const standing: Stop = { what: "disarm", by: "owner", openingRow: false, standing: true };
+    for (const [events, auto] of [[[{ ...standing, standing: false } as Stop], "off"], [[{ what: "kill", by: "owner", engine: null, standing: false } as Stop], "on"], [[standing], "on"], [[standing], "limits_differ"], [[standing], "suspended"], [[standing], "unreported"]] as const) {
+      const v = morningView(night({ auto, stops: { read: "yes", events: [...events] } })).verdict;
+      expect(v).toMatchObject({ kind: "own_stop", word: "Worked", headline: "Worked, with a stop of yours" });
+      expect(v.sentence).toMatch(/^It armed and .* You (switched trading off|set a kill switch), and /);
+      expect(JSON.stringify(v)).not.toMatch(/as planned/i);
+    }
+  });
+  it("a night that worked with no stop of the owner's in it is green, whatever automatic arming says", () => {
+    for (const auto of ["on", "off", "limits_differ", "suspended", "unreported", "not_known", "late"] as const)
+      expect(morningView(night({ auto })).verdict).toMatchObject({ kind: "green", word: "Worked", headline: "Worked as planned" });
   });
 
   it("the disarm written when a journal is first made is nobody's decision, so not the owner's stop", () => {
@@ -651,7 +665,7 @@ describe("a stop of the owner's beside automatic arming", () => {
   const both = (auto: Auto, events: Stop[]) => [{}, UNREAD].map((over) => view(auto, events, over).verdict.sentence);
   const NIGHTS: Partial<MorningInput>[] = [{}, { night: WEEKEND }, UNREAD, { latches: ["DAY"] }, { armRecordInControl: { fact: "no", day: "2027-02-09" } }, { armRecordInControl: { fact: "no", day: "2027-02-09" }, auto: "off" }];
 
-  it("a stop that is lifted, or that a newer yes replaced, colours neither the badge nor the headline, on any night", () => {
+  it("a stop that is lifted, or that a newer yes replaced, is not said to hold by badge or headline, on any night", () => {
     const spent: [Auto, Stop[]][] = [
       ...AUTOS.flatMap((auto): [Auto, Stop[]][] => [[auto, [kill(null, false)]], [auto, [kill("gap_hunter", false)]], [auto, [disarm(false)]]]),
       ...YES_IN_FORCE.flatMap((auto): [Auto, Stop[]][] => [[auto, [disarm()]], [auto, [disarm(), kill(null, false)]]]),
@@ -659,7 +673,9 @@ describe("a stop of the owner's beside automatic arming", () => {
     for (const over of NIGHTS)
       for (const [auto, events] of spent) {
         const [v, plain] = [view(auto, events, { ...over, auto }), view(auto, [], { ...over, auto })];
-        expect({ ...v.verdict, sentence: "" }, JSON.stringify([over, auto, events])).toEqual({ ...plain.verdict, sentence: "" });
+        // The one thing it changes: a night that would be green is not, and is not said to be as planned.
+        const without = plain.verdict.kind === "green" ? { ...plain.verdict, kind: "own_stop", headline: "Worked, with a stop of yours" } : plain.verdict;
+        expect({ ...v.verdict, sentence: "" }, JSON.stringify([over, auto, events])).toEqual({ ...without, sentence: "" });
         expect(v.verdict.word).not.toMatch(/by you/);
         expect(v.verdict.sentence).not.toMatch(/still o|no trade until/);
       }
