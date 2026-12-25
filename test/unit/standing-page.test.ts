@@ -68,6 +68,17 @@ describe("the state card", () => {
     }
   });
 
+  it("never says the desk is armed now, whatever the api says of tonight: also when an arming was taken and let go since", () => {
+    const night = { ny_date: "2026-12-01", attempted: true, refused: false, armed: false, taken: true, judged: true };
+    const plain = state(read("on")) + limits(read("on"));
+    for (const [n, outcome] of [[night, "taken"], [{ ...night, armed: true }, "taken"], [{ ...night, taken: false }, "did_not_arm"]] as const) {
+      const r = read("on", { night: n, outcome });
+      expect(state(r) + limits(r)).toBe(plain);
+    }
+    // "On" is said of the switch: that it is armed is said in the strip at the top, from the arming record.
+    expect(plain).not.toMatch(/\barmed\b/i);
+  });
+
   it("has one heading, and prints no code and no hash of the answer as they came", () => {
     const html = state(read("suspended", {}, { reason_code: "SOMETHING_NEW", since: "2026-12-01T14:49:00Z" }));
     expect(html.match(/<h2/g)).toHaveLength(1);

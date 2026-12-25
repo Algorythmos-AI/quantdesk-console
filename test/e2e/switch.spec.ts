@@ -126,6 +126,16 @@ test.describe("the state, in plain words", () => {
     await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ because trading was disarmed by the owner\. It stays off until you switch it on again\.$/);
   });
 
+  test("a night whose arming was taken and let go since is not said to be armed now, on the page or in its strip", async ({ page, scenario }) => {
+    await scenario("disarmed_holding");
+    await setAuto({ ...AUTO.on(), outcome: "taken", night: { ny_date: "2026-12-01", attempted: true, refused: false, armed: false, taken: true, judged: true } });
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("desk-banner")).not.toContainText("Armed:");
+    await expect(page.locator("main")).not.toContainText(/\barmed\b/i);
+  });
+
   test("a reason code that is not in the list is said by its name", async ({ page }) => {
     await setAuto({ ...AUTO.suspended(), switch: sw("suspended", { reason_code: "SOMETHING_NEW", since: at(60) }) });
     await page.goto("/switch");
