@@ -287,7 +287,7 @@ describe("stops, kills and latches", () => {
     const armedFirst = audit([auditRow(1, at("2027-02-09T09:00:00-05:00"), "arm"), auditRow(2, AFTER_CLOSE - 60_000, "disarm")]);
     expect(morningInput(reads(AFTER_CLOSE, { control: disarmedBy("OWNER"), audit: armedFirst })).stops).toEqual({ read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] });
     // A standing yes given after the disarm writes no arm row: the disarm still reads as standing, and the desk can arm itself.
-    const standing: MorningReads["standing"] = { ok: true, asOf: iso(AFTER_CLOSE), view: standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: iso(AFTER_CLOSE) }, { state: "on" }) }) };
+    const standing: MorningReads["standing"] = { ok: true, asOf: iso(AFTER_CLOSE), view: standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: iso(AFTER_CLOSE - 30_000) }, { state: "on", reported_at: iso(AFTER_CLOSE - 1_000) }) }) };
     const said = morningView(morningInput(reads(AFTER_CLOSE, { control: disarmedBy("OWNER"), audit: armedFirst, standing }))).verdict.sentence;
     expect(said).toMatch(/^You switched trading off, and you have given a new yes since\. Automatic arming is on, so the desk may arm itself\. This page could not see/);
     expect(said).not.toMatch(/still off|no trade/);
@@ -731,7 +731,7 @@ describe("stops, kills and latches", () => {
       });
       it("a stop of today that ends the yes he gave after his own does not bring his own back", () => {
         const his: Ev[] = [...start, [D(8, "10:00"), "disarm"], [D(8, "11:00"), "standing_grant"]];
-        const wasOff = good(reads(MORNING, { audit: list(...his), control: off(MORNING, "OWNER", D(8, "10:00")), trades: QUIET, standing: { ok: true, asOf: iso(MORNING), view: standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: iso(D(8, "11:00")) }, { state: "on" }) }) } })).verdict;
+        const wasOff = good(reads(MORNING, { audit: list(...his), control: off(MORNING, "OWNER", D(8, "10:00")), trades: QUIET, standing: { ok: true, asOf: iso(MORNING), view: standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: iso(D(8, "11:00")) }, { state: "on", reported_at: iso(MORNING - 20_000) }) }) } })).verdict;
         expect(wasOff).toMatchObject({ kind: "own_stop" });
         const autoOff: MorningReads["standing"] = { ok: true, asOf: iso(MORNING), view: standingView({ kill: KILLS_READ, auto: autoAnswer({}, { state: "off" }) }) };
         for (const [evs, c] of [[[[D(9, "07:30"), "disarm", desk]], off(MORNING, "LATCH", D(9, "07:30"))], [[[D(9, "07:30"), "kill", ROOT]], control(MORNING, (x) => ((x.kill = { ...x.kill, root: { state: 1, unreadable: false } }), (x.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 2, disarm: { reason_code: "OWNER", ts: iso(D(8, "10:00")) } }])))]] as [Ev[], ApiResult<ControlState>][]) {
@@ -846,7 +846,7 @@ describe("stops, kills and latches", () => {
         x.arms = [{ account_ref: ACCOUNT, armed: record !== null && ends! > t, record, seq: last?.seq ?? 0, disarm: last?.action === "disarm" ? { reason_code: last.actor === "execution" ? "LATCH" : "OWNER", ts: last.ts } : null }];
         x.kill = { root: { state: root ? 1 : null, unreadable: false }, engines: Object.fromEntries(ENGINES.map((e) => [e, merged(e)])) } as ControlState["kill"];
       });
-      const standing: MorningReads["standing"] = { ok: true, asOf: iso(t), view: standingView({ kill: KILLS_READ, auto: autoAnswer(yes ? { granted: true, granted_at: iso(t - 1000), figures_match: true, figures_checked_at: iso(t) } : {}, { state: yes ? "on" : "off" }) }) };
+      const standing: MorningReads["standing"] = { ok: true, asOf: iso(t), view: standingView({ kill: KILLS_READ, auto: autoAnswer(yes ? { granted: true, granted_at: iso(t - 1000), figures_match: true, figures_checked_at: iso(t) } : {}, { state: yes ? "on" : "off", reported_at: iso(t - 500) }) }) };
       const input = morningInput(reads(t, { control: c, audit: audit(seen.filter((x) => x.actor !== SERVER).reverse()), standing }));
       const day = input.night.kind === "session" ? input.night.day : null;
       const yesOf = { fact: "yes" as const, day };
