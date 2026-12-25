@@ -31,6 +31,26 @@ describe("automatic arming on the morning page", () => {
       expect(autoOf(r, NOW).chip?.word).toBe(switchHead(r.view, "current").word);
     }
   });
+  it("a yes the order service has not answered, and one it still calls suspended, in the Switch page's reading and word", () => {
+    const YES = { ...GRANTED, granted_at: iso(NOW - 120_000) };
+    const cases: [string, string, unknown][] = [
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 150_000) })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 120_000) })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on" })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 150_000) })],
+      ["still_suspended", "Still suspended", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 60_000) })],
+      ["on", "On", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 60_000) })],
+    ];
+    for (const [state, word, auto] of cases) {
+      const got = autoOf(read(auto), NOW);
+      expect(got.state, word).toBe(state);
+      expect(got.said).toEqual({ arming: state, granted: true });
+      expect(got.chip?.word).toBe(word);
+      expect(got.chip?.tone).not.toBe("good");
+      // An old answer decides nothing, and still tells what it said.
+      expect(autoOf(read(auto, iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: state, granted: true } });
+    }
+  });
   it("is never drawn green: it is not a result of the night", () => {
     expect(switchHead(read(on).view, "current").tone).toBe("good");
     expect(autoOf(read(on), NOW).chip).toEqual({ word: "On", tone: "neutral", unknown: false });
