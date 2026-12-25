@@ -16,7 +16,7 @@ export type StandingAction = typeof GRANT | typeof REVOKE;
 export type SwitchState = "on" | "off" | "suspended" | "not_known";
 /**
  * Why the state is not known: the api says the order service has not reported (`no_report`), the answer carries no
- * state or a word that is not one (`not_said`), it says on without saying granted (`disagrees`), or it could not be
+ * state or a word that is not one (`not_said`), it says on without saying granted, or off and granted (`disagrees`), or it could not be
  * read at all (`read_failed`).
  */
 export type NotKnownWhy = "no_report" | "not_said" | "disagrees" | "read_failed";
@@ -114,9 +114,11 @@ export function standingView(body: unknown): StandingView {
   const granted = typeof auto.granted === "boolean" ? auto.granted : null;
   const said = sw !== null && isStr(sw.state) && STATES.includes(sw.state) ? (sw.state as SwitchState) : null;
   // "On" is a standing yes in force with the order service reporting. An answer that says on and does not say the
-  // yes is in force disagrees with itself: not known, never on.
-  const state: SwitchState = said === null || (said === "on" && granted !== true) ? "not_known" : said;
-  const why: NotKnownWhy | null = state !== "not_known" ? null : said === null ? "not_said" : said === "on" ? "disagrees" : "no_report";
+  // yes is in force disagrees with itself: not known, never on. So does one that says off with the yes in force: it is
+  // not to be trusted as off either.
+  const disagrees = (said === "on" && granted !== true) || (said === "off" && granted === true);
+  const state: SwitchState = said === null || disagrees ? "not_known" : said;
+  const why: NotKnownWhy | null = state !== "not_known" ? null : said === null ? "not_said" : disagrees ? "disagrees" : "no_report";
   const grantedAt = isInstant(auto.granted_at) ? auto.granted_at : null;
   const checkedAt = isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null;
   const dated = grantedAt !== null && checkedAt !== null;

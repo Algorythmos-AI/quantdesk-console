@@ -32,11 +32,11 @@ describe("automatic arming on the morning page", () => {
     expect(switchHead(read(on).view, "current").tone).toBe("good");
     expect(autoOf(read(on), NOW).chip).toEqual({ word: "On", tone: "neutral", unknown: false });
     const differs = autoOf(read(autoAnswer({ ...GRANTED, figures_match: false }, { state: "on" })), NOW);
-    expect(differs).toEqual({ state: "on", chip: { word: "On, limits differ", tone: "warn", unknown: false } });
+    expect(differs).toMatchObject({ state: "on", chip: { word: "On, limits differ", tone: "warn", unknown: false } });
   });
   it("an api that does not serve it is not served; an answer that is there and cannot be read is not known", () => {
-    expect(autoOf(read(undefined), NOW)).toEqual({ state: "not_served", chip: null });
-    for (const broken of [{}, null, "on", { granted: true }, { switch: { state: "ON" } }, autoAnswer({ granted: false }, { state: "on" })]) expect(autoOf(read(broken), NOW).state).toBe("not_known");
+    expect(autoOf(read(undefined), NOW)).toMatchObject({ state: "not_served", chip: null });
+    for (const broken of [{}, null, "on", { granted: true }, { switch: { state: "ON" } }, autoAnswer({ granted: false }, { state: "on" }), autoAnswer(GRANTED, { state: "off" })]) expect(autoOf(read(broken), NOW).state).toBe("not_known");
   });
   it("a read that failed is not known", () => {
     expect(autoOf({ ok: false, reason: "unavailable", view: READ_FAILED }, NOW)).toMatchObject({ state: "not_known", chip: { word: "Not known", unknown: true } });

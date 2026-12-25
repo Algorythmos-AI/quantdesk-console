@@ -427,8 +427,8 @@ export function morningView(input: MorningInput): MorningView {
   // A kill in force blocks an automatic arming too. A disarm does not: a yes given after it lets the desk arm itself.
   const rootKill = inForce.some((s) => s.what === "kill" && s.engine === null);
   const byDisarmAlone = inForce.some((s) => s.what === "disarm") && !rootKill;
-  const autoNote = ownStops.length === 0 || (rootKill && input.auto === "on") ? "" : AUTO_NOTE[input.auto];
   const rearmable = byDisarmAlone && (input.auto === "on" || input.auto === "not_known");
+  const autoNote = ownStops.length === 0 || (input.auto === "on" && !rearmable && inForce.length > 0) ? "" : AUTO_NOTE[input.auto];
   const ownNow = `${inForce.length === 0 || rearmable ? "" : killed ? ", and it is still on" : ", and it is still off"}.${rearmable && input.auto === "on" ? " You have given a new yes since." : ""}${autoNote}`;
   const stopNow = rearmable
     ? input.auto === "on"
@@ -459,7 +459,7 @@ export function morningView(input: MorningInput): MorningView {
     needsYou = missing.flatMap((m) => (m.visible ? [m.todo ?? `This page could not read ${m.what}.`] : []));
     needsNote = "Nothing you can do on this page. It cannot check the whole night yet, so do not count the night as checked.";
   } else if (ownStops.length > 0) {
-    verdict = { kind: "owner_off", word: "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${lifted}${lastOne === "" ? "" : ` The market was closed. ${lastOne}`}` };
+    verdict = { kind: "owner_off", word: rearmable ? "Stopped by you" : "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${lifted}${lastOne === "" ? "" : ` The market was closed. ${lastOne}`}` };
     needsYou = [];
   } else if (night.kind === "closed") {
     verdict = { kind: "closed", word: "Closed", headline: "No session: the market was closed", sentence: lastOne };

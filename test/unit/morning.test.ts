@@ -651,6 +651,13 @@ describe("a stop of the owner's beside automatic arming", () => {
       expect(s).toMatch(/the desk may arm itself/);
     }
   });
+  it("the badge does not say that the desk is off once a new yes was given", () => {
+    const word = (auto: MorningInput["auto"], events: Stop[]) => morningView(night({ auto, stops: { read: "yes", events } })).verdict.word;
+    expect(word("on", [disarm()])).toBe("Stopped by you");
+    expect(word("not_known", [disarm()])).toBe("Stopped by you");
+    for (const auto of ["not_served", "off", "suspended"] as const) expect(word(auto, [disarm()])).toBe("Off by you");
+    expect(word("on", [kill(null)])).toBe("Off by you");
+  });
   it("a disarm, and automatic arming that could not be read: no promise that the desk stays off", () => {
     for (const s of both("not_known", [disarm()])) {
       expect(s).not.toMatch(/no trade|still off/);
@@ -672,7 +679,7 @@ describe("a stop of the owner's beside automatic arming", () => {
     }
   });
   it("beside a kill in force it is never said that the desk may arm itself, whatever the two reads say", () => {
-    for (const events of [[kill(null)], [kill(null), disarm()]]) for (const s of both("on", events)) expect(s).not.toMatch(/arm itself/);
+    for (const events of [[kill(null)], [kill(null), disarm()], [kill("gap_hunter")]]) for (const s of both("on", events)) expect(s).not.toMatch(/arm itself/);
   });
   it("an api that does not serve it: the words are the ones without it", () => {
     expect(both("not_served", [disarm()])[0]).toBe("This is your own stop, not a fault. Your stop is still on: the desk opens no trade until you lift it.");

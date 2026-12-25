@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CalendarClock, CircleCheck, CircleHelp, ClipboardList, Hand, ListChecks, Moon, OctagonAlert, Search, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Sourced } from "@/components/client/ages";
 import { LocalTime } from "@/components/client/local-time";
 import { PendingMark } from "@/components/client/pending-mark";
 import { NyTime } from "@/components/ny-time";
@@ -11,8 +12,9 @@ import { morningView, nightWords, tonightOf, type Chip, type MorningLine, type T
 import { autoOf } from "@/lib/morning-auto";
 import { calendarDays, morningInput, readMorning, type MorningReads } from "@/lib/morning-input";
 import { nyStamp } from "@/lib/ny";
-import { label } from "@/lib/safety";
+import { CONTROL_LATE_AFTER_S, label } from "@/lib/safety";
 import { snapshotSource } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -93,7 +95,7 @@ function Night({ r }: { r: MorningReads }) {
   const tonight = tonightOf(calendarDays(r), r.atMs);
   const asAt = new Date(r.atMs).toISOString();
   const look = LOOK[view.verdict.kind];
-  const auto = autoOf(r.standing, r.atMs).chip;
+  const { chip: auto, f: autoAge } = autoOf(r.standing, r.atMs);
   const calendarFailed = !r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null;
   return (
     <div className="space-y-4">
@@ -177,7 +179,9 @@ function Night({ r }: { r: MorningReads }) {
               <Badge tone="neutral" unknown>not visible here</Badge>
             ) : (
               <>
-                <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
+                <Sourced f={autoAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}>
+                  <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
+                </Sourced>
                 <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
               </>
             )}

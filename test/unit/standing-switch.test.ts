@@ -551,3 +551,11 @@ describe("calls on their way", () => {
     expect(endStanding(NO_CALLS, "standing_grant", done)).toEqual(NO_CALLS);
   });
 });
+
+describe("an answer that disagrees with itself", () => {
+  it("off, with the yes said to be in force, is not known: it is never trusted as off", () => {
+    expect(standingView({ auto: autoAnswer({ granted: true }, { state: "off" }) })).toMatchObject({ state: "not_known", why: "disagrees" });
+    // Off with no yes, or with nothing said of one, stays off.
+    for (const granted of [false, null]) expect(standingView({ auto: autoAnswer({ granted }, { state: "off" }) }).state).toBe("off");
+  });
+});
