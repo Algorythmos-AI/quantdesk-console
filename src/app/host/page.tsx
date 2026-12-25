@@ -35,7 +35,7 @@ const WANTED: { service: string; checks: { name: string; label: string }[] }[] =
     checks: [
       { name: "journal", label: "Journal" },
       { name: "broker_view", label: "Broker view" },
-      { name: "reconcile", label: "Reconcile" },
+      { name: "reconcile", label: "Live account check" },
       { name: "stream", label: "Trade updates stream" },
       { name: "lease", label: "Account lease" },
       { name: "calendar", label: "Calendar" },

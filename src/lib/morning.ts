@@ -1,0 +1,560 @@
+import { nyDate, nyStamp } from "./ny";
+import { label, type Tone } from "./safety";
+import type { Calendar } from "./types";
+
+// The morning page: one verdict on the night that has just ended, for a reader who was away from the desk.
+//
+// Everything here is worked out from a closed input: no read is made and no clock is looked at. Each fact in the input
+// is yes, no, not known, or not visible here (the api does not serve it yet), and the rules are complete over all four:
+// when the api starts to serve the night's own record, only what fills the input changes (lib/morning-input.ts).
+//
+// The rules are tried in a fixed order and the first that applies decides (`morningView`): a fault that was read;
+// then something the verdict rests on that was not read; then the owner's own stop; then a day with no session; then
+// a clean night on which something did not run; and last, with nothing left to doubt, a night that worked (rule 7).
+
+/** One fact as it was read. "not_visible": the api does not serve it yet, so no read could have found it. */
+export type Fact = "yes" | "no" | "not_known" | "not_visible";
+
+/** A fact recorded for one session. `day` is that session's New York day: an answer for another day says nothing here. */
+export interface Recorded {
+  fact: Fact;
+  day: string | null;
+}
+
+export type CalendarDay = Calendar["days"][number];
+
+/**
+ * The night the page reports: the latest New York day that has ended. A session day ends at its close; a day with no
+ * session has nothing to wait for. `runningNow`: a later session is open at this moment.
+ */
+export type Night =
+  | { kind: "session"; day: string; runningNow: boolean }
+  | { kind: "closed"; day: string; lastSession: string | null; runningNow: boolean }
+  | { kind: "not_known" };
+
+/** The session the facts are about: the night's own, or on a closed day the last one before it; null when there is none. */
+export const sessionOf = (night: Night): string | null => (night.kind === "session" ? night.day : night.kind === "closed" ? night.lastSession : null);
+
+const DAY_MS = 86_400_000;
+const shift = (date: string, days: number): string => new Date(Date.parse(`${date}T12:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+type DayRead = { kind: "session"; open: number; close: number; row: CalendarDay } | { kind: "closed" } | { kind: "unreadable" } | { kind: "missing" };
+
+/** One day of the calendar as it can be read: a row with one time and not the other, or times out of order, cannot. */
+function readDay(days: readonly CalendarDay[], date: string): DayRead {
+  const row = days.find((d) => d.date === date);
+  if (!row) return { kind: "missing" };
+  if (row.open === null && row.close === null) return { kind: "closed" };
+  if (row.open === null || row.close === null) return { kind: "unreadable" };
+  const open = Date.parse(row.open);
+  const close = Date.parse(row.close);
+  if (!Number.isFinite(open) || !Number.isFinite(close) || close <= open) return { kind: "unreadable" };
+  return { kind: "session", open, close, row };
+}
+
+/** The last session before `date`, through closed days only; null when the calendar read does not reach one. */
+function lastSessionBefore(days: readonly CalendarDay[], date: string): string | null {
+  for (let d = shift(date, -1); ; d = shift(d, -1)) {
+    const r = readDay(days, d);
+    if (r.kind === "session") return d;
+    if (r.kind !== "closed") return null;
+  }
+}
+
+/**
+ * Which night to report at `nowMs`, from the calendar's own rows. After today's close it is today's session; on a day
+ * with no session it is that day; before the open, and while a session runs, it is the day before. A day the calendar
+ * does not hold, or holds unreadably, is not known: never a weekday guess.
+ */
+export function reportedNight(days: readonly CalendarDay[], nowMs: number): Night {
+  const today = nyDate(nowMs);
+  const t = readDay(days, today);
+  if (t.kind === "missing" || t.kind === "unreadable") return { kind: "not_known" };
+  if (t.kind === "closed") return { kind: "closed", day: today, lastSession: lastSessionBefore(days, today), runningNow: false };
+  if (nowMs >= t.close) return { kind: "session", day: today, runningNow: false };
+  const runningNow = nowMs >= t.open;
+  const before = shift(today, -1);
+  const p = readDay(days, before);
+  if (p.kind === "session") return { kind: "session", day: before, runningNow };
+  if (p.kind === "closed") return { kind: "closed", day: before, lastSession: lastSessionBefore(days, before), runningNow };
+  return { kind: "not_known" };
+}
+
+export interface SessionTimes {
+  day: string;
+  open: string;
+  close: string;
+  halfDay: boolean;
+}
+
+/** What comes next: a session running now, one that opens within a day ("tonight"), none tonight, or not known. */
+export type Tonight = { kind: "running"; day: string; close: string } | ({ kind: "tonight" } & SessionTimes) | { kind: "none"; next: SessionTimes | null } | { kind: "not_known" };
+
+export function tonightOf(days: readonly CalendarDay[], nowMs: number): Tonight {
+  let read = 0;
+  for (let d = nyDate(nowMs); ; d = shift(d, 1)) {
+    const r = readDay(days, d);
+    if (r.kind === "missing" || r.kind === "unreadable") break;
+    read += 1;
+    if (r.kind !== "session" || nowMs >= r.close) continue;
+    if (nowMs >= r.open) return { kind: "running", day: d, close: r.row.close! };
+    const s: SessionTimes = { day: d, open: r.row.open!, close: r.row.close!, halfDay: r.row.half_day };
+    return r.open - nowMs <= DAY_MS ? { kind: "tonight", ...s } : { kind: "none", next: s };
+  }
+  // No session ahead in the days read. "None tonight" needs today and tomorrow both read; fewer is not known.
+  return read >= 2 ? { kind: "none", next: null } : { kind: "not_known" };
+}
+
+/**
+ * Something that stopped trading. A disarm or a kill is the owner's or the desk's own ("system"). `openingRow`: the
+ * disarm written when a journal is first made. `standing`: it is still in force.
+ * That opening row: Nobody decided it, so it never counts as the owner stopping the desk.
+ */
+export type Stop =
+  | { what: "disarm"; by: "owner"; openingRow: boolean; standing: boolean }
+  /** `since`: its day, when it is older than the session reported and trading is still off; "not_known" when no read says its day. */
+  | { what: "disarm"; by: "system"; code: string | null; since: string | null }
+  /** `engine`: the one engine the switch stops, or null for the switch that stops the whole desk. */
+  | { what: "kill"; by: "owner" | "system"; engine: string | null; standing: boolean };
+
+/** The end-of-day check of the books against the broker, as recorded for one session. */
+export type Books = { state: "not_visible" } | { state: "not_known" } | { state: "read"; day: string; result: string; mismatches: number | null; orphans: number | null };
+
+export interface MorningInput {
+  night: Night;
+  /**
+   * Whether trading was armed for the session, read from the control state's arming record (or the audit list's arm
+   * row) and from nothing else. An engine's own armed flag only tells that the engine is running: it has no place
+   * here.
+   */
+  armRecordInControl: Recorded;
+  /** Whether execution took that arming up. The record is written before execution reads it, so it is only a request. */
+  armTakenUp: Recorded;
+  /** Why it did not arm, in plain words; null while that is not served. */
+  whyNotArmed: string | null;
+  /** The stops and kills that count for this night, and whether they could be read whole. */
+  stops: { read: Fact; events: Stop[] };
+  /** Every latch code a snapshot row lists. Any one is red. */
+  latches: string[];
+  /** The session's closed trades: a count, never a result. */
+  trades: { read: Fact; count: number | null };
+  /**
+   * What is open at the broker now, from execution's snapshots: a count is null when it could not be read. `fresh`:
+   * every snapshot behind the counts is within its limit. `brokerViewOk`: execution's own checks of its view of the
+   * broker, and of its records against it, are both ok. Without both, "nothing open" is what was last seen, not what is so.
+   */
+  account: { positionsOpen: number | null; withoutStop: number | null; workingOrders: number | null; fresh: Fact; brokerViewOk: Fact; openSeenBeforeClose: boolean };
+  /** What the broker holds that the desk cannot account for, as execution's check against the broker names it. */
+  unaccounted: ("order" | "position")[];
+  books: Books;
+  /** Whether the bot ran from its start to a clean finish. */
+  botFinished: Recorded;
+  /** "yes": an alert to the owner is known to be lost. "no" is weaker than it looks: a lost alert cannot always be seen. */
+  pageKnownLost: Fact;
+  oneContractTest: "passed" | "not_yet" | "failed" | "not_known" | "not_visible";
+  /** The last backup's day, printed for the reader when there is one. No rule looks at it. */
+  backupDay: string | null;
+}
+
+export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "green";
+
+/** A state as a word with its tone; `unknown` draws the question mark. Never colour alone (rule 7). */
+export interface Chip {
+  word: string;
+  tone: Tone;
+  unknown: boolean;
+}
+export interface MorningLine {
+  label: string;
+  chip: Chip;
+  note: string;
+}
+export interface MorningRow extends MorningLine {
+  key: "bot" | "armed" | "trades" | "closed" | "books";
+}
+
+export interface MorningView {
+  verdict: { kind: VerdictKind; word: string; headline: string; sentence: string };
+  /** What the owner can do, in order. */
+  needsYou: string[];
+  /** Said when that list is empty: over "not known" it never says that nothing needs the owner. */
+  needsNote: string;
+  /** On a closed day, the last session, which the rows then tell of. */
+  rowsAbout: string | null;
+  rows: MorningRow[];
+  /** The one-contract test, on a night that had a session: said on its own, whatever the verdict. */
+  oneContractTest: MorningLine | null;
+  pages: MorningLine;
+  backup: string | null;
+}
+
+const chip = (word: string, tone: Tone, unknown = false): Chip => ({ word, tone, unknown });
+const YES = chip("Yes", "good");
+const NOT_KNOWN = chip("Not known", "warn", true);
+const NOT_VISIBLE = chip("Not visible here", "neutral", true);
+const NO_SESSION = chip("No session", "neutral");
+const NOT_SHOWN = "Not shown on this console yet.";
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+const positions = (n: number) => plural(n, "position", "positions");
+const orders = (n: number) => plural(n, "order", "orders");
+const lowerFirst = (s: string) => (/^[A-Z][a-z ]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
+const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+
+/** A code's own words, or null: only a code that is listed, never a name every object answers to. */
+const wordsFor = (words: Readonly<Record<string, string>>, code: string): string | null => (Object.hasOwn(words, code) ? words[code]! : null);
+
+/**
+ * The latches that have plain words here, by the name execution's snapshot lists: the latch's own, in capitals. A file
+ * of a latch that cannot be read is listed under the same name, as in force. Any other name is still a latch that
+ * tripped, shown as its code.
+ */
+const LATCH_WORDS: Readonly<Record<string, string>> = {
+  DAY: "the loss limit for the day is on",
+  WEEK: "the loss limit for the week is on",
+  CORRELATED: "engines lost together",
+  ENGINE: "an engine reached its own loss limit",
+  UNPROTECTED: "a position was left without a stop",
+  STOP_SLIPPAGE: "stops filled worse than they should",
+  FOLDER: "the latch files could not be read",
+  ENGINE_SILENT: "an engine went silent",
+  EXIT_NOT_FLAT: "an exit did not get the position flat",
+  SELL_REFUSED: "the broker refused a sell",
+  HELD_PAST_CLOSE: "a position was held past the close",
+  BLIND_EXITS: "exits were sent blind more than once",
+};
+/** An alert names the same latch with a prefix (LATCH_UNPROTECTED) or by its reason (DAY_LOSS): one name for each. */
+const latchName = (code: string): string => code.replace(/^LATCH_/, "").replace(/^(DAY|WEEK|CORRELATED|ENGINE)_LOSS$/, "$1");
+
+/** Why the desk disarmed itself, by control@1's reason code; a code with no words here is shown as itself. */
+const DISARM_WORDS: Readonly<Record<string, string>> = {
+  LATCH: "a safety latch tripped",
+  JOURNAL_FAILURE: "its journal failed",
+  RECONCILE_MISMATCH: "the broker and its own records disagree",
+  CLOCK_SKEW: "its clock is off",
+  ENTITLEMENT_LOST: "it lost its market data rights",
+  CONTRACT_MISMATCH: "its parts do not speak the same contract",
+};
+function disarmWords(code: string | null): string {
+  if (code === null) return "and this page does not show why";
+  const words = wordsFor(DISARM_WORDS, code);
+  return words ? `because ${words}` : `(code ${code})`;
+}
+function latchHeadline(code: string): string {
+  const words = wordsFor(LATCH_WORDS, latchName(code));
+  return words ? `A safety latch is on: ${words}` : `A latch tripped (${code})`;
+}
+
+/** A record's answer for the night reported: one made for another session, or for no session, is not known. */
+function forNight(r: Recorded, night: Night): Fact {
+  if (r.fact !== "yes" && r.fact !== "no") return r.fact;
+  return r.day !== null && r.day === sessionOf(night) ? r.fact : "not_known";
+}
+
+/** Whether it armed: no record is no; a record is a yes only once execution took it up, and otherwise says as much as that does. */
+function armedFact(input: MorningInput): { fact: Fact; record: Fact } {
+  const record = forNight(input.armRecordInControl, input.night);
+  return { record, fact: record === "yes" ? forNight(input.armTakenUp, input.night) : record };
+}
+
+const count = (v: number | null): number | null => (v !== null && Number.isInteger(v) && v >= 0 ? v : null);
+
+/** The end-of-day results that say a difference was found. Any other that is not "OK" is a check that was not made. */
+const NOT_FLAT = "EOD_NOT_FLAT";
+const DIFFERENCE: readonly string[] = ["RECONCILE_MISMATCH", NOT_FLAT];
+
+/**
+ * Whether the books match the broker. Only "OK" with no mismatch and no orphan is a match: the check can say OK over
+ * an order nobody accounts for, so a count that is missing is not known, never taken as none. A check that could not
+ * be made (the broker did not answer, the run failed) found nothing, so it is not known and never a difference.
+ */
+function booksFact(b: Books, night: Night): Fact {
+  if (b.state !== "read") return b.state;
+  if (b.day !== sessionOf(night)) return "not_known";
+  const mismatches = count(b.mismatches);
+  const orphans = count(b.orphans);
+  if ((mismatches ?? 0) > 0 || (orphans ?? 0) > 0 || DIFFERENCE.includes(b.result)) return "no";
+  return b.result !== "OK" || mismatches === null || orphans === null ? "not_known" : "yes";
+}
+
+type ClosedWhy = "open" | "unaccounted" | "orders" | "orders_last_heard" | "running" | "no_calendar" | "unread" | "last_seen" | null;
+
+/**
+ * Whether everything is closed at the broker, read on its own from the snapshots and never from the books check
+ * (that check looks at fills, so it can pass while a contract is still held). A position seen open after the close is
+ * a no, from an old reading too. Nothing open is a yes only from a fresh reading that execution's own check of its
+ * broker view vouches for. While a session runs, what is open now says nothing of how the night ended.
+ */
+function closedFact(a: MorningInput["account"], unaccounted: MorningInput["unaccounted"], night: Night): { fact: Fact; why: ClosedWhy } {
+  const anyOpen = (a.positionsOpen ?? 0) > 0 || (a.workingOrders ?? 0) > 0;
+  if (night.kind !== "not_known" && night.runningNow) return { fact: "not_known", why: "running" };
+  if (anyOpen && night.kind === "not_known") return { fact: "not_known", why: "no_calendar" };
+  if ((a.positionsOpen ?? 0) > 0) return { fact: "no", why: "open" };
+  if (unaccounted.length > 0) return { fact: "no", why: "unaccounted" };
+  if (a.positionsOpen === null || a.workingOrders === null) return { fact: "not_known", why: "unread" };
+  // An order last heard working may have filled since: an old reading of it says neither closed nor open.
+  if (a.fresh !== "yes" || a.brokerViewOk !== "yes") return { fact: "not_known", why: a.workingOrders > 0 ? "orders_last_heard" : "last_seen" };
+  if (a.workingOrders > 0) return { fact: "no", why: "orders" };
+  return { fact: "yes", why: null };
+}
+
+interface Finding {
+  headline: string;
+  todo: string;
+}
+
+const ordersHeard = (n: number): string => `${plural(n, "order was", "orders were")} working when last heard`;
+
+/** What was seen open, and when: a reading made before the close does not say that anything was open after it. */
+const stillOpen = (a: MorningInput["account"]): string =>
+  a.openSeenBeforeClose ? `${positions(a.positionsOpen!)} ${a.positionsOpen === 1 ? "was" : "were"} open when last heard, before the close` : `${positions(a.positionsOpen!)} still open after the close${a.fresh === "yes" ? "" : " when last heard"}`;
+
+/** Every known fault, the most pressing first. Each is something that was read, never something that was not. */
+function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, books: Fact): Finding[] {
+  const out: Finding[] = [];
+  const a = input.account;
+  const heard = a.fresh === "yes" ? "" : " when last heard";
+  // While a session runs a stop is taken off for a moment to send an exit: that session's own pages watch it, not this one.
+  const running = input.night.kind !== "not_known" && input.night.runningNow;
+  // Without the calendar nothing says whether one runs, so it is no fault then either: it is said under Needs you.
+  if ((a.withoutStop ?? 0) > 0 && input.night.kind !== "not_known" && !running) out.push({ headline: `${positions(a.withoutStop!)} without a stop at the broker${heard}`, todo: "Open Live now and check at the broker that every position has a stop." });
+  if (closed.why === "open") out.push({ headline: stillOpen(a), todo: "Open Live and check the open position at the broker." });
+  if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
+  if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
+  for (const headline of new Set(input.latches.map(latchHeadline))) out.push({ headline, todo: "Open Today to see the latch and what it holds off." });
+  const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : `, and it is still off since ${nyStamp(s.since)}`}`] : [])));
+  for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: "Open Today and find out why the desk switched trading off." });
+  if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: "Open Today and look at the kill switches." });
+  if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
+  else if (books === "no") out.push({ headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
+  if (input.pageKnownLost === "yes") out.push({ headline: "An alert to you is known to be lost", todo: "Check that alerts reach you: one could be neither sent nor kept for later." });
+  return out;
+}
+
+interface Facts {
+  armed: { fact: Fact; record: Fact };
+  bot: Fact;
+  books: Fact;
+  trades: Fact;
+  closed: { fact: Fact; why: ClosedWhy };
+}
+interface Missing {
+  what: string;
+  visible: boolean;
+  todo: string | null;
+}
+
+/** What was not read of a session itself, needed for its verdict and said of the last one on a closed day. */
+const unseenOf = (f: Facts): string[] =>
+  (
+    [
+      [f.armed.fact, f.armed.record === "yes" ? "whether the arming was taken up" : "whether it armed"],
+      [f.trades, "its trades"],
+      [f.books, "whether the books match the broker"],
+      [f.bot, "whether the bot ran to its finish"],
+    ] as [Fact, string][]
+  ).flatMap(([fact, what]) => (fact === "yes" || fact === "no" ? [] : [what]));
+
+/** What a night of this kind needs, and of that, what was not read: each with what is missing and what to do. */
+function missingOf(input: MorningInput, facts: Facts): Missing[] {
+  const { night } = input;
+  const out: Missing[] = [];
+  const need = (fact: Fact, what: string, todo: string | null) => {
+    if (fact !== "yes" && fact !== "no") out.push({ what, visible: fact !== "not_visible", todo });
+  };
+  if (night.kind === "not_known") out.push({ what: "which night this is", visible: true, todo: "Open Calendar: the session calendar could not be read, so this page cannot say which night it reports." });
+  if (night.kind === "session") need(facts.armed.fact, facts.armed.record === "yes" ? "whether the arming was taken up" : "whether it armed", "Open Today to see the arming: this page could not read it for this session.");
+  need(input.stops.read === "yes" ? "yes" : input.stops.read === "not_visible" ? "not_visible" : "not_known", "whether anything stopped it", "Open Today to see the kill switches and the arming: this page could not read every stop.");
+  if (night.kind === "session") need(facts.trades, "the night's trades", "Open Trades: this page could not count the night's trades.");
+  need(facts.closed.fact, "whether everything is closed", facts.closed.why === "running" ? "Open Live: a session is running now, so this page cannot say how the night ended." : "Open Live to see positions and orders: this page could not confirm that everything is closed.");
+  if (night.kind === "session") {
+    need(facts.books, "whether the books match the broker", null);
+    need(facts.bot, "whether the bot ran to its finish", null);
+  }
+  return out;
+}
+
+/**
+ * The page's whole answer for one night: the verdict, what needs the owner, and the five rows. Pure: the same input
+ * gives the same words.
+ */
+export function morningView(input: MorningInput): MorningView {
+  const { night } = input;
+  // The rows tell of the session reported; on a closed day, of the last one.
+  const about = sessionOf(night) !== null;
+  const arming = armedFact(input);
+  const armed = arming.fact;
+  const bot = forNight(input.botFinished, night);
+  const books = booksFact(input.books, night);
+  const closed = closedFact(input.account, input.unaccounted, night);
+  // A count is a count only when the list was read whole and holds one.
+  const tradesRead = input.trades.read === "yes" && count(input.trades.count) !== null;
+  const trades: Fact = tradesRead ? "yes" : input.trades.read === "not_visible" ? "not_visible" : "not_known";
+
+  const faults = faultsOf(input, closed, books);
+  const facts: Facts = { armed: arming, bot, books, trades, closed };
+  const missing = missingOf(input, facts);
+  const ownStops = input.stops.events.flatMap((s) => (s.by === "owner" && !(s.what === "disarm" && s.openingRow) ? [{ what: s.what, standing: s.standing, engine: s.what === "kill" ? s.engine : null }] : []));
+  const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
+  const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: look at it before the next session." : null;
+  const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
+  const extras = [bare, ordersLeft, testFailed].filter((x): x is string => x !== null);
+
+  let verdict: MorningView["verdict"];
+  let needsYou: string[];
+  let needsNote = "Nothing seen here needs you.";
+  // Those still in force are the ones to tell of; one that has ended only when none is.
+  const inForce = ownStops.filter((s) => s.standing);
+  const told = inForce.length > 0 ? inForce : ownStops;
+  const killed = told.length > 0 && told.every((s) => s.what === "kill");
+  const names = (stops: typeof ownStops): string[] => [...new Set(stops.flatMap((s) => (s.engine === null ? [] : [label(s.engine)])))];
+  // One engine's switch is that engine's alone: the desk is off only by the root switch or a disarm.
+  const ownWords = !killed ? "You switched trading off" : told.some((s) => s.engine === null) ? "You set a kill switch" : `You set the kill switch of ${list(names(told))}`;
+  const ownNow = inForce.length === 0 ? "" : killed ? ", and it is still on" : ", and it is still off";
+  const lifted =
+    inForce.length === 0
+      ? "Your stop is no longer on."
+      : inForce.some((s) => s.engine === null)
+        ? "Your stop is still on: the desk opens no trade until you lift it."
+        : `Your stop is still on: ${list(names(inForce))} ${names(inForce).length === 1 ? "opens" : "open"} no trade until you lift it. An engine's switch stops that engine only.`;
+  // On a closed day: the last session, and what is known and not known of it, whichever verdict that day has.
+  const unseen = unseenOf(facts);
+  const lastOne =
+    night.kind !== "closed"
+      ? ""
+      : night.lastSession === null
+        ? "The last session is not in the calendar read here."
+        : `The last session was ${nyStamp(night.lastSession)}.${arming.record === "no" ? " No arming is on record for it." : ""}${unseen.length > 0 ? ` This page could not see ${list(unseen)}, so do not count that session as checked.` : ""}`;
+  if (lastOne !== "" && unseen.length > 0) needsNote = "Nothing seen here needs you, but this page could not check the whole of the last session.";
+  if (faults.length > 0) {
+    const rest = faults.slice(1).map((f) => lowerFirst(f.headline));
+    verdict = { kind: "red", word: "Problem", headline: faults[0]!.headline, sentence: rest.length > 0 ? `Also: ${rest.join("; ")}.` : "This is a fault. What to do is under Needs you." };
+    needsYou = [...new Set(faults.map((f) => f.todo))];
+  } else if (missing.length > 0) {
+    verdict = { kind: "not_known", word: "Not known", headline: "Do not assume it worked", sentence: `${ownStops.length > 0 ? `${ownWords}${ownNow}. ` : ""}${arming.record === "no" ? "No arming is on record for the session. " : ""}This page could not see ${list(missing.map((m) => m.what))}.` };
+    // What this console cannot show at all is said once, above: there is nothing the reader can press for it.
+    needsYou = missing.flatMap((m) => (m.visible ? [m.todo ?? `This page could not read ${m.what}.`] : []));
+    needsNote = "Nothing you can do on this page. It cannot check the whole night yet, so do not count the night as checked.";
+  } else if (ownStops.length > 0) {
+    verdict = { kind: "owner_off", word: "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${lifted}${lastOne === "" ? "" : ` The market was closed. ${lastOne}`}` };
+    needsYou = [];
+  } else if (night.kind === "closed") {
+    verdict = { kind: "closed", word: "Closed", headline: "No session: the market was closed", sentence: lastOne };
+    needsYou = [];
+  } else if (armed === "no" || bot === "no" || closed.fact === "no") {
+    const why = [armed === "no" ? "It did not arm" : null, bot === "no" ? "The bot did not run to its finish" : null, closed.fact === "no" ? "Orders are still working after the close" : null].filter((x): x is string => x !== null);
+    const rest = why.slice(1).map(lowerFirst);
+    verdict = { kind: "amber", word: "Check", headline: why[0]!, sentence: `No position is open and the books match the broker.${rest.length > 0 ? ` Also: ${rest.join("; ")}.` : ""}` };
+    needsYou = [
+      ...(armed === "no" ? [input.whyNotArmed ? `It did not arm. ${input.whyNotArmed}` : "Find out why it did not arm: this console does not show the reason yet."] : []),
+      ...(bot === "no" ? ["Find out why the bot stopped before its finish: this console does not show the reason yet."] : []),
+    ];
+  } else {
+    const closedTrades = count(input.trades.count) ?? 0;
+    verdict = { kind: "green", word: "Worked", headline: "Worked as planned", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.` };
+    needsYou = [];
+  }
+  // A fault's own steps come first; an order left working and a failed one-contract test are said under any verdict.
+  needsYou = [...needsYou, ...extras.filter((x) => !needsYou.includes(x))];
+
+  const noNight = night.kind === "not_known" ? { chip: NOT_KNOWN, note: "The session calendar could not be read, so the night is not known." } : { chip: NO_SESSION, note: "The market was closed." };
+  const row = (key: MorningRow["key"], label: string, of: { chip: Chip; note: string }): MorningRow => ({ key, label, ...of });
+  const byFact = (fact: Fact, yes: string, no: { chip: Chip; note: string }, unread: string) =>
+    fact === "yes" ? { chip: YES, note: yes } : fact === "no" ? no : fact === "not_visible" ? { chip: NOT_VISIBLE, note: NOT_SHOWN } : { chip: NOT_KNOWN, note: unread };
+
+  const a = input.account;
+  const heard = a.fresh === "yes" ? "" : " when last heard";
+  const closedRow: { chip: Chip; note: string } =
+    (a.withoutStop ?? 0) > 0 && night.kind !== "not_known" && closed.why !== "running"
+      ? { chip: chip("No", "bad"), note: `${positions(a.withoutStop!)} without a stop at the broker${heard}.` }
+      : closed.why === "open"
+        ? { chip: a.openSeenBeforeClose ? chip("Last seen open", "bad") : chip("No", "bad"), note: `${stillOpen(a)}.` }
+        : closed.why === "unaccounted"
+          ? { chip: chip("No", "bad"), note: "The broker holds something the desk's own records do not explain." }
+          : closed.why === "orders_last_heard"
+          ? { chip: NOT_KNOWN, note: `No position was open, but ${ordersHeard(a.workingOrders!)}, and one may have filled since.` }
+          : closed.why === "orders"
+          ? { chip: chip("No", "warn"), note: `No position is open, but ${orders(a.workingOrders!)} still working at the broker.` }
+          : closed.why === "running"
+            ? { chip: NOT_KNOWN, note: "A session is running now, so what is open now does not say how the night ended." }
+            : closed.why === "no_calendar"
+              ? { chip: NOT_KNOWN, note: "Something is open, and without the calendar this page cannot say whether the session is over." }
+              : closed.why === "unread"
+                ? { chip: NOT_KNOWN, note: "Positions and orders could not all be read." }
+                : closed.why === "last_seen"
+                  ? { chip: chip("Last seen", "warn", true), note: "Nothing open when last seen, but the desk could not confirm it with the broker just now." }
+                  : { chip: YES, note: "No position is open, and the desk has no order left at the broker." };
+
+  const n = count(input.trades.count);
+  const tradesRow: { chip: Chip; note: string } = tradesRead
+    ? n === 0
+      ? { chip: chip("None", "neutral"), note: "No trade closed in this session." }
+      : { chip: chip(plural(n!, "trade", "trades"), "neutral"), note: "Closed in this session. The detail is on Trades." }
+    : trades === "not_visible"
+      ? { chip: NOT_VISIBLE, note: NOT_SHOWN }
+      : n !== null && n > 0
+        ? { chip: chip(`At least ${n}`, "warn", true), note: "Not a whole count: a closed trade has no price on file, or a row could not be read. See Trades." }
+        : n === 0
+          ? { chip: NOT_KNOWN, note: "None was counted, but the count is not whole: a closed trade has no price on file, or a row could not be read. See Trades." }
+          : { chip: NOT_KNOWN, note: "The trades could not be read." };
+
+  const rows: MorningRow[] = [
+    row("bot", "Bot ran start to finish", about ? byFact(bot, "It started and finished cleanly.", { chip: chip("No", "warn"), note: "It did not run to a clean finish." }, "Its finish could not be read for this session.") : noNight),
+    row(
+      "armed",
+      "Armed",
+      !about
+        ? noNight
+        : arming.record === "yes" && armed !== "yes" && armed !== "no"
+          ? { chip: chip("On record", "neutral", true), note: "An arming for this session was recorded. Whether the desk took it up is not shown on this console yet." }
+          : byFact(
+              armed,
+              "The arming for this session was recorded and taken up.",
+              arming.record === "yes"
+                ? { chip: chip("Not taken up", "warn"), note: input.whyNotArmed ?? "An arming was recorded, but the desk did not take it up. The reason is not shown on this console yet." }
+                : { chip: chip("None on record", "warn"), note: input.whyNotArmed ?? "No arming is on record for this session. The reason is not shown on this console yet." },
+              "The arming record for this session could not be read.",
+            ),
+    ),
+    row("trades", "Trades", about ? tradesRow : noNight),
+    row("closed", "Everything closed", closedRow),
+    row("books", "Books match the broker", about ? byFact(books, "The end-of-day check found the books and the broker the same.", { chip: chip("No", "bad"), note: "The end-of-day check found a difference." }, "The check's result for this session could not be read whole.") : noNight),
+  ];
+
+  const test = input.oneContractTest;
+  const oneContractTest: MorningLine | null = about
+    ? {
+        label: "One-contract test",
+        ...(test === "passed"
+          ? { chip: chip("Passed", "good"), note: "One contract went in and out as planned." }
+          : test === "not_yet"
+            ? { chip: chip("Not yet", "neutral"), note: "No trade has been through it yet." }
+            : test === "failed"
+              ? { chip: chip("Failed", "bad"), note: "The one contract did not go in and out as planned." }
+              : test === "not_visible"
+                ? { chip: NOT_VISIBLE, note: NOT_SHOWN }
+                : { chip: NOT_KNOWN, note: "Its result could not be read." }),
+      }
+    : null;
+
+  const lost = input.pageKnownLost;
+  const pages: MorningLine = {
+    label: "Alerts to you",
+    ...(lost === "yes"
+      ? { chip: chip("Known lost", "bad"), note: "At least one alert could be neither sent nor kept for later." }
+      : lost === "no"
+        ? { chip: chip("None known lost", "neutral"), note: "A lost alert cannot always be seen from here, so this is not a promise." }
+        : lost === "not_visible"
+          ? { chip: NOT_VISIBLE, note: NOT_SHOWN }
+          : { chip: NOT_KNOWN, note: "This page could not read whether any alert was lost." }),
+  };
+
+  return { verdict, needsYou, needsNote, rowsAbout: night.kind === "closed" ? night.lastSession : null, rows, oneContractTest, pages, backup: input.backupDay ? `Last backup: ${nyStamp(input.backupDay)}.` : null };
+}
+
+/** The line under the title that names the night. */
+export function nightWords(night: Night): string {
+  if (night.kind === "session") return `Night of ${nyStamp(night.day)} (New York session)`;
+  if (night.kind === "closed") return `${nyStamp(night.day)}: no New York session`;
+  return "Which night this is could not be read";
+}
