@@ -89,9 +89,12 @@ function auditReaches(a: AuditList, sinceMs: number): boolean {
  * Whether trading was armed for the session, from the control state's arming record and the audit list's arm rows
  * only. A snapshot row's own `armed` is the engine saying it is up and may trade: it is not read here.
  *
- * Yes: a record made on the session's New York day before its close (an arming is made and ends on one New York day),
- * or an arm row of that day. No: the control state is current, the audit list was read whole and reaches back over
- * the day, and neither holds one. Anything else is not known.
+ * Yes: an arming made on the session's New York day before its close (one is made and ends on one New York day) that
+ * was still in force at the open. One that a disarm of its account, or its own end, had ended by then is not the
+ * session's. Its end is only in the control state, and only while it is the account's newest: after that, one made by
+ * hand before the open is not known. The api itself arms after the open. A kill set and cleared ends no arming by
+ * hand, at the api or at the order service. No: the control state is current, the audit list was read whole and reaches
+ * back over the day, and neither holds one. Anything else is not known.
  */
 function armingOf(r: MorningReads, night: Night, window: { open: number; close: number } | null): MorningInput["armRecordInControl"] {
   const day = sessionOf(night);
@@ -100,9 +103,17 @@ function armingOf(r: MorningReads, night: Night, window: { open: number; close: 
     const t = ms(iso);
     return t !== null && nyDate(t) === day && t < window.close;
   };
-  const inControl = r.control.ok && r.control.data.arms.some((a) => a.record !== null && ofSession(a.record.issued_at));
-  const inAudit = r.audit.ok && r.audit.data.rows.some((row) => row.action === "arm" && ofSession(row.ts));
-  if (inControl || inAudit) return { fact: "yes", day };
+  const rows = r.audit.ok ? r.audit.data.rows : [];
+  const served = r.control.ok ? r.control.data.arms.flatMap((a) => (a.record === null ? [] : [{ account_ref: a.account_ref, seq: a.seq, at: a.record.issued_at, until: ms(a.record.expires_at) }])) : [];
+  const listed = rows.filter((row) => row.action === "arm").map((row) => ({ account_ref: row.account_ref, seq: row.seq, at: row.ts, until: served.find((a) => a.seq === row.seq)?.until ?? null }));
+  type Arming = (typeof served | typeof listed)[number];
+  const disarmed = (a: Arming) =>
+    rows.some((x) => x.action === "disarm" && x.account_ref === a.account_ref && (a.seq === null ? ms(x.ts)! > ms(a.at)! : x.seq > a.seq) && ms(x.ts) !== null && ms(x.ts)! <= window.open);
+  const atOpen = [...served, ...listed]
+    .filter((a) => ofSession(a.at) && !disarmed(a))
+    .map((a): Fact => (ms(a.at)! >= window.open ? "yes" : a.until === null ? "not_known" : a.until > window.open ? "yes" : "no"));
+  if (atOpen.includes("yes")) return { fact: "yes", day };
+  if (atOpen.includes("not_known")) return { fact: "not_known", day };
   const audit = wholeAudit(r.audit);
   const controlCurrent = r.control.ok && controlFreshness(r.control.data.as_of, new Date(r.atMs)).state === "fresh";
   return { fact: controlCurrent && audit !== null && auditReaches(audit, nyInstant(day, 0, 0)) ? "no" : "not_known", day };

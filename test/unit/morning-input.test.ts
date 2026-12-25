@@ -181,14 +181,89 @@ describe("arming is read from the control state and the audit list only", () => 
   });
   it("an arm row of the audit list counts when a later disarm has taken the record's place", () => {
     const disarmed = control(AFTER_CLOSE, (c) => (c.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 2, disarm: { reason_code: "OWNER", ts: iso(AFTER_CLOSE - 60_000) } }]));
-    const r = reads(AFTER_CLOSE, { control: disarmed, audit: audit([auditRow(1, at("2027-02-09T09:00:00-05:00"), "arm"), auditRow(2, AFTER_CLOSE - 60_000, "disarm")]) });
-    expect(morningInput(r).armRecordInControl).toEqual({ fact: "yes", day: "2027-02-09" });
+    const made = (time: string) => morningInput(reads(AFTER_CLOSE, { control: disarmed, audit: audit([auditRow(1, at(`2027-02-09T${time}:00-05:00`), "arm"), auditRow(2, AFTER_CLOSE - 60_000, "disarm")]) })).armRecordInControl;
+    expect(made("09:40")).toEqual({ fact: "yes", day: "2027-02-09" });
+    // One made before the open may have come to its own end before it, and that end went with the record.
+    expect(made("09:00")).toEqual({ fact: "not_known", day: "2027-02-09" });
   });
   it("an arming made after the close is not the session's, and an old control state cannot say there was none", () => {
     const none = (c: ControlState) => (c.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: null, disarm: null }]);
     const late = audit([auditRow(1, at("2027-02-09T16:10:00-05:00"), "arm")]);
     expect(morningInput(reads(AFTER_CLOSE, { control: control(AFTER_CLOSE, none), audit: late })).armRecordInControl.fact).toBe("no");
     expect(morningInput(reads(AFTER_CLOSE, { control: control(AFTER_CLOSE, (c) => (none(c), (c.as_of = iso(AFTER_CLOSE - 600_000)))), audit: audit([]) })).armRecordInControl.fact).toBe("not_known");
+  });
+  describe("an arming that was over by the open is not the session's", () => {
+    const T = (time: string, d = "09") => at(`2027-02-${d}T${time}:00-05:00`);
+    const auto = { actor: "auto.standing" };
+    type Ev = [t: number, action: string, over?: Partial<Audit["rows"][number]>];
+    const list = (...evs: Ev[]) => audit([[T("08:00", "08"), "arm"] as Ev, ...evs].map(([t, action, over], i) => auditRow(i + 1, t, action, over)));
+    /** The control state once a disarm is the account's newest row. */
+    const off = (now: number, t: number, reason = "OWNER") => control(now, (c) => (c.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 3, disarm: { reason_code: reason, ts: iso(t) } }]));
+    /** The control state while an arming is the account's newest row, over or not. */
+    const arming = (now: number, seq: number, from: number, until: number) => control(now, (c) => (c.arms = [{ account_ref: ACCOUNT, armed: until > now, record: { ...c.arms[0]!.record!, issued_at: iso(from), expires_at: iso(until) }, seq, disarm: null }]));
+    const QUIET = ok<TradesView>({ trades: [], open: 0, unpriced: 0, skipped: 0 });
+    const factOf = (r: MorningReads) => morningInput(r).armRecordInControl.fact;
+    /** The page once the api serves the rest of the night's record, and all of that is good. */
+    const served = (r: MorningReads) => {
+      const input = morningInput(r);
+      const yes = { fact: "yes" as const, day: "2027-02-09" };
+      return morningView({ ...input, books: { state: "read", day: "2027-02-09", result: "OK", mismatches: 0, orphans: 0 }, botFinished: yes, armTakenUp: yes }).verdict;
+    };
+    const begun: Ev[] = [[T("01:00"), "arm"], [T("02:00"), "disarm"], [T("07:30"), "standing_grant"]];
+
+    it("armed by hand and disarmed before the open, then the automatic arming was refused: it did not arm", () => {
+      const r = reads(AFTER_CLOSE, { audit: list(...begun, [T("09:50"), "auto_refused", auto]), control: off(AFTER_CLOSE, T("02:00")), trades: QUIET });
+      expect(factOf(r)).toBe("no");
+      expect(served(r)).toMatchObject({ kind: "amber", headline: "It did not arm", sentence: expect.stringMatching(/You switched trading off on .*\(Tue, Feb 9, 02:00 New York\)/) });
+    });
+    it("armed by hand and disarmed before the open, then the yes was withdrawn: it did not arm", () => {
+      const r = reads(AFTER_CLOSE, { audit: list(...begun, [T("09:20"), "standing_revoke"]), control: off(AFTER_CLOSE, T("02:00")), trades: QUIET });
+      expect(factOf(r)).toBe("no");
+      expect(served(r)).toMatchObject({ kind: "amber", headline: "It did not arm", sentence: expect.stringMatching(/You switched trading off on .*\(Tue, Feb 9, 02:00 New York\)/) });
+    });
+    it("only a disarm of the same account that came after it, and by the open, ends it so", () => {
+      const other = { account_ref: "paper-other" };
+      expect(factOf(reads(AFTER_CLOSE, { audit: list([T("08:00"), "arm"], [T("09:00"), "disarm", other]), control: arming(AFTER_CLOSE, 2, T("08:00"), T("16:00")) }))).toBe("yes");
+      expect(factOf(reads(AFTER_CLOSE, { audit: list([T("08:00"), "disarm"], [T("08:30"), "arm"]), control: arming(AFTER_CLOSE, 3, T("08:30"), T("16:00")) }))).toBe("yes");
+      expect(factOf(reads(AFTER_CLOSE, { audit: list([T("08:00"), "arm"], [T("09:30"), "disarm"]), control: off(AFTER_CLOSE, T("09:30")) }))).toBe("no");
+      expect(factOf(reads(AFTER_CLOSE, { audit: list([T("09:40"), "arm"], [T("11:00"), "disarm"]), control: off(AFTER_CLOSE, T("11:00")) }))).toBe("yes");
+      // One disarmed early and one that the session had.
+      expect(factOf(reads(AFTER_CLOSE, { audit: list(...begun, [T("09:50"), "arm", auto]), control: arming(AFTER_CLOSE, 5, T("09:50"), T("16:00")) }))).toBe("yes");
+    });
+    it("a control state older than the disarm does not bring the arming back", () => {
+      expect(factOf(reads(AFTER_CLOSE, { audit: list(...begun), control: arming(T("01:30"), 2, T("01:00"), T("16:00")) }))).not.toBe("yes");
+      // With no number to go by, the times say which came first.
+      const unnumbered = arming(T("01:30"), 2, T("01:00"), T("16:00"));
+      if (unnumbered.ok) unnumbered.data.arms[0]!.seq = null;
+      expect(factOf(reads(AFTER_CLOSE, { audit: list(...begun), control: unnumbered }))).not.toBe("yes");
+    });
+    it("one whose own end came by the open is over too", () => {
+      const a = list([T("01:00"), "arm"]);
+      const r = reads(AFTER_CLOSE, { audit: a, control: arming(AFTER_CLOSE, 2, T("01:00"), T("09:00")), trades: QUIET });
+      expect(factOf(r)).toBe("no");
+      expect(served(r)).toMatchObject({ kind: "amber", headline: "It did not arm" });
+      expect(factOf(reads(AFTER_CLOSE, { audit: a, control: arming(AFTER_CLOSE, 2, T("01:00"), T("09:30")) }))).toBe("no");
+      expect(factOf(reads(AFTER_CLOSE, { audit: a, control: arming(AFTER_CLOSE, 2, T("01:00"), T("14:00")) }))).toBe("yes");
+    });
+    it("without the audit list the control state alone says that it armed, but never that it did not", () => {
+      const alone = (from: number, until: number) => factOf(reads(AFTER_CLOSE, { audit: FAILED, control: arming(AFTER_CLOSE, 2, from, until) }));
+      expect(alone(T("08:00"), T("16:00"))).toBe("yes");
+      expect(alone(T("01:00"), T("09:00"))).toBe("not_known");
+    });
+    it("one made by hand before the open whose end is no longer served is not known: never told as armed", () => {
+      // The next morning's arming has taken its place in the control state, and the list carries no end.
+      const next = T("08:30", "10");
+      const later = (first: Ev): MorningReads => reads(next, { audit: list(first, [T("08:00", "10"), "arm"]), control: arming(next, 3, T("08:00", "10"), T("16:00", "10")), trades: QUIET });
+      expect(factOf(later([T("01:00"), "arm"]))).toBe("not_known");
+      expect(served(later([T("01:00"), "arm"])).kind).toBe("not_known");
+      // Made after the open, or by the api itself (it lasts until the close), it was in force in the session.
+      expect(factOf(later([T("09:40"), "arm"]))).toBe("yes");
+      expect(factOf(later([T("09:50"), "arm", auto]))).toBe("yes");
+    });
+    it("a kill that was set and cleared before the open does not end an arming by hand", () => {
+      const a = list([T("01:00"), "arm"], [T("02:00"), "kill", { account_ref: null, scope: "root" }], [T("03:00"), "kill_clear", { account_ref: null, scope: "root" }]);
+      expect(factOf(reads(AFTER_CLOSE, { audit: a, control: arming(AFTER_CLOSE, 2, T("01:00"), T("16:00")) }))).toBe("yes");
+    });
   });
   it("is not known, never no, when the audit list could not be read or does not reach back over the session", () => {
     const none = control(AFTER_CLOSE, (c) => (c.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: null, disarm: null }]));
@@ -200,7 +275,7 @@ describe("arming is read from the control state and the audit list only", () => 
 });
 
 /** How many random weeks the stops are tried on; more by hand with WEEKS. */
-const WEEKS = Number(process.env.WEEKS ?? 300);
+const WEEKS = Number(process.env.WEEKS ?? 600);
 describe("stops, kills and latches", () => {
   const disarmedBy = (reason: string, nowMs = AFTER_CLOSE) => control(nowMs, (c) => (c.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 2, disarm: { reason_code: reason, ts: iso(nowMs - 60_000) } }]));
   it("a disarm by the desk itself is a fault, with its code", () => {
@@ -710,35 +785,45 @@ describe("stops, kills and latches", () => {
   });
   it("random weeks: never told as a night that worked with a stop on inside the session, and no stop of the desk's is told in no report", () => {
     // The api's own rules, small: a kill ends every yes and holds off any arming; a disarm ends the yes and the arming;
-    // 09:50 New York arms by itself under a yes, when nothing is armed. An arming ends at that day's close.
+    // 09:50 New York arms by itself under a yes, when nothing is armed, or is refused. An arming ends at that day's close, one
+    // by hand for an hour ("arm_1h") after that hour.
     type Step = [t: number, action: string, actor: string];
     /** A kill file taken away on the server: the list below holds it as what is true, and the page never sees a row of it. */
     const SERVER = "server";
     const DAYS = ["2027-02-08", "2027-02-09", "2027-02-10"] as const;
     const T = (d: string, time: string) => at(`${d}T${time}:00-05:00`);
     const TIMES = ["02:00", "07:30", "08:10", "08:25", "08:40", "08:55", "09:35", "09:40", "09:45", "10:20", "11:00", "13:00", "15:00", "15:55", "17:30", "18:30", "19:00"];
-    const ACTS: [string, string][] = [["arm", "owner"], ["arm", "owner"], ["disarm", "owner"], ["disarm", "execution"], ["disarm", "execution"], ["disarm", "somebody"], ["kill", "owner"], ["kill", "somebody"], ["kill_clear", "owner"], ["kill_clear", "owner"], ["kill_clear", SERVER], ["kill gap_hunter", "owner"], ["kill gap_hunter", "somebody"], ["kill_clear gap_hunter", "owner"], ["kill_clear gap_hunter", SERVER], ["standing_grant", "owner"], ["standing_grant", "owner"], ["standing_grant", "owner"], ["standing_revoke", "owner"]];
-    let seed = 20270208;
-    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), Math.floor((seed / 2147483648) * n));
+    const ACTS: [string, string][] = [["arm", "owner"], ["arm", "owner"], ["arm_1h", "owner"], ["disarm", "owner"], ["disarm", "execution"], ["disarm", "execution"], ["disarm", "somebody"], ["kill", "owner"], ["kill", "somebody"], ["kill_clear", "owner"], ["kill_clear", "owner"], ["kill_clear", SERVER], ["kill gap_hunter", "owner"], ["kill gap_hunter", "somebody"], ["kill_clear gap_hunter", "owner"], ["kill_clear gap_hunter", SERVER], ["standing_grant", "owner"], ["standing_grant", "owner"], ["standing_grant", "owner"], ["standing_revoke", "owner"]];
+    // mulberry32: whole 32-bit steps, so it does not fall into a short cycle.
+    let seed = Number(process.env.SEED ?? 20270208);
+    const rnd = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return Math.floor((((x ^ (x >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    /** When each arming ends by itself. */
+    const endOf = new WeakMap<Audit["rows"][number], number>();
 
-    const played = (steps: Step[]) => {
+    const played = (steps: Step[], refused: readonly string[]) => {
       const rows: Audit["rows"] = [];
       let yes = false;
       const kills = new Set<string>();
       let armedUntil = 0;
-      for (const [t, act, actor] of [...steps, ...DAYS.map((d): Step => [T(d, "09:50"), "auto", "auto.standing"])].sort((a, b) => a[0] - b[0])) {
+      for (const [t, act, actor] of [...steps, ...DAYS.map((d): Step => [T(d, "09:50"), refused.includes(d) ? "auto_refused" : "auto", "auto.standing"])].sort((a, b) => a[0] - b[0])) {
         const [action, engine = null] = act.split(" ") as [string, string?];
         const kill = kills.size > 0;
         const its = engine ?? "root";
         const armed = t < armedUntil;
-        const arms = action === "arm" || action === "auto";
+        const arms = ["arm", "arm_1h", "auto"].includes(action);
         if (arms && (kill || armed || (action === "auto" && !yes))) continue;
         if ((action === "standing_grant" && kill) || (action === "kill" && kills.has(its))) continue;
         if (action === "kill_clear" && !kills.has(its)) continue;
         const day = nyDay(t);
         if (arms && t >= T(day, "16:00")) continue;
         rows.push(auditRow(rows.length + 1, t, arms ? "arm" : action, { actor, ...(action.startsWith("kill") ? (engine === null ? ROOT : { account_ref: null, scope: "engine", engine }) : {}) }));
-        if (arms) armedUntil = T(day, "16:00");
+        if (arms) endOf.set(rows.at(-1)!, (armedUntil = action === "arm_1h" ? Math.min(t + 3_600_000, T(day, "16:00")) : T(day, "16:00")));
+        if (action === "auto_refused") continue;
         if (action === "disarm") armedUntil = 0;
         if (action === "kill") kills.add(its);
         if (action === "kill_clear") kills.delete(its);
@@ -754,9 +839,9 @@ describe("stops, kills and latches", () => {
       const isOn = (engine: string | null) => seen.findLast((x) => x.action.startsWith("kill") && x.engine === engine)?.action === "kill";
       const root = isOn(null);
       const merged = (e: string) => ({ state: root || isOn(e) ? 1 : null, unreadable: false, source: root && isOn(e) ? "root+engine" : root ? "root" : isOn(e) ? "engine" : "none" });
-      const yes = seen.findLast((x) => x.action !== "arm" && x.actor !== SERVER)?.action === "standing_grant";
+      const yes = seen.findLast((x) => !["arm", "auto_refused"].includes(x.action) && x.actor !== SERVER)?.action === "standing_grant";
       const c = control(t, (x) => {
-        const ends = last && T(nyDay(Date.parse(last.ts)), "16:00");
+        const ends = last && endOf.get(last);
         const record = last?.action === "arm" ? { ...x.arms[0]!.record!, issued_at: last.ts, expires_at: iso(ends!) } : null;
         x.arms = [{ account_ref: ACCOUNT, armed: record !== null && ends! > t, record, seq: last?.seq ?? 0, disarm: last?.action === "disarm" ? { reason_code: last.actor === "execution" ? "LATCH" : "OWNER", ts: last.ts } : null }];
         x.kill = { root: { state: root ? 1 : null, unreadable: false }, engines: Object.fromEntries(ENGINES.map((e) => [e, merged(e)])) } as ControlState["kill"];
@@ -778,6 +863,13 @@ describe("stops, kills and latches", () => {
       return made || [from, ...rows.map((x) => Date.parse(x.ts)).filter((t) => t > from && t <= close)].some(onAt);
     };
 
+    /** Whether an arming was in force at some moment of the session. */
+    const armedInside = (rows: Audit["rows"], day: string) =>
+      rows.some((x) => {
+        const off = rows.find((y) => y.seq > x.seq && y.action === "disarm");
+        return x.action === "arm" && Date.parse(x.ts) < T(day, "16:00") && Math.min(endOf.get(x)!, off ? Date.parse(off.ts) : Infinity) > T(day, "09:30");
+      });
+
     /** A night that the page tells as one that worked, with no stop in it. */
     const good = (kind: string) => kind === "green" || kind === "unseen";
     let green = 0;
@@ -786,6 +878,9 @@ describe("stops, kills and latches", () => {
     let mornings = 0;
     let nextDays = 0;
     let servers = 0;
+    let unarmed = 0;
+    let hidden = 0;
+    const different = new Set<string>();
     const nyClock = (t: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" }).format(t);
     for (let i = 0; i < WEEKS; i++) {
       const steps = new Map<number, Step>();
@@ -793,11 +888,16 @@ describe("stops, kills and latches", () => {
         const t = T(DAYS[rnd(2)]!, TIMES[rnd(TIMES.length)]!);
         steps.set(t, [t, ...ACTS[rnd(ACTS.length)]!]);
       }
-      const rows = played([[T(DAYS[0], "00:30"), "arm", "owner"], ...steps.values()]);
+      const rows = played([[T(DAYS[0], "00:30"), "arm", "owner"], ...steps.values()], DAYS.filter(() => rnd(4) === 0));
+      different.add(JSON.stringify([...steps.values()].sort((a, b) => a[0] - b[0])));
       const name = rows.map((x) => `${x.seq} ${x.ts} ${x.action} ${x.engine ?? ""} ${x.actor}`).join("\n");
       // Two sessions, each reported after its close, before the next open, and while the next session runs.
       const looks = DAYS.slice(0, 2).flatMap((d, k) => [T(d, "16:30"), T(d, "23:30"), T(DAYS[k + 1]!, "09:00"), T(DAYS[k + 1]!, "12:00")]).map((t) => ({ t, ...pageAt(rows, t) }));
       for (const { t, input, view } of looks) {
+        if (input.night.kind === "session" && !armedInside(rows, input.night.day)) {
+          unarmed += 1;
+          expect(["green", "unseen", "own_stop"], `told as a night that worked, and nothing was armed on ${input.night.day}, at ${iso(t)}\n${name}`).not.toContain(view.verdict.kind);
+        }
         if (!good(view.verdict.kind) || input.night.kind !== "session") continue;
         if (view.verdict.kind === "green") green += 1;
         else unseen += 1;
@@ -835,6 +935,14 @@ describe("stops, kills and latches", () => {
           expect(good(view.verdict.kind), name).toBe(false);
           continue;
         }
+        // A disarm of today takes the place of an arming by hand in the control state, and with it the time it ended by itself:
+        // whether one from before the open lasted into the session is then not known.
+        const newest = rows.findLast((x) => ["arm", "disarm"].includes(x.action) && Date.parse(x.ts) <= t && !after.includes(x));
+        if (after.some((x) => x.action === "disarm") && newest?.action === "arm" && newest.actor === "owner" && Date.parse(newest.ts) < T(day, "09:30")) {
+          hidden += 1;
+          expect(["green", "unseen", "own_stop", "amber"], name).not.toContain(view.verdict.kind);
+          continue;
+        }
         nextDays += 1;
         const without = pageAt(rows.filter((x) => !after.includes(x)), t).view.verdict;
         // His disarm on top of the desk's takes its cause out of the control state: the cause is then not shown.
@@ -846,8 +954,11 @@ describe("stops, kills and latches", () => {
     expect(green).toBeGreaterThan(WEEKS / 20);
     expect(unseen).toBeGreaterThan(WEEKS / 20);
     expect(deskStops).toBeGreaterThan(WEEKS / 4);
-    expect(mornings).toBeGreaterThan(WEEKS / 20);
+    expect(mornings).toBeGreaterThan(WEEKS / 40);
     expect(servers).toBeGreaterThan(0);
+    expect(unarmed).toBeGreaterThan(WEEKS / 4);
+    expect(hidden).toBeGreaterThan(WEEKS / 60);
+    expect(different.size).toBeGreaterThan(WEEKS * 0.95);
     expect(nextDays).toBeGreaterThan(WEEKS / 20);
   }, 60_000 + WEEKS * 50);
   it("a stop of the session running now is not the last night's", () => {
