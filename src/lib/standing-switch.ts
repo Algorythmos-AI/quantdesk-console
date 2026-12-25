@@ -237,7 +237,9 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
  * yes is in force and the order service has not reported. `late`: what the answer said may no longer hold.
  */
 export type Arming = "on" | "limits_differ" | "off" | "suspended" | "unreported" | "not_known" | "late";
-function readOf(v: StandingView): Exclude<Arming, "late"> {
+/** What an answer says, whatever its age. */
+export type ArmingSaid = Exclude<Arming, "late">;
+export function readOf(v: StandingView): ArmingSaid {
   if (v.state === "off" || v.state === "suspended") return v.state;
   const unreported = v.why === "no_report" && v.granted === true;
   if (v.state === "not_known" && !unreported) return "not_known";
@@ -420,6 +422,8 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
 const refusalWords = (codes: readonly string[]): string => codes.map((c) => { const w = known(REFUSAL_WORDS, c); return w === null ? notListed(c) : `${w} (${c})`; }).join("; ");
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
+/** A withdrawal ends later nights only. The answer to it does not say whether the desk is armed, so this holds either way. */
+const LATER_NIGHTS = "It ends later nights only: if the desk is armed now, tonight still trades until that arming ends. Stop, or Disarm on the Live page, ends tonight. ";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
 
 /**
@@ -437,11 +441,12 @@ export function standingOutcome(action: StandingAction, status: number, body: un
     const seq = isObj(b.audit) && typeof b.audit.seq === "number" && Number.isFinite(b.audit.seq) ? b.audit.seq : null;
     const what = action === GRANT ? "your standing yes" : "the withdrawal";
     const none = action === REVOKE && b.was_granted === false ? "No standing yes was in force. " : "";
+    const later = action === REVOKE ? LATER_NIGHTS : "";
     return seq !== null
-      ? { tone: "good", headline: "Accepted and audited", detail: `The api took ${what} and recorded it in the audit log as entry ${seq}. ${none}${READ_AGAIN}` }
-      : { tone: "warn", headline: "Accepted, not audited", detail: `The api took ${what} and returned no audit entry. Check the audit log on the Operations page. ${none}${READ_AGAIN}` };
+      ? { tone: "good", headline: "Accepted and audited", detail: `The api took ${what} and recorded it in the audit log as entry ${seq}. ${none}${later}${READ_AGAIN}` }
+      : { tone: "warn", headline: "Accepted, not audited", detail: `The api took ${what} and returned no audit entry. Check the audit log on the Operations page. ${none}${later}${READ_AGAIN}` };
   }
-  if (has("EFFECT_APPLIED")) return { tone: "warn", headline: "Took effect, not audited", detail: `The change was made, but the audit row was not written. ${READ_AGAIN}` };
+  if (has("EFFECT_APPLIED")) return { tone: "warn", headline: "Took effect, not audited", detail: `The change was made, but the audit row was not written. ${action === REVOKE ? LATER_NIGHTS : ""}${READ_AGAIN}` };
   if (has("API_NO_ANSWER")) return { tone: "bad", headline: "Not confirmed", detail: `No answer from the api in time. The call was handed to it and may have taken effect. ${CHECK}` };
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: `The api could not be reached. The call may or may not have taken effect. ${CHECK}` };
   if (status >= 400 && status < 500) {

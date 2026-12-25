@@ -1,5 +1,6 @@
 import { Power, Scale } from "lucide-react";
-import { Sourced } from "@/components/client/ages";
+import type { ReactNode } from "react";
+import { AgedWords, Sourced } from "@/components/client/ages";
 import { ArmLimits } from "@/components/desk-parts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -16,13 +17,24 @@ import type { ArmRecord } from "@/lib/types";
 /**
  * The state of automatic arming: a badge (an icon and a word, never colour alone) and one sentence. It is judged by
  * the age of the answer it came from, as the armed line is (`controlFreshness`): an answer past its limit is "late",
- * one with no usable time is of an age not known, and a current one turns late in the browser when no new draw comes.
+ * one with no usable time is of an age not known, and a current one turns late in the browser when no new draw comes,
+ * its sentence too. `armedNow`: whether the desk is armed now, whatever this state is (client/armed-now.tsx).
  */
-export function SwitchStateCard({ read, now }: { read: StandingRead; now: Date }) {
+export function SwitchStateCard({ read, now, armedNow }: { read: StandingRead; now: Date; armedNow?: ReactNode }) {
   const cf = read.ok && read.asOf !== null ? controlFreshness(read.asOf, now) : null;
   const age: AnswerAge = cf === null || cf.state === "unknown" ? "unknown" : isStale(cf) ? "late" : "current";
   const v = read.view;
   const head = switchHead(v, age);
+  const said = (as: AnswerAge) => (
+    <>
+      <p className="mt-2 text-sm font-medium" data-testid="switch-sentence">{switchHead(v, as).sentence}</p>
+      {v.state !== "not_known" && as !== "current" ? (
+        <p className="text-warn mt-1 text-sm" data-testid="switch-late">
+          {as === "late" ? "The answer this comes from is late: it may no longer hold. Do not count on it being off." : "The answer this comes from carries no usable time, so it is not known how old it is. Do not count on it being off."}
+        </p>
+      ) : null}
+    </>
+  );
   const given = v.granted === true ? bothTimes(v.grantedAt) : null;
   const reported = bothTimes(v.reportedAt);
   return (
@@ -33,13 +45,9 @@ export function SwitchStateCard({ read, now }: { read: StandingRead; now: Date }
           <Badge tone={head.tone} unknown={head.unknown} size="md">{head.word}</Badge>
         </Sourced>
       </p>
-      <p className="mt-2 text-sm font-medium" data-testid="switch-sentence">{head.sentence}</p>
+      <AgedWords f={cf} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S} late={said("late")}>{said(age)}</AgedWords>
+      {armedNow}
       {!read.ok ? <p className="text-warn mt-1 text-sm">{failureWords(read)}</p> : null}
-      {v.state !== "not_known" && age !== "current" ? (
-        <p className="text-warn mt-1 text-sm" data-testid="switch-late">
-          {age === "late" ? "The answer this comes from is late: it may no longer hold. Do not count on it being off." : "The answer this comes from carries no usable time, so it is not known how old it is. Do not count on it being off."}
-        </p>
-      ) : null}
       {v.state === "on" && v.figuresMatch === null ? (
         <p className="text-warn mt-1 text-sm">
           {v.notChecked ? "The server has not checked its limits yet: see below." : "Whether its limits are the ones the server holds now is not known: see below."}

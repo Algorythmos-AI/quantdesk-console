@@ -1,9 +1,12 @@
+import { ArmedNowLine } from "@/components/client/armed-now";
 import { ControlListsSync } from "@/components/client/control-bar-host";
 import { StandingSwitchHost } from "@/components/client/standing-switch";
 import { controlLists, headStart, Late, Pane, When } from "@/components/pane";
 import { PageTitle } from "@/components/panels";
 import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
+import { armedNowOf } from "@/lib/armed-now";
 import { loadDesk } from "@/lib/desk-data";
+import { readControlState } from "@/lib/reads";
 import { stampNow } from "@/lib/stamp";
 import { readStanding } from "@/lib/standing-read";
 
@@ -17,13 +20,24 @@ export const metadata = { title: "Switch" };
  */
 export default async function SwitchPage() {
   const standing = readStanding();
+  const control = readControlState();
   const lists = controlLists(loadDesk());
-  await headStart(standing, lists);
+  await headStart(standing, control, lists);
   return (
     <>
       <PageTitle title="The switch" />
       <Pane name="The state of automatic arming">
-        <When p={standing}>{(r) => <SwitchStateCard read={r} now={new Date()} />}</When>
+        <When p={standing}>{(r) => (
+          <SwitchStateCard
+            read={r}
+            now={new Date()}
+            armedNow={
+              <Late name="Whether the desk is armed now">
+                <When p={control}>{(c) => <ArmedNowLine read={armedNowOf(c, new Date(), stampNow())} stamp={stampNow()} />}</When>
+              </Late>
+            }
+          />
+        )}</When>
       </Pane>
       <StandingSwitchHost />
       <Late name="The lists of the switch">

@@ -400,8 +400,15 @@ describe("the api's answer in plain words", () => {
 
   it("says accepted, with the audit entry", () => {
     expect(standingOutcome("standing_grant", 200, ok)).toEqual({ tone: "good", headline: "Accepted and audited", detail: "The api took your standing yes and recorded it in the audit log as entry 12. The state on this page is read again now: it says what is so." });
-    expect(standingOutcome("standing_revoke", 200, ok)).toEqual({ tone: "good", headline: "Accepted and audited", detail: "The api took the withdrawal and recorded it in the audit log as entry 12. The state on this page is read again now: it says what is so." });
+    expect(standingOutcome("standing_revoke", 200, ok)).toEqual({ tone: "good", headline: "Accepted and audited", detail: "The api took the withdrawal and recorded it in the audit log as entry 12. It ends later nights only: if the desk is armed now, tonight still trades until that arming ends. Stop, or Disarm on the Live page, ends tonight. The state on this page is read again now: it says what is so." });
     expect(standingOutcome("standing_grant", 200, { record: {}, audit: null })).toMatchObject({ tone: "warn", headline: "Accepted, not audited" });
+  });
+
+  it("a withdrawal that took effect says that it ends later nights only, and what ends tonight; no other answer does", () => {
+    const LATER = /ends later nights only: if the desk is armed now, tonight still trades.*Stop, or Disarm on the Live page, ends tonight/;
+    for (const body of [ok, { ...ok, was_granted: false }, { record: {}, audit: null }]) expect(standingOutcome("standing_revoke", 200, body).detail).toMatch(LATER);
+    expect(standingOutcome("standing_revoke", 500, { error: "EFFECT_APPLIED" }).detail).toMatch(LATER);
+    for (const [action, status, body] of [["standing_grant", 200, ok], ["standing_grant", 500, { error: "EFFECT_APPLIED" }], ["standing_revoke", 422, { error: "INVALID" }], ["standing_revoke", 502, {}]] as const) expect(standingOutcome(action, status, body).detail).not.toMatch(/later nights/);
   });
 
   it("says when there was nothing to withdraw, only in the api's own word", () => {
