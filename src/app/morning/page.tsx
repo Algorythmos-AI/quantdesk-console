@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CalendarClock, CircleCheck, CircleHelp, ClipboardList, Hand, ListChecks, Moon, OctagonAlert, Search, TriangleAlert, type LucideIcon } from "lucide-react";
-import { Sourced } from "@/components/client/ages";
+import { AgedWords, Sourced } from "@/components/client/ages";
+import { ArmedNowLine } from "@/components/client/armed-now";
 import { LocalTime } from "@/components/client/local-time";
 import { PendingMark } from "@/components/client/pending-mark";
 import { NyTime } from "@/components/ny-time";
@@ -8,7 +9,9 @@ import { headStart, Pane, When } from "@/components/pane";
 import { PageTitle, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { morningView, nightWords, tonightOf, type Chip, type MorningLine, type Tonight, type VerdictKind } from "@/lib/morning";
+import { armedNowOf } from "@/lib/armed-now";
+import { isStale } from "@/lib/freshness";
+import { lateSentence, morningView, nightWords, tonightOf, type Chip, type MorningLine, type Tonight, type VerdictKind } from "@/lib/morning";
 import { autoOf } from "@/lib/morning-auto";
 import { calendarDays, morningInput, readMorning, type MorningReads } from "@/lib/morning-input";
 import { nyStamp } from "@/lib/ny";
@@ -98,6 +101,8 @@ function Night({ r }: { r: MorningReads }) {
   const asAt = new Date(r.atMs).toISOString();
   const look = LOOK[view.verdict.kind];
   const { chip: auto, f: autoAge } = autoOf(r.standing, r.atMs);
+  // The page is as old as its answer on automatic arming, or, where that was late or undated already, as its own draw.
+  const pageAge = autoAge !== null && autoAge.state !== "unknown" && !isStale(autoAge) ? autoAge : ({ state: "fresh", ageS: 0 } as const);
   const calendarFailed = !r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null;
   return (
     <div className="space-y-4">
@@ -126,7 +131,9 @@ function Night({ r }: { r: MorningReads }) {
             </h2>
           </div>
         </div>
-        <p className="mt-3">{view.verdict.sentence}</p>
+        <p className="mt-3" data-testid="verdict-sentence">
+          <AgedWords f={pageAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S} late={lateSentence(view.verdict)}>{view.verdict.sentence}</AgedWords>
+        </p>
         <p data-testid="morning-as-at" className="text-muted-foreground mt-2 text-sm">
           As at{" "}
           <span className="inline-block">
@@ -182,6 +189,7 @@ function Night({ r }: { r: MorningReads }) {
             </Sourced>
             <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
           </p>
+          <ArmedNowLine read={armedNowOf(r.control, new Date(), stampNow())} stamp={stampNow()} />
         </div>
       </Card>
     </div>

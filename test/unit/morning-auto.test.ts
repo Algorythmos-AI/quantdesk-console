@@ -52,6 +52,13 @@ describe("automatic arming on the morning page", () => {
       expect(autoOf(undated, NOW).chip?.word).toBe(switchHead(undated.view, "unknown").word);
     }
   });
+  it("an old answer still tells what it said, and every answer whether it says that a yes stands", () => {
+    const suspended = (over: object) => autoAnswer({ ...GRANTED, ...over }, { state: "suspended", reason_code: "LATCH", since: iso(NOW - 60_000) });
+    expect(autoOf(read(on, iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: "on", granted: true } });
+    expect(autoOf(read(suspended({}), iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: "suspended", granted: true } });
+    for (const granted of [true, false, null]) expect(autoOf(read(suspended({ granted })), NOW)).toMatchObject({ state: "suspended", said: { arming: "suspended", granted } });
+    expect(autoOf(read(undefined), NOW).said).toEqual({ arming: "not_known", granted: null });
+  });
   it("an answer that carries a field that must never be drawn is not read at all, whatever it says of the switch", async () => {
     const as_of = iso(NOW - 2_000);
     for (const data of [{ as_of, auto: on, headlines: ["x"] }, { as_of, auto: { ...on, statement: "x" } }]) {

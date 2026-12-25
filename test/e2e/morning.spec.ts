@@ -23,7 +23,7 @@ test("on a 390 px phone: one heading, the night named, the verdict as an icon an
   await expect(page.locator("h1")).toHaveText("Last night");
   await expect(page.getByTestId("morning-night")).toBeVisible();
   // The word and the icon together, never colour alone.
-  await expect(page.getByTestId("verdict-word")).toHaveText(/^(Problem|Not known|Closed|Off by you|Stopped by you)$/);
+  await expect(page.getByTestId("verdict-word")).toHaveText(/^(Problem|Not known|Closed|Off by you)$/);
   await expect(verdict(page).locator("svg").first()).toBeVisible();
   await expect(page.getByTestId("morning-as-at")).toContainText(/As at \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York/);
   // The reader's own clock is added in the browser, beside New York's.
