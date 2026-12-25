@@ -857,5 +857,7 @@ describe("a page left open", () => {
     expect(v.sentence).toMatch(/^This is your own stop/);
     expect(lateSentence(v)).toMatch(/^When last read: this is your own stop, not a fault\. .*This may no longer hold\.$/);
     expect(lateSentence(morningView(night()).verdict)).toMatch(/^When last read: it armed and /);
+    // Several faults: the sentence of the verdict goes on from its headline.
+    expect(lateSentence(morningView(night({ latches: ["DAY"], pageKnownLost: "yes" })).verdict)).toMatch(/^When last read, also: an alert to you is known to be lost\. This may no longer hold\.$/);
   });
 });

@@ -631,7 +631,7 @@ export function morningView(input: MorningInput): MorningView {
 }
 
 /** The verdict's sentence on a page left open with no new draw: as of when it was read. */
-export const lateSentence = (v: MorningView["verdict"]): string => `When last read: ${lowerFirst(v.sentence)} This may no longer hold.`;
+export const lateSentence = (v: MorningView["verdict"]): string => `When last read${v.sentence.startsWith("Also: ") ? "," : ":"} ${lowerFirst(v.sentence)} This may no longer hold.`;
 
 /** The line under the title that names the night. */
 export function nightWords(night: Night): string {
