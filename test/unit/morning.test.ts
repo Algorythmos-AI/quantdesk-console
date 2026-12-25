@@ -648,7 +648,7 @@ describe("a stop of the owner's beside automatic arming", () => {
     for (const s of both("on", [disarm()])) {
       expect(s).not.toMatch(/no trade|still off|still on/);
       expect(s).toMatch(/new yes/);
-      expect(s).toMatch(/the desk can arm itself/);
+      expect(s).toMatch(/the desk may arm itself/);
     }
   });
   it("a disarm, and automatic arming that could not be read: no promise that the desk stays off", () => {
@@ -670,6 +670,9 @@ describe("a stop of the owner's beside automatic arming", () => {
       expect(both(auto, [kill(null), disarm()])[0]).toMatch(/the desk opens no trade until you lift it/);
       expect(both(auto, [kill("gap_hunter")])[0]).toMatch(/Gap Hunter opens no trade until you lift it/);
     }
+  });
+  it("beside a kill in force it is never said that the desk may arm itself, whatever the two reads say", () => {
+    for (const events of [[kill(null)], [kill(null), disarm()]]) for (const s of both("on", events)) expect(s).not.toMatch(/arm itself/);
   });
   it("an api that does not serve it: the words are the ones without it", () => {
     expect(both("not_served", [disarm()])[0]).toBe("This is your own stop, not a fault. Your stop is still on: the desk opens no trade until you lift it.");

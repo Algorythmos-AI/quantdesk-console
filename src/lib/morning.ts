@@ -259,7 +259,7 @@ function forNight(r: Recorded, night: Night): Fact {
 /** What is said of automatic arming beside a stop of the owner's: lifting a stop does not switch it on, a new yes does. */
 const AUTO_NOTE: Record<AutoArming, string> = {
   not_served: "",
-  on: " Automatic arming is on, so the desk can arm itself.",
+  on: " Automatic arming is on, so the desk may arm itself.",
   off: " Automatic arming is off: it takes a new yes on the Switch page.",
   suspended: " Automatic arming is suspended: the Switch page says why.",
   not_known: " This page could not read whether automatic arming is on.",
@@ -425,8 +425,9 @@ export function morningView(input: MorningInput): MorningView {
   // One engine's switch is that engine's alone: the desk is off only by the root switch or a disarm.
   const ownWords = !killed ? "You switched trading off" : told.some((s) => s.engine === null) ? "You set a kill switch" : `You set the kill switch of ${list(names(told))}`;
   // A kill in force blocks an automatic arming too. A disarm does not: a yes given after it lets the desk arm itself.
-  const byDisarmAlone = inForce.some((s) => s.what === "disarm") && !inForce.some((s) => s.what === "kill" && s.engine === null);
-  const autoNote = ownStops.length === 0 ? "" : AUTO_NOTE[input.auto];
+  const rootKill = inForce.some((s) => s.what === "kill" && s.engine === null);
+  const byDisarmAlone = inForce.some((s) => s.what === "disarm") && !rootKill;
+  const autoNote = ownStops.length === 0 || (rootKill && input.auto === "on") ? "" : AUTO_NOTE[input.auto];
   const rearmable = byDisarmAlone && (input.auto === "on" || input.auto === "not_known");
   const ownNow = `${inForce.length === 0 || rearmable ? "" : killed ? ", and it is still on" : ", and it is still off"}.${rearmable && input.auto === "on" ? " You have given a new yes since." : ""}${autoNote}`;
   const stopNow = rearmable
