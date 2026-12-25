@@ -23,6 +23,7 @@ import {
   standingOutcome,
   standingView,
   switchHead,
+  withdrawNames,
   type StandingView,
 } from "@/lib/standing-switch";
 
@@ -277,6 +278,21 @@ describe("withdrawing it", () => {
     expect(revokeBody(["paper-main"])).toEqual({ account_ref: "paper-main" });
     expect(revokeBody(["paper-main", "paper-second"])).toEqual({});
   });
+  it("names the one the owner named, among several or with none listed, and nothing that is not an account label", () => {
+    expect(revokeBody(["paper-main", "paper-second"], "paper-second")).toEqual({ account_ref: "paper-second" });
+    expect(revokeBody(["paper-main", "paper-second"], "paper-third")).toEqual({});
+    expect(revokeBody([], " paper-main ")).toEqual({ account_ref: "paper-main" });
+    // An account label has no run of four digits: a broker's account number is never sent.
+    for (const v of ["", "  ", "Paper Main", "pm-12345678", "<b>", "p"]) expect(revokeBody([], v), v).toEqual({});
+    // The one that is listed is the one, whatever was typed before the list came.
+    expect(revokeBody(["paper-main"], "paper-second")).toEqual({ account_ref: "paper-main" });
+  });
+  it("still knows the account after a read that failed: the last list read, then the accounts of the snapshots", () => {
+    expect(withdrawNames(["paper-main"], ["paper-old"], {})).toEqual(["paper-main"]);
+    expect(withdrawNames([], ["paper-main"], { "live-main": {} })).toEqual(["paper-main"]);
+    expect(withdrawNames([], [], { "paper-second": {}, "paper-main": {} })).toEqual(["paper-main", "paper-second"]);
+    expect(withdrawNames([], [], {})).toEqual([]);
+  });
 });
 
 describe("the api's answer in plain words", () => {
@@ -286,6 +302,27 @@ describe("the api's answer in plain words", () => {
     expect(standingOutcome("standing_grant", 200, ok)).toEqual({ tone: "good", headline: "Accepted and audited", detail: "The api took your standing yes and recorded it in the audit log as entry 12. The state on this page is read again now: it says what is so." });
     expect(standingOutcome("standing_revoke", 200, ok)).toEqual({ tone: "good", headline: "Accepted and audited", detail: "The api took the withdrawal and recorded it in the audit log as entry 12. The state on this page is read again now: it says what is so." });
     expect(standingOutcome("standing_grant", 200, { record: {}, audit: null })).toMatchObject({ tone: "warn", headline: "Accepted, not audited" });
+  });
+
+  it("says when there was nothing to withdraw, only in the api's own word", () => {
+    expect(standingOutcome("standing_revoke", 200, { ...ok, was_granted: false })).toMatchObject({ tone: "good", detail: expect.stringContaining("No standing yes was in force.") });
+    for (const was_granted of [true, null, undefined, "false", 0]) expect(standingOutcome("standing_revoke", 200, { ...ok, was_granted }).detail).not.toContain("No standing yes was in force.");
+    expect(standingOutcome("standing_grant", 200, { ...ok, was_granted: false }).detail).not.toContain("No standing yes was in force.");
+  });
+
+  it("says a withdrawal the api could not read as one that may lack its account, and the way round it", () => {
+    const o = standingOutcome("standing_revoke", 422, { error: "INVALID", codes: ["INVALID"] });
+    expect(o).toMatchObject({ tone: "bad", headline: "Refused" });
+    expect(o.detail).toContain("Name the account and send it again");
+    expect(o.detail).toContain("a kill on the Live page needs no account");
+    expect(standingOutcome("standing_grant", 422, { error: "INVALID" }).detail).not.toContain("Name the account");
+  });
+
+  it("has words for each limit above the api's ceiling, and for a code that is locked", () => {
+    for (const code of ["BUDGET_ABOVE_CEILING", "TOTAL_BUDGET_ABOVE_CEILING", "PER_TRADE_LOSS_ABOVE_CEILING", "PER_DAY_LOSS_ABOVE_CEILING", "PER_WEEK_LOSS_ABOVE_CEILING", "GROSS_ABOVE_CEILING", "POSITIONS_ABOVE_CEILING", "UNKNOWN_ENGINE", "DUPLICATE_ENGINE"]) {
+      expect(standingOutcome("standing_grant", 422, { error: "GRANT_REFUSED", codes: [code] }).detail, code).not.toContain("not in the list yet");
+    }
+    expect(standingOutcome("standing_grant", 429, { error: "STEP_UP_LOCKED" })).toMatchObject({ headline: "Refused", detail: expect.stringContaining("too many wrong one-time codes") });
   });
 
   it("says a refused grant as refused, with the reason in words", () => {

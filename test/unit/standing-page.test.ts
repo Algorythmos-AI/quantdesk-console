@@ -138,12 +138,30 @@ describe("the two controls", () => {
   });
 
   it("asks for no code to withdraw, and says what it names", () => {
-    const none = renderToStaticMarkup(h(WithdrawConfirm, { accounts: [] }));
-    expect(none).not.toMatch(/<input/);
-    expect(none).not.toMatch(/step-up|one-time/i);
-    expect(none).toContain("It needs no code.");
+    const confirm = (accounts: string[]) => renderToStaticMarkup(h(WithdrawConfirm, { accounts, named: "", onName: () => undefined }));
+    const none = confirm([]);
+    const one = confirm(["paper-main"]);
+    const two = confirm(["paper-main", "paper-second"]);
+    for (const html of [none, one, two]) {
+      expect(html).not.toMatch(/step-up|one-time|inputMode="numeric"/i);
+      expect(html).toContain("It needs no code.");
+    }
+    // One account known: it is named, and there is nothing to fill in.
+    expect(one).toContain("on paper-main");
+    expect(one).not.toMatch(/<input|<select/);
+    // None known: it can be typed, and it is not required, so the button is never held back.
     expect(none).toContain("names no account");
-    expect(renderToStaticMarkup(h(WithdrawConfirm, { accounts: ["paper-main"] }))).toContain("on paper-main");
+    expect(none.match(/<input[^>]*>/g)).toHaveLength(1);
+    expect(none).not.toContain("required");
+    // Several: none is picked for the owner.
+    expect(two).toMatch(/<option value=""[^>]*>Pick the account<\/option>/);
+    expect(two).not.toMatch(/<input/);
+  });
+
+  it("says that a desk already armed stays armed after a withdrawal, and where to stop it", () => {
+    const html = renderToStaticMarkup(h(WithdrawConfirm, { accounts: ["paper-main"], named: "", onName: () => undefined }));
+    expect(html).toContain("A desk that is armed now stays armed");
+    expect(html).toContain("Disarm or a kill on the Live page");
   });
 });
 

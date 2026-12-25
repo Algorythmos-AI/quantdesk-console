@@ -116,6 +116,7 @@ test.describe("withdrawing", () => {
       await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
       await expect(result(page)).toContainText("Accepted and audited");
       await expect(result(page)).toContainText("Withdraw");
+      if (name === "off") await expect(result(page)).toContainText("No standing yes was in force.");
       // The state is the api's, read again: off only because the api now says off.
       await expect(stateCard(page)).toContainText("Automatic arming is off.");
       const sent = await posts("standing_revoke");
@@ -135,21 +136,40 @@ test.describe("withdrawing", () => {
     expect(await posts("standing_revoke")).toHaveLength(1);
 
     await scenario("down");
-    await page.goto("/switch");
+    await page.reload();
     await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
     await page.getByTestId("withdraw-open").click();
     const dlg = page.getByRole("dialog");
-    // Nothing was read, so no account is named: the body is empty.
+    // A page opened while nothing can be read knows no account: it is sent all the same, and the api's word is shown.
     await expect(dlg).toContainText("names no account");
+    await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
+    await expect(result(page)).toContainText("Refused");
+    await expect(result(page)).toContainText("Name the account and send it again");
+    // With the account typed, it is taken.
+    await page.getByTestId("withdraw-open").click();
+    await dlg.getByLabel(/^Account/).fill("live-main");
     await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
     await expect(result(page)).toContainText("Accepted and audited");
     const sent = await posts("standing_revoke");
-    expect(sent).toHaveLength(2);
-    expect(JSON.parse(sent[1]!.body)).toEqual({});
-    expect(sent[1]!.headers["x-qd-step-up"]).toBeUndefined();
+    expect(sent.map((l) => JSON.parse(l.body))).toEqual([{ account_ref: "live-main" }, {}, { account_ref: "live-main" }]);
+    for (const l of sent) expect(l.headers["x-qd-step-up"]).toBeUndefined();
     // The api's answer was "accepted", and the state still could not be read: it stays not known.
     await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
     await expect(stateCard(page)).not.toContainText("Automatic arming is off.");
+  });
+
+  test("a read that fails while the page is open does not take the account away", async ({ page, scenario }) => {
+    await setAuto(AUTO.on());
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    await scenario("down");
+    // The page's own timed draw brings the failed read.
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.", { timeout: 25_000 });
+    await page.getByTestId("withdraw-open").click();
+    await expect(page.getByRole("dialog")).toContainText("on live-main");
+    await page.getByRole("dialog").getByRole("button", { name: "Withdraw it", exact: true }).click();
+    await expect(result(page)).toContainText("Accepted and audited");
+    expect((await posts("standing_revoke")).map((l) => JSON.parse(l.body))).toEqual([{ account_ref: "live-main" }]);
   });
 
   test("a refusal is said as one, with the reason", async ({ page }) => {
