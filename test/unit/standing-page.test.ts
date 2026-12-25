@@ -116,7 +116,7 @@ describe("the limits it covers", () => {
   it("says in words that a yes given for other limits must be given again", () => {
     const html = limits(read("on", { figures_match: false }));
     expect(html).toContain("Matches the server: no");
-    expect(html).toContain("Your yes was given for other limits than the server holds now. It must be given again.");
+    expect(html).toContain("Your yes was given for other limits than the server holds now. If a fault stopped the desk, its cause must be fixed first. Then it must be given again.");
     expect(html).not.toContain('data-tone="good"');
   });
 

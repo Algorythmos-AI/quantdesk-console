@@ -91,7 +91,7 @@ test.describe("the state, in plain words", () => {
     await expect(stateCard(page)).not.toContainText("Automatic arming is on");
     await expect(stateCard(page).locator('[data-tone="good"]')).toHaveCount(0);
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: no");
-    await expect(page.getByTestId("switch-limits")).toContainText("Your yes was given for other limits than the server holds now. It must be given again.");
+    await expect(page.getByTestId("switch-limits")).toContainText("Your yes was given for other limits than the server holds now. If a fault stopped the desk, its cause must be fixed first. Then it must be given again.");
     await setAuto({ ...AUTO.on(), figures_match: null, figures_checked_at: null });
     await page.reload();
     await expect(stateCard(page)).toContainText("On, limits not checked");
@@ -112,7 +112,7 @@ test.describe("the state, in plain words", () => {
   test("off says what ended it and since when, and matches nothing", async ({ page }) => {
     await setAuto(autoAnswer({}, sw("off", { ended_by: { action: "disarm", reason: "RECONCILE_MISMATCH", ts: at(3600) } })));
     await page.goto("/switch");
-    await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ Sydney \(.+ New York\) because trading was disarmed: the broker and the order service's records did not agree\. It stays off until you switch it on again\.$/);
+    await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ Sydney \(.+ New York\) because trading was disarmed: the broker and the order service's records did not agree\. It stays off until the cause is fixed and you switch it on again\.$/);
     await expect(page.getByTestId("switch-limits")).toContainText("No standing yes is in force, so it covers no limits.");
     await expect(page.getByTestId("switch-match")).toHaveCount(0);
   });

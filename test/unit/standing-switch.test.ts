@@ -172,19 +172,21 @@ describe("the state in plain words", () => {
   it("says why it is off and since when, when the api says what ended it, and that it stays off", () => {
     const off = (ended_by: unknown) => head(viewOf("off", { ended_by }, { granted: false })).sentence;
     const since = "Off since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because";
-    const stays = "It stays off until you switch it on again.";
+    const stays = "It stays off until the cause is fixed and you switch it on again.";
+    // His own word has no cause to fix.
+    const own = "It stays off until you switch it on again.";
     expect(off({ action: "disarm", reason: "RECONCILE_MISMATCH", ts: SINCE })).toBe(`${since} trading was disarmed: the broker and the order service's records did not agree. ${stays}`);
-    expect(off({ action: "disarm", reason: "OWNER", ts: SINCE })).toBe(`${since} trading was disarmed by the owner. ${stays}`);
+    expect(off({ action: "disarm", reason: "OWNER", ts: SINCE })).toBe(`${since} trading was disarmed by the owner. ${own}`);
     expect(off({ action: "disarm", reason: "SOMETHING_NEW", ts: SINCE })).toBe(`${since} trading was disarmed: code SOMETHING_NEW: not in the list yet. ${stays}`);
     // The reason of a kill is the owner's own code, typed when it was set: it is said as that, not as one missing here.
     expect(off({ action: "kill", reason: "INVENTED_DRILL", ts: SINCE })).toBe(`${since} a kill was set, with the reason code INVENTED_DRILL. ${stays}`);
     expect(off({ action: "kill", reason: "KILL", ts: SINCE })).toBe(`${since} a kill was set. ${stays}`);
-    expect(off({ action: "kill_clear", reason: "OWNER", ts: SINCE })).toBe(`${since} a kill was cleared by the owner. ${stays}`);
+    expect(off({ action: "kill_clear", reason: "OWNER", ts: SINCE })).toBe(`${since} a kill was cleared by the owner. ${own}`);
   });
 
   it("guesses nothing of an end it cannot read in full", () => {
     const off = (ended_by: unknown) => head(viewOf("off", { ended_by }, { granted: false })).sentence;
-    expect(off({ action: "disarm", reason: null, ts: null })).toBe("Off since a time that was not reported because trading was disarmed (no reason was reported). It stays off until you switch it on again.");
+    expect(off({ action: "disarm", reason: null, ts: null })).toBe("Off since a time that was not reported because trading was disarmed (no reason was reported). It stays off until the cause is fixed and you switch it on again.");
     expect(off({ action: "disarm", reason: "<b>free text</b>", ts: SINCE })).toContain("because trading was disarmed (the reason could not be read).");
     expect(off({ action: "something_new", reason: null, ts: SINCE })).toContain("because of the action something_new, which is not in the list yet (no reason was reported).");
     expect(off({})).toContain("because of an action that could not be read (no reason was reported).");
@@ -198,7 +200,7 @@ describe("the state in plain words", () => {
 
   it("reads an answer as the api gives it: why it is off, and nothing made up when it does not say", () => {
     const say = (ended_by: unknown) => head(standingView({ as_of: "2026-12-01T14:50:00+00:00", kill: KILLS_READ, auto: { ...API_OFF, switch: { ...API_OFF.switch, reported_at: "2026-12-01T14:48:00+00:00", ended_by } } })).sentence;
-    expect(say({ action: "disarm", reason: "LATCH", ts: "2026-12-01T14:48:00+00:00" })).toBe("Off since Wed, Dec 2, 01:48 Sydney (Tue, Dec 1, 09:48 New York) because trading was disarmed: a safety latch stopped trading. It stays off until you switch it on again.");
+    expect(say({ action: "disarm", reason: "LATCH", ts: "2026-12-01T14:48:00+00:00" })).toBe("Off since Wed, Dec 2, 01:48 Sydney (Tue, Dec 1, 09:48 New York) because trading was disarmed: a safety latch stopped trading. It stays off until the cause is fixed and you switch it on again.");
     expect(say({ action: "kill_clear", reason: "FIXED", ts: "2026-12-01T14:48:00+00:00" })).toContain("because a kill was cleared, with the reason code FIXED.");
     // A withdrawal, a kill made on the server itself, and no yes ever given all read the same: none is told apart.
     expect(say(null)).toBe("Automatic arming is off.");
@@ -317,7 +319,7 @@ describe("the limits it covers", () => {
     for (const v of [undefined, "true", 0]) expect(matchWords(viewOf("on", {}, { figures_match: v })), String(v)).toMatchObject({ word: "not known", tone: "warn" });
     const no = matchWords(viewOf("on", {}, { figures_match: false }));
     expect(no).toMatchObject({ word: "no", tone: "bad" });
-    expect(no.detail).toBe("Your yes was given for other limits than the server holds now. It must be given again.");
+    expect(no.detail).toBe("Your yes was given for other limits than the server holds now. If a fault stopped the desk, its cause must be fixed first. Then it must be given again.");
     expect(matchWords(READ_FAILED)).toMatchObject({ word: "not known" });
   });
 });
@@ -675,7 +677,7 @@ describe("no words of the state say or imply off, unless the api says that no ye
 describe("a yes given for other limits than the server holds now", () => {
   const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
   it("says that it does not count, and neither on nor off on the badge, at any age and with the report missing too", () => {
-    expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. Give it again. Until then do not count on it being off.");
+    expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. If a fault stopped the desk, its cause must be fixed first. Then give it again. Until then do not count on it being off.");
     for (const state of ["on", "not_known"])
       for (const age of ["current", "late", "unknown"] as const) {
         const h = switchHead(differs(state), age);
