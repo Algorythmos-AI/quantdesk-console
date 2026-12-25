@@ -40,6 +40,9 @@ describe("automatic arming on the morning page", () => {
       ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 150_000) })],
       ["still_suspended", "Still suspended", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 60_000) })],
       ["on", "On", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 60_000) })],
+      // A new fault after the yes is a suspension, as on the Switch page: a latch, and a stop dated more than a minute after it.
+      ["suspended", "Suspended", autoAnswer(YES, { state: "suspended", reason_code: "LATCH_DAY", since: iso(NOW - 200_000), reported_at: iso(NOW - 60_000) })],
+      ["suspended", "Suspended", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 20_000), reported_at: iso(NOW - 10_000) })],
     ];
     for (const [state, word, auto] of cases) {
       const got = autoOf(read(auto), NOW);
