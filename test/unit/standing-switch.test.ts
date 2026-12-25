@@ -465,11 +465,12 @@ describe("the api's answer in plain words", () => {
 });
 
 describe("every code the api can answer with", () => {
-  // Read from the api's own code at 1d3f31d (standing.py, control.py, security.py, cfaccess.py, app.py), with the status it sends.
+  // Read from the api's own code at 86fe84b (standing.py, control.py, security.py, cfaccess.py, errors.py, app.py, and core's ArmingError
+  // codes), with the status it sends; and from the console's own route (control.ts). One without words here fails below.
   const REFUSED: Record<string, [number, string[]][]> = {
     standing_grant: [
-      [422, ["UNKNOWN_ACCOUNT_REF", "ENV_MISMATCH", "UNKNOWN_ENGINE", "DUPLICATE_ENGINE", "BUDGET_ABOVE_CEILING", "TOTAL_BUDGET_ABOVE_CEILING", "PER_TRADE_LOSS_ABOVE_CEILING", "PER_DAY_LOSS_ABOVE_CEILING", "PER_WEEK_LOSS_ABOVE_CEILING", "GROSS_ABOVE_CEILING", "POSITIONS_ABOVE_CEILING", "ARM_ZERO_LIMIT", "AUTO_NOT_PAPER", "KILL_IN_FORCE", "ARM_TOO_LONG", "ARM_INVALID", "INVALID"]],
-      [403, ["STEP_UP_MISSING", "STEP_UP_INVALID", "STEP_UP_REUSED"]],
+      [422, ["UNKNOWN_ACCOUNT_REF", "ENV_MISMATCH", "UNKNOWN_ENGINE", "DUPLICATE_ENGINE", "BUDGET_ABOVE_CEILING", "TOTAL_BUDGET_ABOVE_CEILING", "PER_TRADE_LOSS_ABOVE_CEILING", "PER_DAY_LOSS_ABOVE_CEILING", "PER_WEEK_LOSS_ABOVE_CEILING", "GROSS_ABOVE_CEILING", "POSITIONS_ABOVE_CEILING", "ARM_ZERO_LIMIT", "AUTO_NOT_PAPER", "KILL_IN_FORCE", "ARM_TOO_LONG", "ARM_INVALID", "STOP_SINCE_REQUEST", "GRANT_REFUSED", "INVALID"]],
+      [403, ["STEP_UP_MISSING", "STEP_UP_INVALID", "STEP_UP_REUSED", "STEP_UP_REFUSED"]],
       [429, ["STEP_UP_LOCKED"]],
     ],
     standing_revoke: [[422, ["UNKNOWN_ACCOUNT_REF", "INVALID"]]],
@@ -496,6 +497,17 @@ describe("every code the api can answer with", () => {
       }
     });
   }
+});
+
+describe("a yes refused for a stop", () => {
+  const why = (code: string) => standingOutcome("standing_grant", 422, { error: "GRANT_REFUSED", codes: [code] }).detail;
+  it("one that a stop overtook says what can have come in, and that a cause is fixed first", () => {
+    // `control.stopped_since`: a stop, a withdrawal, a kill set or cleared, or a kill folder that could not be read.
+    expect(why("STOP_SINCE_REQUEST")).toBe("Nothing changed. Why: a stop, a withdrawal or a change of the kill files came in while this was on its way, or those files could not be read, so no yes was given; if a fault stopped the desk, its cause must be fixed first (STOP_SINCE_REQUEST).");
+  });
+  it("one refused for a kill says that the files may not have been read, and that the cause is fixed first", () => {
+    expect(why("KILL_IN_FORCE")).toBe("Nothing changed. Why: a kill is on, or the kill files could not be read; the cause must be fixed and the kill cleared first (KILL_IN_FORCE).");
+  });
 });
 
 describe("sending", () => {
