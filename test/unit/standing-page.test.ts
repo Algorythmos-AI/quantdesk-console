@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import { GiveForm, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
 import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
 import { EMPTY_GRANT, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
+import { autoAnswer } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
 const CODE = "913527";
@@ -16,7 +17,7 @@ const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max
 const read = (state: unknown, autoOver: Record<string, unknown> = {}, swOver: Record<string, unknown> = {}, asOf = "2026-12-01T14:59:58Z"): StandingRead => ({
   ok: true,
   asOf,
-  view: standingView({ as_of: asOf, auto: { granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: { state, reason_code: null, since: null, reported_at: "2026-12-01T14:59:30Z", ...swOver }, ...autoOver } }),
+  view: standingView({ as_of: asOf, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: "2026-12-01T14:48:00Z", ...autoOver }, { state, reported_at: "2026-12-01T14:59:30Z", ...swOver }) }),
 });
 const FAILED: StandingRead = { ok: false, reason: "unavailable", view: READ_FAILED };
 const NO_AUTO: StandingRead = { ok: true, asOf: "2026-12-01T14:59:58Z", view: standingView({ as_of: "2026-12-01T14:59:58Z" }) };
@@ -92,7 +93,7 @@ describe("the limits it covers", () => {
   });
 
   it("says not checked yet when the server has not checked, neither green nor red", () => {
-    const html = limits(read("on", { figures_match: null }));
+    const html = limits(read("on", { figures_match: null, figures_checked_at: null }));
     expect(html).toContain("Matches the server: not checked yet");
     expect(html).toContain('data-match="not-checked-yet"');
     expect(html).not.toMatch(/data-tone="(good|bad)"/);
@@ -104,6 +105,19 @@ describe("the limits it covers", () => {
     for (const figures_match of [true, false, null]) {
       expect(limits(read("on", { figures_match, figures_checked_at: "2026-12-01T14:49:00Z" })), String(figures_match)).toContain("Last checked Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York).");
       expect(limits(read("on", { figures_match, figures_checked_at: "soon" }))).not.toContain("Last checked");
+    }
+  });
+
+  it("says limits checked before this yes was given as not checked yet, in amber, never as a match or a difference", () => {
+    for (const figures_match of [true, false]) {
+      const r = read("on", { figures_match, figures_checked_at: "2026-11-27T14:48:00Z" });
+      const html = limits(r);
+      expect(html).toContain("Matches the server: not checked yet");
+      expect(html).toContain("The server&#x27;s last check was before you gave this yes.");
+      expect(html).toContain("Last checked Sat, Nov 28, 01:48 Sydney (Fri, Nov 27, 09:48 New York).");
+      expect(html).toContain('data-tone="warn"');
+      expect(html + state(r)).not.toMatch(/data-tone="(good|bad)"|must be given again|are not the ones/);
+      expect(state(r)).toContain("The server has not checked its limits yet: see below.");
     }
   });
 

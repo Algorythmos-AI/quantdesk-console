@@ -6,6 +6,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, todayMs, type Fixtures } from "../fixtures/data.ts";
+import { autoAnswer } from "./auto.ts";
 import { nyInstant } from "../../src/lib/ny.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
@@ -115,6 +116,13 @@ function reset(): void {
   cursor.s = 0;
   frames.length = 0;
   quiet = false;
+}
+
+/** As the api does: a disarm, a kill or a kill clear ends a standing yes, and `ended_by` names the first that did. */
+function endYes(action: string, reason: unknown): void {
+  if (auto?.granted !== true) return;
+  const ts = iso(Date.now());
+  auto = autoAnswer({}, { reported_at: ts, ended_by: { action, reason: typeof reason === "string" ? reason : "OWNER", ts } });
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -499,12 +507,14 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const record = { schema: "quantdesk/control@1", type: "disarm", account_ref: doc.account_ref, reason_code: "OWNER", actor: "owner", ts: iso(Date.now()) };
     ctl.arms[0]!.armed = false;
     ctl.arms[0]!.record = record;
+    endYes("disarm", "OWNER");
     return send(res, 200, { record, audit: entry() });
   }
   if (action === "kill") {
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     target.state = doc.state;
+    endYes("kill", doc.reason_code);
     emit("snapshot");
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
@@ -517,6 +527,7 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     const lowered = doc.lower_to === 1 || doc.lower_to === 2 ? doc.lower_to : null;
     target.state = lowered;
+    endYes("kill_clear", doc.reason_code);
     return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
   }
   if (action === "close_delivery") {
@@ -532,16 +543,18 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     if (doc.env !== "paper") return send(res, 422, { error: "GRANT_REFUSED", codes: ["AUTO_NOT_PAPER"] });
     const { account_ref, env, ...figures } = doc;
     const at = iso(Date.now());
-    auto = { granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, switch: { state: "on", reason_code: null, since: null, reported_at: at } };
+    // The server's last night decision is older than a yes given now, as it is on the real desk.
+    auto = autoAnswer({ granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, figures_checked_at: iso(Date.now() - 3_600_000) }, { state: "on", reported_at: at });
     return send(res, 200, { record: { type: "standing_grant", account_ref, env }, audit: entry() });
   }
   if (action === "standing_revoke") {
     // No code is asked for, and it is accepted whatever stands, also when nothing does. With no account named
-    // it ends every standing yes; an account that is named must be a label.
-    if (doc.account_ref !== undefined && typeof doc.account_ref !== "string") return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    // it ends every standing yes, and the answer names the api's own account. No other key is taken.
+    if ((doc.account_ref ?? null) !== null && typeof doc.account_ref !== "string") return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    if (Object.keys(doc).some((k) => k !== "account_ref")) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     const was_granted = auto?.granted === true;
-    auto = { granted: false, granted_at: null, grant_figures: null, grant_figures_sha256: null, figures_match: null, switch: { state: "off", reason_code: null, since: null, reported_at: iso(Date.now()) } };
-    return send(res, 200, { record: { type: "standing_revoke", account_ref: doc.account_ref ?? null }, audit: entry(), was_granted });
+    auto = autoAnswer({}, { reported_at: iso(Date.now()) });
+    return send(res, 200, { record: { type: "standing_revoke", account_ref: doc.account_ref ?? ACCOUNT }, audit: entry(), was_granted });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }

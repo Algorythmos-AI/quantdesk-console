@@ -26,6 +26,7 @@ import {
   withdrawNames,
   type StandingView,
 } from "@/lib/standing-switch";
+import { autoAnswer } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
 const CODE = "913527";
@@ -33,9 +34,9 @@ const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max
 const SINCE = "2026-12-01T14:49:00Z";
 const auto = (sw: unknown, over: Record<string, unknown> = {}) => ({
   as_of: "2026-12-01T15:00:00Z",
-  auto: { granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: sw, ...over },
+  auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: "2026-12-01T14:48:00Z", switch: sw, ...over }),
 });
-const sw = (state: unknown, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: "2026-12-01T14:59:30Z", ...over });
+const sw = (state: unknown, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: "2026-12-01T14:59:30Z", ended_by: null, ...over });
 const viewOf = (state: unknown, over: Record<string, unknown> = {}, autoOver: Record<string, unknown> = {}): StandingView => standingView(auto(sw(state, over), autoOver));
 
 describe("the action list", () => {
@@ -123,8 +124,23 @@ describe("the state, as the api said it", () => {
     for (const v of [null, undefined, "yesterday", "2026-12-01", 5]) expect(viewOf("on", {}, { figures_checked_at: v }).checkedAt, String(v)).toBeNull();
   });
 
+  it("takes a check from before the yes was given as no check of it, whatever it found", () => {
+    const at = (figures_match: unknown, figures_checked_at: unknown, granted_at: unknown = SINCE) => viewOf("on", {}, { granted_at, figures_match, figures_checked_at });
+    // Compared as instants, not as text: the second is written in another offset, and is one second earlier.
+    for (const before of ["2026-12-01T14:48:59Z", "2026-12-01T15:48:59+01:00", "2026-11-27T14:48:00+00:00"]) {
+      for (const match of [true, false]) expect(at(match, before), `${match} ${before}`).toMatchObject({ figuresMatch: null, notChecked: true, checkedBefore: true });
+    }
+    for (const from of [SINCE, "2026-12-01T14:49:00.000001+00:00", "2026-12-02T14:48:00Z"]) {
+      for (const match of [true, false]) expect(at(match, from), `${match} ${from}`).toMatchObject({ figuresMatch: match, notChecked: false, checkedBefore: false });
+    }
+    // A match with no time to it, or for a yes with none, cannot be told to be of this yes: never a match.
+    for (const [checked, given] of [[null, SINCE], ["soon", SINCE], [SINCE, null], [SINCE, "2026-12-01"]]) expect(at(true, checked, given).figuresMatch, `${checked} ${given}`).toBeNull();
+    // With no decision of the server at all the api can still say no, from its own policy file: that stands.
+    expect(at(false, null)).toMatchObject({ figuresMatch: false, notChecked: false });
+  });
+
   it("reads what ended the yes, and keeps no text of it that is not a code or a time", () => {
-    const ended = (ended_by: unknown) => viewOf("off", {}, { granted: false, ended_by }).endedBy;
+    const ended = (ended_by: unknown) => viewOf("off", { ended_by }, { granted: false }).endedBy;
     expect(ended({ action: "disarm", reason: "RECONCILE_MISMATCH", ts: SINCE })).toEqual({ action: "disarm", reason: "RECONCILE_MISMATCH", ts: SINCE });
     expect(ended({ action: "<b>x</b>", reason: "free text", ts: "yesterday" })).toEqual({ action: null, reason: "", ts: null });
     expect(ended({ action: "kill", reason: null, ts: SINCE })).toEqual({ action: "kill", reason: null, ts: SINCE });
@@ -151,7 +167,7 @@ describe("the state in plain words", () => {
   });
 
   it("says why it is off and since when, when the api says what ended it, and that it stays off", () => {
-    const off = (ended_by: unknown) => head(viewOf("off", {}, { granted: false, ended_by })).sentence;
+    const off = (ended_by: unknown) => head(viewOf("off", { ended_by }, { granted: false })).sentence;
     const since = "Off since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because";
     const stays = "It stays off until you switch it on again.";
     expect(off({ action: "disarm", reason: "RECONCILE_MISMATCH", ts: SINCE })).toBe(`${since} trading was disarmed: the broker and the order service's records did not agree. ${stays}`);
@@ -161,11 +177,10 @@ describe("the state in plain words", () => {
     expect(off({ action: "kill", reason: "INVENTED_DRILL", ts: SINCE })).toBe(`${since} a kill was set, with the reason code INVENTED_DRILL. ${stays}`);
     expect(off({ action: "kill", reason: "KILL", ts: SINCE })).toBe(`${since} a kill was set. ${stays}`);
     expect(off({ action: "kill_clear", reason: "OWNER", ts: SINCE })).toBe(`${since} a kill was cleared by the owner. ${stays}`);
-    expect(off({ action: "standing_revoke", reason: null, ts: SINCE })).toBe(`${since} your standing yes was withdrawn. ${stays}`);
   });
 
   it("guesses nothing of an end it cannot read in full", () => {
-    const off = (ended_by: unknown) => head(viewOf("off", {}, { granted: false, ended_by })).sentence;
+    const off = (ended_by: unknown) => head(viewOf("off", { ended_by }, { granted: false })).sentence;
     expect(off({ action: "disarm", reason: null, ts: null })).toBe("Off since a time that was not reported because trading was disarmed (no reason was reported). It stays off until you switch it on again.");
     expect(off({ action: "disarm", reason: "<b>free text</b>", ts: SINCE })).toContain("because trading was disarmed (the reason could not be read).");
     expect(off({ action: "something_new", reason: null, ts: SINCE })).toContain("because of the action something_new, which is not in the list yet (no reason was reported).");
@@ -174,10 +189,30 @@ describe("the state in plain words", () => {
     for (const v of [null, undefined, "disarm", []]) expect(off(v), String(v)).toBe("Automatic arming is off.");
   });
 
+  // Copied from the api's own tests of its answer (test_standing_take.py `test_state_without_a_grant`, and
+  // test_standing_switch.py `test_ended_by_the_order_services_disarm` and `..._a_kill_clear`), invented as there.
+  const API_OFF = { granted: false, granted_at: null, grant_figures_sha256: null, grant_figures: null, figures_match: null, figures_checked_at: null, night: { ny_date: "2026-12-01", attempted: false, refused: false, armed: false, taken: false, judged: false }, outcome: "pending", switch: { state: "off", reason_code: null, since: null, reported_at: null, ended_by: null } };
+
+  it("reads an answer as the api gives it: why it is off, and nothing made up when it does not say", () => {
+    const say = (ended_by: unknown) => head(standingView({ as_of: "2026-12-01T14:50:00+00:00", auto: { ...API_OFF, switch: { ...API_OFF.switch, reported_at: "2026-12-01T14:48:00+00:00", ended_by } } })).sentence;
+    expect(say({ action: "disarm", reason: "LATCH", ts: "2026-12-01T14:48:00+00:00" })).toBe("Off since Wed, Dec 2, 01:48 Sydney (Tue, Dec 1, 09:48 New York) because trading was disarmed: a safety latch stopped trading. It stays off until you switch it on again.");
+    expect(say({ action: "kill_clear", reason: "FIXED", ts: "2026-12-01T14:48:00+00:00" })).toContain("because a kill was cleared, with the reason code FIXED.");
+    // A withdrawal, a kill made on the server itself, and no yes ever given all read the same: none is told apart.
+    expect(say(null)).toBe("Automatic arming is off.");
+    // Where the api does not put it, it is not read.
+    expect(head(standingView({ auto: { ...API_OFF, ended_by: { action: "disarm", reason: "LATCH", ts: SINCE } } })).sentence).toBe("Automatic arming is off.");
+  });
+
+  it("is given the api's own keys by the mock api and by these tests", () => {
+    expect(autoAnswer()).toEqual(API_OFF);
+    expect(Object.keys(sw("on")).sort()).toEqual(Object.keys(API_OFF.switch).sort());
+    expect(Object.keys(auto(sw("on")).auto).sort()).toEqual(Object.keys(API_OFF).sort());
+  });
+
   it("says what ended a yes only when the state is off", () => {
     const ended_by = { action: "disarm", reason: "LATCH", ts: SINCE };
-    for (const state of ["on", "suspended", "not_known"]) expect(head(viewOf(state, {}, { ended_by })).sentence, state).not.toContain("disarmed");
-    expect(head(viewOf("off", {}, { granted: false, ended_by }), "late")).toMatchObject({ word: "Off, but late", tone: "warn" });
+    for (const state of ["on", "suspended", "not_known"]) expect(head(viewOf(state, { ended_by })).sentence, state).not.toContain("disarmed");
+    expect(head(viewOf("off", { ended_by }, { granted: false }), "late")).toMatchObject({ word: "Off, but late", tone: "warn" });
   });
 
   it("says each other not-known path as not known and treated as off, with its own cause", () => {
@@ -268,7 +303,13 @@ describe("reason codes in plain words", () => {
 describe("the limits it covers", () => {
   it("says whether they match the server: yes, no, not checked yet or not known", () => {
     expect(matchWords(viewOf("on"))).toMatchObject({ word: "yes", tone: "good" });
-    expect(matchWords(viewOf("on", {}, { figures_match: null }))).toMatchObject({ word: "not checked yet", tone: "neutral" });
+    expect(matchWords(viewOf("on", {}, { figures_match: null }))).toMatchObject({ word: "not checked yet", tone: "warn" });
+    // Limits from before this yes: neither a match nor a difference, and it is said why.
+    for (const match of [true, false]) {
+      const old = viewOf("on", {}, { figures_match: match, figures_checked_at: "2026-11-27T14:48:00Z" });
+      expect(matchWords(old)).toEqual({ word: "not checked yet", tone: "warn", detail: "The server's last check was before you gave this yes." });
+      expect(switchHead(old, "current")).toMatchObject({ word: "On, limits not checked", tone: "warn" });
+    }
     // Not said, or said in a way that does not fit, is not the same as not checked.
     for (const v of [undefined, "true", 0]) expect(matchWords(viewOf("on", {}, { figures_match: v })), String(v)).toMatchObject({ word: "not known", tone: "warn" });
     const no = matchWords(viewOf("on", {}, { figures_match: false }));
@@ -357,13 +398,10 @@ describe("the api's answer in plain words", () => {
     expect(standingOutcome("standing_grant", 200, { ...ok, was_granted: false }).detail).not.toContain("No standing yes was in force.");
   });
 
-  it("says what to do about a withdrawal the api could not read, and asks for no account to be typed", () => {
+  it("says a withdrawal the api could not read as that alone, and never that an account was missing", () => {
     const o = standingOutcome("standing_revoke", 422, { error: "INVALID", codes: ["INVALID"] });
     expect(o).toMatchObject({ tone: "bad", headline: "Refused" });
-    expect(o.detail).toContain("Load this page again and send it again");
-    expect(o.detail).not.toContain("Name the account");
-    expect(o.detail).toContain("a kill (Stop, at the top of this page) needs no account");
-    expect(standingOutcome("standing_grant", 422, { error: "INVALID" }).detail).not.toContain("send it again");
+    expect(o.detail).toBe("Nothing changed. Why: the api could not read the request (INVALID).");
   });
 
   it("has words for each limit above the api's ceiling, and for a code that is locked", () => {

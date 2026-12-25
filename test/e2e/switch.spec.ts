@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { request as pwRequest, type Page } from "@playwright/test";
+import { autoAnswer } from "../mock-api/auto";
 import { expect, mockLog, scan, test } from "./fixtures";
 
 // The switch: the one place where the owner gives or withdraws his standing yes for automatic arming. The state is the
@@ -11,12 +12,14 @@ const RIGHT = "246810";
 const WRONG = "135791";
 const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max_loss_usd: 5, per_day_max_loss_usd: 15, per_week_max_loss_usd: 40, max_positions: 2, max_gross_usd: 90 };
 const at = (agoS: number) => new Date(Date.now() - agoS * 1000).toISOString();
-const sw = (state: string, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: at(20), ...over });
+const sw = (state: string, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: at(20), ended_by: null, ...over });
+/** A standing yes given a day ago, and the server's check of its limits an hour ago. */
+const given = () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: at(3600) });
 const AUTO = {
-  on: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: sw("on") }),
-  off: () => ({ granted: false, granted_at: null, grant_figures: null, grant_figures_sha256: null, figures_match: null, switch: sw("off") }),
-  suspended: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: sw("suspended", { reason_code: "RECONCILE_MISMATCH", since: at(3600) }) }),
-  not_known: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: null, switch: sw("not_known", { reported_at: at(900) }) }),
+  on: () => autoAnswer(given(), sw("on")),
+  off: () => autoAnswer({}, sw("off")),
+  suspended: () => autoAnswer(given(), sw("suspended", { reason_code: "RECONCILE_MISMATCH", since: at(3600) })),
+  not_known: () => autoAnswer({ ...given(), figures_match: null, figures_checked_at: null }, sw("not_known", { reported_at: at(900) })),
 } as const;
 
 /** Sets the `auto` of the mock api's control state; null serves a state with none, as an api without the routes does. */
@@ -88,20 +91,39 @@ test.describe("the state, in plain words", () => {
     await expect(stateCard(page).locator('[data-tone="good"]')).toHaveCount(0);
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: no");
     await expect(page.getByTestId("switch-limits")).toContainText("Your yes was given for other limits than the server holds now. It must be given again.");
-    await setAuto({ ...AUTO.on(), figures_match: null });
+    await setAuto({ ...AUTO.on(), figures_match: null, figures_checked_at: null });
     await page.reload();
     await expect(stateCard(page)).toContainText("On, limits not checked");
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not checked yet");
     await expect(page.getByTestId("switch-match").locator('[data-tone="good"], [data-tone="bad"]')).toHaveCount(0);
     await expect(page.locator("main").locator('[data-tone="good"]')).toHaveCount(0);
+    // A check from before the yes was given says nothing of it, whatever it found.
+    for (const figures_match of [true, false]) {
+      await setAuto({ ...AUTO.on(), figures_match, figures_checked_at: at(90_000) });
+      await page.reload();
+      await expect(stateCard(page)).toContainText("On, limits not checked");
+      await expect(page.getByTestId("switch-match")).toContainText("Matches the server: not checked yet");
+      await expect(page.getByTestId("switch-match")).toContainText("The server's last check was before you gave this yes.");
+      await expect(page.locator("main").locator('[data-tone="good"], [data-tone="bad"]')).toHaveCount(0);
+    }
   });
 
   test("off says what ended it and since when, and matches nothing", async ({ page }) => {
-    await setAuto({ ...AUTO.off(), ended_by: { action: "disarm", reason: "RECONCILE_MISMATCH", ts: at(3600) } });
+    await setAuto(autoAnswer({}, sw("off", { ended_by: { action: "disarm", reason: "RECONCILE_MISMATCH", ts: at(3600) } })));
     await page.goto("/switch");
     await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ Sydney \(.+ New York\) because trading was disarmed: the broker and the order service's records did not agree\. It stays off until you switch it on again\.$/);
     await expect(page.getByTestId("switch-limits")).toContainText("No standing yes is in force, so it covers no limits.");
     await expect(page.getByTestId("switch-match")).toHaveCount(0);
+  });
+
+  test("a disarm while it is on turns it off, and the page says so in the api's own words", async ({ page }) => {
+    await setAuto(AUTO.on());
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    const done = await page.evaluate(async () => (await fetch("/api/control/disarm", { method: "POST", headers: { "content-type": "application/json", "x-qd-console": "1" }, body: JSON.stringify({ account_ref: "live-main" }) })).status);
+    expect(done).toBe(200);
+    await page.reload();
+    await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ because trading was disarmed by the owner\. It stays off until you switch it on again\.$/);
   });
 
   test("a reason code that is not in the list is said by its name", async ({ page }) => {
@@ -218,7 +240,8 @@ test.describe("giving", () => {
     await expect(result(page)).toContainText("Accepted and audited");
     await expect(stateCard(page)).toContainText("Automatic arming is on.");
     await expect(page.getByTestId("dollar-limits")).toContainText("US$40.00");
-    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: yes");
+    // The server's last check is older than a yes given now: it says nothing of it until the next one.
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not checked yet");
 
     // Where the codes went.
     const sent = await posts("standing_grant");
@@ -310,7 +333,7 @@ test.describe("on a phone, by touch and by keyboard", () => {
       test.use({ colorScheme: scheme });
       test(`the page and both dialogs pass the accessibility scan in every state, in ${scheme}`, async ({ page, isMobile, scenario }) => {
         test.skip(!isMobile, "phone project only");
-        for (const auto of [AUTO.on(), { ...AUTO.on(), figures_match: false }, AUTO.off(), { ...AUTO.off(), ended_by: { action: "disarm", reason: "LATCH", ts: at(3600) } }, { ...AUTO.on(), figures_match: null, figures_checked_at: at(7200) }, AUTO.suspended(), AUTO.not_known(), null]) {
+        for (const auto of [AUTO.on(), { ...AUTO.on(), figures_match: false }, AUTO.off(), autoAnswer({}, sw("off", { ended_by: { action: "disarm", reason: "LATCH", ts: at(3600) } })), { ...AUTO.on(), figures_checked_at: at(90_000) }, AUTO.suspended(), AUTO.not_known(), null]) {
           await setAuto(auto);
           await page.goto("/switch");
           await expect(page.locator("h1")).toBeVisible();
