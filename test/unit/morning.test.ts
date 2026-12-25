@@ -28,6 +28,7 @@ function night(over: Partial<MorningInput> = {}): MorningInput {
     latches: [],
     trades: { read: "yes", count: 1 },
     account: { positionsOpen: 0, withoutStop: 0, workingOrders: 0, fresh: "yes", brokerViewOk: "yes", openSeenBeforeClose: false },
+    engineLimitSeen: true,
     unaccounted: [],
     books: { state: "read", day: "2027-02-09", result: "OK", mismatches: 0, orphans: 0 },
     botFinished: { fact: "yes", day: "2027-02-09" },
@@ -848,6 +849,42 @@ describe("a stop of the owner's hides nothing else", () => {
     const v = morningView(night({ armRecordInControl: of("2027-02-09"), botFinished: of("2027-02-09"), account: { ...flat, workingOrders: 1 }, stops: { read: "yes", events: [STOPS[1]![0]!] } }));
     expect(v.verdict).toEqual({ kind: "amber", word: "Check", headline: "It did not arm", sentence: "No position is open and the books match the broker. Also: the bot did not run to its finish; orders are still working after the close. You switched trading off, and that stop is no longer on. Automatic arming is off: it takes a new yes on the Switch page." });
     expect(v.needsYou).toHaveLength(3);
+  });
+});
+
+describe("an engine's own loss limit, once its day is over", () => {
+  const GONE = " This page can no longer see whether an engine reached its own loss limit that day.";
+  it("a night that worked is then not green: the neutral word, and one sentence that says why", () => {
+    const seen = morningView(night());
+    const gone = morningView(night({ engineLimitSeen: false }));
+    expect(gone.verdict).toEqual({ kind: "unseen", word: "Worked", headline: "Worked, as far as this page can still see", sentence: `${seen.verdict.sentence}${GONE}` });
+    expect({ ...gone, verdict: seen.verdict }).toEqual(seen);
+  });
+  it("beside a stop of his that is over it is said too, and every other verdict stays as it was", () => {
+    const over: Partial<MorningInput> = { stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: false }] } };
+    expect(morningView(night({ ...over, engineLimitSeen: false })).verdict).toEqual({ ...morningView(night(over)).verdict, sentence: `${morningView(night(over)).verdict.sentence}${GONE}` });
+    for (const x of [{ pageKnownLost: "yes" }, { books: { state: "not_visible" } }, { botFinished: { fact: "no", day: "2027-02-09" } }, { night: WEEKEND }, { armRecordInControl: { fact: "no", day: "2027-02-09" } }] as Partial<MorningInput>[]) expect(morningView(night({ ...x, engineLimitSeen: false }))).toEqual(morningView(night(x)));
+  });
+});
+
+describe("what is so now, of a day after the night reported", () => {
+  const AT = "2027-02-10T13:00:00Z";
+  const T = "on Thu, Feb 11, 00:00 Sydney (Wed, Feb 10, 08:00 New York)";
+  const cases: [string, NonNullable<MorningInput["now"]>[number], string, string | null][] = [
+    ["the desk's own disarm", { what: "disarm", by: "system", engine: null, code: "LATCH", at: AT }, `the desk switched trading off by itself because a safety latch tripped ${T}, and nothing has armed it since.`, "Open Today and find out why the desk switched trading off."],
+    ["one with no code", { what: "disarm", by: "system", engine: null, code: null, at: AT }, `the desk switched trading off by itself ${T}, and nothing has armed it since.`, "Open Today and find out why the desk switched trading off."],
+    ["his disarm", { what: "disarm", by: "owner", engine: null, code: null, at: AT }, `you switched trading off ${T}, and nothing has armed it since.`, null],
+    ["his kill", { what: "kill", by: "owner", engine: "gap_hunter", code: null, at: AT }, `you set the kill switch of Gap Hunter ${T}, and it is still on.`, null],
+    ["a kill by a name not known", { what: "kill", by: null, engine: null, code: null, at: AT }, `a kill switch was set ${T}, and it is still on.`, "Open Today and look at the kill switches."],
+    ["a loss limit", { what: "latch", code: "DAY", at: AT }, `a safety latch is on: the loss limit for the day is on, as read ${T}.`, "Open Today to see the latch and what it holds off."],
+  ];
+  it.each(cases)("%s is told beside the night with its time, and the night's word and colour stay", (_name, now, words, todo) => {
+    for (const x of [{}, { pageKnownLost: "yes" }, { books: { state: "not_visible" } }, { night: WEEKEND }] as Partial<MorningInput>[]) {
+      const plain = morningView(night(x));
+      const v = morningView(night({ ...x, now: [now] }));
+      expect(v.verdict).toEqual({ ...plain.verdict, sentence: `${plain.verdict.sentence} Now, and no part of this night: ${words}` });
+      expect(v.needsYou).toEqual([...plain.needsYou, ...(todo === null ? [] : [todo])]);
+    }
   });
 });
 

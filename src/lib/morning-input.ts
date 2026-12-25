@@ -2,7 +2,7 @@ import type { ApiResult } from "./api";
 import { KNOWN_ENGINES } from "./engines";
 import { freshnessOf } from "./freshness";
 import { checkReading } from "./health";
-import { reportedNight, sessionOf, type CalendarDay, type EarlierStop, type Fact, type MorningInput, type Night, type Stop, type UnplacedStop } from "./morning";
+import { lastsOneDay, reportedNight, sessionOf, type CalendarDay, type Fact, type MorningInput, type Night, type NowItem, type Stop, type ToldStop, type UnplacedStop } from "./morning";
 import { nyDate, nyDayBefore, nyInstant } from "./ny";
 import { readAudit, readCalendar, readCalendarAhead, readControlState, readHealth, readSnapshot, readTrades } from "./reads";
 import { autoOf } from "./morning-auto";
@@ -10,7 +10,7 @@ import { controlFreshness, protectionOf } from "./safety";
 import { readStanding } from "./standing-read";
 import type { StandingRead } from "./standing-switch";
 import { stampNow } from "./stamp";
-import type { AuditRow, Calendar, ControlState, Counted, HealthView, SnapshotRow, TradesView } from "./types";
+import type { AuditRow, Calendar, ControlState, Counted, HealthView, KillFile, SnapshotRow, TradesView } from "./types";
 
 // What the morning page can take from the reads the api serves today. The night's own record (the end-of-day check of
 // the books, whether the bot finished, whether an arming was taken up and why a night did not arm, the one-contract test, the backup) is not served, so
@@ -71,6 +71,9 @@ function sessionWindow(days: readonly CalendarDay[], night: Night): { open: numb
   const close = ms(row?.close);
   return open === null || close === null ? null : { open, close };
 }
+
+/** The end of the New York day the night reported is of: what is written after it belongs to a later day. */
+const nightEnd = (night: Night): number | null => (night.kind === "not_known" ? null : nyInstant(nyDayBefore(nyInstant(night.day, 12, 0), -1), 0, 0));
 
 /** The audit list when it was read whole: no row skipped and its chain intact. */
 const wholeAudit = (a: MorningReads["audit"]): AuditList | null => (a.ok && a.data.skipped === 0 && a.data.window_ok ? a.data : null);
@@ -136,13 +139,20 @@ const endedAt = (rows: readonly AuditRow[], x: AuditRow, ends: (y: AuditRow) => 
  *
  * An automatic arming comes after the open, so a stop of the evening before is still in force then. One from before
  * the open that a newer yes had replaced when the session armed by itself is no stop of the session (`replaced`): the
- * night before tells of it, or this one when it was made on the session's own New York day (`earlier`). An arming by
- * hand is another matter: whatever was on after the open until then stopped the session, a yes in between or not.
+ * night before tells of it, or this one when it was made on the session's own New York day (`told`), as any other
+ * stop of that morning that was over by the open. An arming by hand after the open is another matter: whatever was on
+ * after the open until then stopped the session, a yes in between or not.
  * One of a day before that was ended so cannot be placed: the stops are then not known, and it is told of with its day
  * (`unplaced`). Every stop that is older than the session carries its day. A fault of the desk's lasts until
  * something arms it, whatever yes was given.
+ *
+ * A kill in the list that nothing cleared, while the control state shows none, was ended on the server: that leaves no
+ * row, so it is told and the stops are not known. The api grants no yes and arms nothing while a kill is on, so a row
+ * of either says that it was over by then.
+ *
+ * A stop of a day after the night's is no part of it: one that still holds is told as of now (`now`).
  */
-function stopsOf(r: MorningReads, night: Night, window: { open: number; close: number } | null): MorningInput["stops"] {
+function stopsOf(r: MorningReads, night: Night, window: { open: number; close: number } | null): { stops: MorningInput["stops"]; now: NowItem[] } {
   const events: Stop[] = [];
   let known = true;
   const audit = wholeAudit(r.audit);
@@ -154,7 +164,23 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
   const dated = (t: number): string | null => (dayStart !== null && t < dayStart ? nyDate(t) : null);
   const sinceOf = (t: number | null): { since?: string } => (t === null || dated(t) === null ? {} : { since: dated(t)! });
   const unplaced: UnplacedStop[] = [];
-  const earlier: EarlierStop[] = [];
+  const told: ToldStop[] = [];
+  const now: NowItem[] = [];
+  const end = nightEnd(night);
+  const isLater = (t: number | null): boolean => t !== null && end !== null && t >= end;
+  const by = (x: AuditRow): ToldStop["by"] => (x.actor === OWNER ? "owner" : x.actor === DESK ? "system" : null);
+  // The owner's disarm with no arming before it may be the row a journal opens with: nobody's decision, so not told.
+  const opensJournal = (x: AuditRow): boolean => x.action === "disarm" && x.actor === OWNER && !armedBefore(rows, x);
+  /**
+   * Whether a yes that stood at the end of the night's day had overtaken this disarm of his, and only a stop of a later
+   * day has ended that yes since. The disarm is then over: what holds now is the later stop.
+   */
+  const overtaken = (x: AuditRow): boolean => {
+    const ofYes = rows.find((y) => y.seq > x.seq && !isLater(ms(y.ts)) && (["disarm", "standing_grant", "standing_revoke"].includes(y.action) ? y.account_ref === null || y.account_ref === x.account_ref : y.action === "kill"));
+    return ofYes?.action === "standing_grant" && rows.some((y) => isLater(ms(y.ts)) && ((y.action === "disarm" && y.account_ref === x.account_ref) || y.action === "kill"));
+  };
+  /** The newest kill or clear of one switch. */
+  const newestOf = (scope: KillScope) => rows.find((x) => (x.action === "kill" || x.action === "kill_clear") && sameScope(x, scope));
   /** What replaced a stop from before the open: the automatic arming, or a yes on a day that nothing armed; else null. */
   const replaced = (x: Pick<AuditRow, "ts" | "seq" | "account_ref">): "armed" | "yes" | null => {
     const t = ms(x.ts);
@@ -174,13 +200,14 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       if (!arm.disarm) continue;
       if (arm.disarm.reason_code !== "OWNER") {
         const t = ms(arm.disarm.ts);
-        events.push({ what: "disarm", by: "system", code: arm.disarm.reason_code, since: t === null ? "not_known" : dated(t) });
+        if (isLater(t)) now.push({ what: "disarm", by: "system", engine: null, code: arm.disarm.reason_code, at: arm.disarm.ts });
+        else events.push({ what: "disarm", by: "system", code: arm.disarm.reason_code, since: t === null ? "not_known" : dated(t) });
         continue;
       }
       const own = rows.filter((x) => x.account_ref === arm.account_ref && (x.action === "arm" || x.action === "disarm"));
       const newest = own[0];
-      if (newest?.action === "disarm" && replaced(newest)) continue;
-      if (newest && newest.action === "disarm" && newest.actor === OWNER && armedBefore(rows, newest)) events.push({ what: "disarm", by: "owner", openingRow: false, standing: true, ...sinceOf(ms(newest.ts)) });
+      if (newest?.action === "disarm" && (replaced(newest) || (isLater(ms(newest.ts)) && !opensJournal(newest)))) continue;
+      if (newest && newest.action === "disarm" && newest.actor === OWNER && armedBefore(rows, newest)) events.push({ what: "disarm", by: "owner", openingRow: false, standing: !overtaken(newest), ...sinceOf(ms(newest.ts)) });
       else known = false;
     }
     const { root, engines } = r.control.data.kill;
@@ -190,53 +217,91 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       if (file.unreadable) known = false;
       else if (file.state !== null) {
         // The newest kill or clear for this switch: a clear on top of the kill that set it leaves who set what is in force unsaid.
-        const newest = rows.find((x) => (x.action === "kill" || x.action === "kill_clear") && sameScope(x, scope));
-        if (newest && newest.action === "kill" && newest.actor === OWNER) events.push({ what: "kill", by: "owner", engine: scope.engine, standing: true, ...sinceOf(ms(newest.ts)) });
+        const newest = newestOf(scope);
+        if (newest?.action === "kill" && isLater(ms(newest.ts))) now.push({ what: "kill", by: by(newest), engine: scope.engine, code: null, at: newest.ts });
+        else if (newest && newest.action === "kill" && newest.actor === OWNER) events.push({ what: "kill", by: "owner", engine: scope.engine, standing: true, ...sinceOf(ms(newest.ts)) });
         else known = false;
       }
     }
   }
   // The row carries no day for a code, and the list as read here gives no reason, so the two are matched by day only:
-  // a desk disarm of the session is the code's. An older one may be another fault, so the code's day is then not known.
+  // a desk disarm of the session is the code's. An older one is, when it is the only one that no arming has ended and
+  // the code the only one with no disarm of its own. Otherwise it may be another fault: the code's day is not known.
   const matched = new Set<number>();
-  for (const row of Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []))) {
+  const snapshotRows = Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []));
+  const toldCode = (code: string): boolean => events.some((e) => e.what === "disarm" && e.by === "system" && e.code === code) || now.some((n) => n.what === "disarm" && n.code === code);
+  const controlHas = (x: AuditRow): boolean => r.control.ok && r.control.data.arms.some((a) => a.account_ref === x.account_ref && a.disarm && a.disarm.reason_code !== "OWNER") && rows.find((y) => y.action === "disarm" && y.account_ref === x.account_ref) === x;
+  const byControl = new Set(snapshotRows.flatMap((s) => s.state.disarmed_codes ?? []).filter(toldCode));
+  /** How many codes of an account have no disarm in the control state. */
+  const loose = (account: string): number => new Set(snapshotRows.flatMap((s) => (s.account_ref === account ? (s.state.disarmed_codes ?? []).filter((c) => c !== "OWNER" && !byControl.has(c)) : []))).size;
+  for (const row of snapshotRows) {
     for (const code of row.state.disarmed_codes ?? []) {
-      if (code === "OWNER" || events.some((e) => e.what === "disarm" && e.by === "system" && e.code === code)) continue;
+      if (code === "OWNER" || toldCode(code)) continue;
       const own = rows.filter((x) => x.action === "disarm" && x.actor === DESK && x.account_ref === row.account_ref);
       const unended = own.filter((x) => endedAt(rows, x, armsAgain(x)) === null);
       // An arming was recorded since and the code is still there: the newest of them is the one it can be.
       const candidates = unended.length > 0 ? unended : own.slice(0, 1);
       for (const x of candidates) matched.add(x.seq);
-      const inSession = candidates.some((x) => ms(x.ts) !== null && dated(ms(x.ts)!) === null);
-      events.push({ what: "disarm", by: "system", code, since: inSession ? null : "not_known" });
+      if (candidates.length > 0 && candidates.every((x) => isLater(ms(x.ts)))) {
+        now.push({ what: "disarm", by: "system", engine: null, code, at: candidates[0]!.ts });
+        continue;
+      }
+      const inSession = candidates.some((x) => ms(x.ts) !== null && !isLater(ms(x.ts)) && dated(ms(x.ts)!) === null);
+      const fits = unended.filter((x) => !controlHas(x));
+      const only = fits.length === 1 && loose(row.account_ref) === 1 ? ms(fits[0]!.ts) : null;
+      events.push({ what: "disarm", by: "system", code, since: inSession ? null : ((only !== null && dated(only)) || "not_known") });
     }
   }
 
   if (window !== null && dayStart !== null && night.kind !== "not_known") {
     if (audit === null || !auditReaches(audit, dayStart)) known = false;
-    // While a later session runs, what is stopped today is that session's.
+    // While a later session runs, a switch cleared today is that session's.
     const until = night.runningNow ? nyInstant(nyDate(r.atMs), 0, 0) : r.atMs;
     /** Whether a stop of a day before was ended inside the session, by nothing that says which night it belongs to. */
     const stray = (t: number, ended: number | null) => dated(t) !== null && ended !== null && ended > window.open && ended <= window.close;
-    const by = (x: AuditRow): UnplacedStop["by"] => (x.actor === OWNER ? "owner" : x.actor === DESK ? "system" : null);
-    /** A stop a yes replaced: told by the night whose own New York day holds it. */
-    const tellEarlier = (x: AuditRow, t: number, how: "armed" | "yes") => {
-      if (dated(t) !== null || matched.has(x.seq)) return;
-      // A disarm of his with no arming before it may be the row a journal opens with: nobody's decision, so not told.
-      if (x.action === "disarm" && x.actor === OWNER && !armedBefore(rows, x)) return;
-      earlier.push({ what: x.action === "kill" ? "kill" : "disarm", by: by(x), engine: x.engine, at: x.ts, armed: how === "armed" });
+    const tell = (x: AuditRow, ended: ToldStop["ended"]) => told.push({ what: x.action === "kill" ? "kill" : "disarm", by: by(x), engine: x.engine, at: x.ts, ended });
+    /** A stop that was over when the session began or armed: told by the night whose own New York day holds it. */
+    const tellMorning = (x: AuditRow, t: number, how: ToldStop["ended"]) => {
+      if (dated(t) === null && !matched.has(x.seq) && !opensJournal(x)) tell(x, how);
+    };
+    /** Whether an arming by hand followed it by the open. */
+    const byHand = (x: AuditRow): boolean => rows.some((y) => y.seq > x.seq && y.action === "arm" && y.actor !== AUTO && ms(y.ts) !== null && ms(y.ts)! <= window.open);
+    /**
+     * The kill file of an audit row's switch, when the control state is newer than the row. The api reads an engine with
+     * the root's file: under a kill of the root alone (source "root") the engine has no file of its own.
+     */
+    const fileOf = (x: AuditRow): KillFile | null => {
+      if (!r.control.ok || (ms(r.control.data.as_of) ?? -Infinity) < ms(x.ts)!) return null;
+      const { root, engines } = r.control.data.kill;
+      if (x.engine === null) return root;
+      const own = Object.hasOwn(engines, x.engine) ? engines[x.engine]! : null;
+      return own?.source === "root" && !own.unreadable ? { state: null, unreadable: false } : own;
+    };
+    /** A kill of the night with one of a later day on top: nothing shows that it ended, so it is told as one that holds. */
+    const under = (x: AuditRow, t: number) => {
+      if (x.actor === OWNER) events.push({ what: "kill", by: "owner", engine: x.engine, standing: true, ...sinceOf(t) });
+      else known = false;
     };
     for (const x of [...rows].reverse()) {
       const t = ms(x.ts);
-      if (t === null || t > until) continue;
+      if (t === null || (x.action === "kill_clear" ? t > until : t > r.atMs)) continue;
       if (x.action === "disarm") {
         const ended = endedAt(rows, x, armsAgain(x));
+        if (isLater(t)) {
+          // One of a later day is told while it holds: until something arms, and his own until a new yes too.
+          const renewed = x.actor !== DESK && rows.some((y) => y.seq > x.seq && y.action === "standing_grant" && y.account_ref === x.account_ref);
+          if (ended === null && !renewed && !matched.has(x.seq) && !controlHas(x) && !opensJournal(x)) now.push({ what: "disarm", by: by(x), engine: null, code: null, at: x.ts });
+          continue;
+        }
         // One that ended by the open did not touch the session.
-        if (ended !== null && ended <= window.open) continue;
+        if (ended !== null && ended <= window.open) {
+          tellMorning(x, t, "by_hand");
+          continue;
+        }
         const over = replaced(x);
         // A yes alone does not end a fault of the desk's: where nothing armed, it was still off for the whole session.
         if (over === "armed" || (over === "yes" && x.actor !== DESK)) {
-          tellEarlier(x, t, over);
+          tellMorning(x, t, over);
           continue;
         }
         // The control state holds only the account's newest disarm, read above. An older one that no arming has ended
@@ -246,21 +311,41 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
         if (matched.has(x.seq)) continue;
         if (stray(t, ended)) {
           known = false;
-          // A disarm of his with no arming before it may be the row a journal opens with: nobody's decision, so not told.
-          if (x.actor !== OWNER || armedBefore(rows, x)) unplaced.push({ what: "disarm", by: by(x), engine: null, day: dated(t)! });
+          if (!opensJournal(x)) unplaced.push({ what: "disarm", by: by(x), engine: null, day: dated(t)! });
         } else if (x.actor === DESK) {
           const since = dated(t);
           if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since)) events.push({ what: "disarm", by: "system", code: null, since, ...(since !== null && ended !== null ? { ended: true } : {}) });
-        } else if (t <= window.close) {
-          if (x.actor === OWNER && armedBefore(rows, x)) events.push({ what: "disarm", by: "owner", openingRow: false, standing: ended === null, ...sinceOf(t) });
+        } else if (t <= window.close || (ended === null && !rows.some((y) => y.seq > x.seq && y.action === "disarm" && y.account_ref === x.account_ref && !isLater(ms(y.ts))))) {
+          // One made after the close still counts while it holds, as it does when the control state tells of it: here
+          // one of a later day is on top of it.
+          if (x.actor === OWNER && armedBefore(rows, x)) events.push({ what: "disarm", by: "owner", openingRow: false, standing: ended === null && !overtaken(x), ...sinceOf(t) });
           else known = false;
         }
-      } else if (x.action === "kill" && t <= window.close) {
+      } else if (x.action === "kill" && !isLater(t)) {
         const ended = endedAt(rows, x, (y) => y.action === "kill_clear" && sameSwitch(x, y));
-        if (ended === null || ended <= window.open) continue;
         const over = replaced(x);
+        if (ended === null) {
+          const file = fileOf(x);
+          const shut = endedAt(rows, x, (y) => y.action === "arm" || y.action === "standing_grant");
+          if (file === null || file.unreadable) known = false;
+          else if (file.state !== null) {
+            // Still on. The control state above tells of the newest of its switch.
+            const newest = newestOf({ engine: x.engine });
+            if (newest !== x && isLater(ms(newest?.ts ?? null))) under(x, t);
+          } else if (shut !== null && shut <= window.open) tellMorning(x, t, over ?? (byHand(x) ? "by_hand" : "lifted"));
+          else {
+            known = false;
+            tell(x, "server");
+          }
+          continue;
+        }
+        if (t > window.close) continue;
+        if (ended <= window.open) {
+          tellMorning(x, t, over ?? (byHand(x) ? "by_hand" : "lifted"));
+          continue;
+        }
         if (over !== null) {
-          tellEarlier(x, t, over);
+          tellMorning(x, t, over);
           continue;
         }
         if (stray(t, ended)) {
@@ -275,7 +360,7 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       }
     }
   }
-  return { read: known ? "yes" : "not_known", events: distinct(events), ...(unplaced.length > 0 ? { unplaced } : {}), ...(earlier.length > 0 ? { earlier } : {}) };
+  return { stops: { read: known ? "yes" : "not_known", events: distinct(events), ...(unplaced.length > 0 ? { unplaced } : {}), ...(told.length > 0 ? { told } : {}) }, now };
 }
 
 /** Every code the snapshot rows list in one place, once, in the order met. */
@@ -394,22 +479,56 @@ function tradesOf(r: MorningReads, night: Night): MorningInput["trades"] {
   return { read: t.skipped === 0 && t.unpriced === 0 && !unread ? "yes" : "not_known", count };
 }
 
+/**
+ * The latch codes the rows list, in the order met: the night's, and those of a later day. A row that is late still says
+ * a latch that tripped. The day is the row's own, not the draw's: a loss limit that lasts one day, listed by a row made
+ * after the night's day, is that later day's. The week's and the standing latches carry no day, so they stay the night's.
+ */
+function latchesOf(r: MorningReads, night: Night): { night: string[]; now: NowItem[] } {
+  const end = nightEnd(night);
+  const later = (row: SnapshotRow) => end !== null && (ms(row.as_of) ?? -Infinity) >= end;
+  const now = new Map<string, NowItem>();
+  for (const row of Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []))) if (later(row)) for (const code of row.state.latches) if (lastsOneDay(code)) now.set(code, { what: "latch", code, at: row.as_of });
+  return { night: rowCodes(r, (row) => row.state.latches.filter((code) => !(later(row) && lastsOneDay(code)))), now: [...now.values()] };
+}
+
+/**
+ * Whether the reads still say that no engine reached its own loss limit on the session's day (`latchesOf` says when one
+ * did). Every engine's rows, all made on that day after the close, do. Once that day is over only the trades can: an
+ * engine that sold nothing lost nothing. A limit is not worked out from a trade's result here: execution counts part
+ * sales too, by the limits of the arming it had.
+ */
+function engineLimitSeenOf(r: MorningReads, night: Night, window: { open: number; close: number } | null, trades: MorningInput["trades"]): boolean {
+  const end = nightEnd(night);
+  if (night.kind !== "session" || window === null || end === null) return false;
+  const ofTheDay = (row: SnapshotRow) => ms(row.as_of) !== null && ms(row.as_of)! >= window.close && ms(row.as_of)! < end;
+  const rowsTell = r.engines.length > 0 && r.engines.every((e) => {
+    const read = r.snapshots[e];
+    return read?.ok === true && read.data.skipped === 0 && read.data.rows.length > 0 && read.data.rows.every(ofTheDay);
+  });
+  return rowsTell || (trades.read === "yes" && trades.count === 0 && r.trades.ok && r.trades.data.open === 0);
+}
+
 /** The pure step: the reads of one draw as the closed input of the rules. Nothing is read here and no clock is looked at. */
 export function morningInput(r: MorningReads): MorningInput {
   const days = calendarDays(r);
   const night = reportedNight(days, r.atMs);
   const window = sessionWindow(days, night);
-  // Every latch code any row lists, in the order met: a row that is late still says a latch that tripped.
-  const latches = rowCodes(r, (row) => row.state.latches);
+  const latches = latchesOf(r, night);
+  const { stops, now: stopsNow } = stopsOf(r, night, window);
+  const now = [...stopsNow, ...latches.now];
+  const trades = tradesOf(r, night);
   const auto = autoOf(r.standing, r.atMs);
   return {
     night,
     armRecordInControl: armingOf(r, night, window),
     armTakenUp: { fact: "not_visible", day: null },
     whyNotArmed: null,
-    stops: stopsOf(r, night, window),
-    latches,
-    trades: tradesOf(r, night),
+    stops,
+    latches: latches.night,
+    ...(now.length > 0 ? { now } : {}),
+    engineLimitSeen: engineLimitSeenOf(r, night, window, trades),
+    trades,
     account: accountOf(r, window),
     unaccounted: unaccountedOf(r),
     books: { state: "not_visible" },

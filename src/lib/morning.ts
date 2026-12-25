@@ -129,18 +129,31 @@ export interface UnplacedStop {
 }
 
 /**
- * A stop made on the session's own New York day before the open, that a new yes replaced: it is no stop of the session,
- * and no other night tells of it.
+ * A stop that is told beside the verdict, once, by the night of its own New York day: one made before the open and over
+ * when the session armed, which is no stop of the session; or a kill whose end left no row, which may have been one.
  */
-export interface EarlierStop {
+export interface ToldStop {
   what: "disarm" | "kill";
   /** Null: by a name this page does not know. */
   by: "owner" | "system" | null;
   engine: string | null;
   at: string;
-  /** Whether the session armed after that yes. */
-  armed: boolean;
+  /** What ended it: a yes that the session armed under, a yes and nothing armed, an arming by hand, the kill lifted, or somebody on the server. */
+  ended: "armed" | "yes" | "by_hand" | "lifted" | "server";
 }
+const ENDED_WORDS: Record<ToldStop["ended"], string> = {
+  armed: "A new yes was given after it, before the session armed.",
+  yes: "A new yes was given after it, before the open.",
+  by_hand: "It was armed by hand after it, before the open.",
+  lifted: "It was lifted before the open.",
+  server: "It was ended on the server, and when is not known.",
+};
+
+/**
+ * Something of a day after the night reported that is so at the read: a stop still in force, or a loss limit of that
+ * day. It is told as of now and changes nothing of the night.
+ */
+export type NowItem = ({ what: "disarm" | "kill"; by: "owner" | "system" | null; engine: string | null; code: string | null } | { what: "latch"; code: string }) & { at: string };
 
 /** What a stop of the audit list was, and whose. */
 function stopWords(s: Pick<UnplacedStop, "what" | "by" | "engine">): string {
@@ -165,9 +178,16 @@ export interface MorningInput {
   /** Why it did not arm, in plain words; null while that is not served. */
   whyNotArmed: string | null;
   /** The stops and kills that count for this night, and whether they could be read whole. */
-  stops: { read: Fact; events: Stop[]; unplaced?: UnplacedStop[]; earlier?: EarlierStop[] };
-  /** Every latch code a snapshot row lists. Any one is red. */
+  stops: { read: Fact; events: Stop[]; unplaced?: UnplacedStop[]; told?: ToldStop[] };
+  /** Every latch code a snapshot row lists, but for a loss limit of a later day. Any one is red. */
   latches: string[];
+  /** What is so now and belongs to a day after the night. */
+  now?: NowItem[];
+  /**
+   * Whether the reads can still say that no engine reached its own loss limit. That limit lasts one New York day, stops
+   * one engine only and writes no row, so once the day is over a snapshot no longer tells of it.
+   */
+  engineLimitSeen: boolean;
   /** The session's closed trades: a count, never a result. */
   trades: { read: Fact; count: number | null };
   /**
@@ -192,7 +212,7 @@ export interface MorningInput {
   autoSaid: { arming: ArmingSaid; granted: boolean | null };
 }
 
-export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "own_stop" | "green";
+export type VerdictKind = "red" | "not_known" | "owner_off" | "closed" | "amber" | "own_stop" | "unseen" | "green";
 
 /** A state as a word with its tone; `unknown` draws the question mark. Never colour alone (rule 7). */
 export interface Chip {
@@ -230,6 +250,7 @@ const NOT_KNOWN = chip("Not known", "warn", true);
 const NOT_VISIBLE = chip("Not visible here", "neutral", true);
 const NO_SESSION = chip("No session", "neutral");
 const NOT_SHOWN = "Not shown on this console yet.";
+const NO_TIME = "a time this page could not read";
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 const positions = (n: number) => plural(n, "position", "positions");
@@ -262,6 +283,10 @@ const LATCH_WORDS: Readonly<Record<string, string>> = {
 /** An alert names the same latch with a prefix (LATCH_UNPROTECTED) or by its reason (DAY_LOSS): one name for each. */
 const latchName = (code: string): string => code.replace(/^LATCH_/, "").replace(/^(DAY|WEEK|CORRELATED|ENGINE)_LOSS$/, "$1");
 
+/** The loss limits that last one New York day: one listed by a row of a later day is that day's. The week's and the standing ones say no day. */
+const DAY_LATCHES: readonly string[] = ["DAY", "CORRELATED", "ENGINE"];
+export const lastsOneDay = (code: string): boolean => DAY_LATCHES.includes(latchName(code));
+
 /** Why the desk disarmed itself, by control@1's reason code; a code with no words here is shown as itself. */
 const DISARM_WORDS: Readonly<Record<string, string>> = {
   LATCH: "a safety latch tripped",
@@ -279,6 +304,19 @@ function disarmWords(code: string | null): string {
 function latchHeadline(code: string): string {
   const words = wordsFor(LATCH_WORDS, latchName(code));
   return words ? `A safety latch is on: ${words}` : `A latch tripped (${code})`;
+}
+
+const SEE_LATCH = "Open Today to see the latch and what it holds off.";
+const SEE_DISARM = "Open Today and find out why the desk switched trading off.";
+const SEE_KILL = "Open Today and look at the kill switches.";
+/** One thing that is so now, in a sentence, and what it asks of the owner: his own stop asks nothing. */
+function nowWords(n: NowItem): { sentence: string; todo: string | null } {
+  const on = `on ${bothTimes(n.at) ?? NO_TIME}`;
+  const say = (words: string) => ` Now, and no part of this night: ${lowerFirst(words)}.`;
+  if (n.what === "latch") return { sentence: say(`${latchHeadline(n.code)}, as read ${on}`), todo: SEE_LATCH };
+  const why = n.by === "system" && n.code !== null ? ` ${disarmWords(n.code)}` : "";
+  if (n.what === "disarm") return { sentence: say(`${stopWords(n)}${why} ${on}, and nothing has armed it since`), todo: n.by === "owner" ? null : SEE_DISARM };
+  return { sentence: say(`${stopWords(n)} ${on}, and it is still on`), todo: n.by === "owner" ? null : SEE_KILL };
 }
 
 /** A record's answer for the night reported: one made for another session, or for no session, is not known. */
@@ -389,10 +427,10 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (closed.why === "open") out.push({ headline: stillOpen(a), todo: "Open Live and check the open position at the broker." });
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
-  for (const headline of new Set(input.latches.map(latchHeadline))) out.push({ headline, todo: "Open Today to see the latch and what it holds off." });
+  for (const headline of new Set(input.latches.map(latchHeadline))) out.push({ headline, todo: SEE_LATCH });
   const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : ` on ${nyStamp(s.since)}, and ${s.ended ? "the desk was still off for the whole of this session" : "nothing has armed it since"}`}`] : [])));
-  for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: "Open Today and find out why the desk switched trading off." });
-  if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: "Open Today and look at the kill switches." });
+  for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: SEE_DISARM });
+  if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: SEE_KILL });
   if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
   else if (books === "no") out.push({ headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
   if (input.pageKnownLost === "yes") out.push({ headline: "An alert to you is known to be lost", todo: "Check that alerts reach you: one could be neither sent nor kept for later." });
@@ -466,7 +504,8 @@ export function morningView(input: MorningInput): MorningView {
   const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
   const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: look at it before the next session." : null;
   const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
-  const extras = [bare, ordersLeft, testFailed, autoTodo(input)].filter((x): x is string => x !== null);
+  const now = (input.now ?? []).map(nowWords);
+  const extras = [...new Set([bare, ordersLeft, testFailed, autoTodo(input), ...now.map((n) => n.todo)])].filter((x): x is string => x !== null);
 
   let verdict: MorningView["verdict"];
   let needsYou: string[];
@@ -545,12 +584,12 @@ export function morningView(input: MorningInput): MorningView {
     needsYou = askArm;
   } else {
     const closedTrades = count(input.trades.count) ?? 0;
-    const as = over === "" ? ({ kind: "green", headline: "Worked as planned" } as const) : ({ kind: "own_stop", headline: "Worked, with a stop of yours" } as const);
-    verdict = { ...as, word: "Worked", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}` };
+    const as = over !== "" ? ({ kind: "own_stop", headline: "Worked, with a stop of yours" } as const) : input.engineLimitSeen ? ({ kind: "green", headline: "Worked as planned" } as const) : ({ kind: "unseen", headline: "Worked, as far as this page can still see" } as const);
+    verdict = { ...as, word: "Worked", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}${input.engineLimitSeen ? "" : " This page can no longer see whether an engine reached its own loss limit that day."}` };
     needsYou = [];
   }
-  // Said beside any verdict, and it changes neither its word nor its colour: a new yes was given after it.
-  verdict.sentence += (input.stops.earlier ?? []).map((s) => ` ${stopWords(s)} on ${bothTimes(s.at) ?? "a time this page could not read"}. A new yes was given after it, before the ${s.armed ? "session armed" : "open"}.`).join("");
+  // Said beside any verdict, each sentence once, and it changes neither the word nor the colour.
+  verdict.sentence += [...new Set([...(input.stops.told ?? []).map((s) => ` ${stopWords(s)} on ${bothTimes(s.at) ?? NO_TIME}. ${ENDED_WORDS[s.ended]}`), ...now.map((n) => n.sentence)])].join("");
   // A fault's own steps come first; an order left working and a failed one-contract test are said under any verdict.
   needsYou = [...needsYou, ...extras.filter((x) => !needsYou.includes(x))];
 

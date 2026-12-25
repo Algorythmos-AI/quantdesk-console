@@ -13,7 +13,7 @@ export interface ArmedNow {
   armed: { account: string; until: string; endsInS: number }[];
   /** Accounts said to be armed whose end cannot be read. */
   unread: string[];
-  /** A kill is in force on the whole desk, or on every engine of it: the arming stands, and it is not said that the desk can trade. */
+  /** A kill is in force on the whole desk, or on every engine the arming gives a budget: the arming stands, and it is not said that the desk can trade. */
   killed: boolean;
   /** The engines a kill of their own stops while others can still trade. `unread`: the kill file could not be read, which counts as on. */
   stopped: { engine: string; unread: boolean }[];
@@ -28,7 +28,9 @@ export function armedNowOf(control: Read<ControlState>, now: Date, drawnAtMs: nu
   const { arms } = control.data;
   const untilOf = (account: string) => bothTimes(arms.find((a) => a.account_ref === account)?.record?.expires_at ?? null);
   const stopped = desk.kills.flatMap((k) => (k.where === "root" ? [] : [{ engine: k.where, unread: k.level === null }]));
-  const killed = desk.kills.some((k) => k.where === "root") || (stopped.length > 0 && stopped.length === Object.keys(control.data.kill.engines).length);
+  // Only an engine with a budget above 0 can trade. A budget that cannot be read makes the whole read fail (lib/reads.ts).
+  const funded = arms.flatMap((a) => (desk.armed.includes(a.account_ref) ? (a.record?.budgets ?? []).flatMap((b) => (b.usd > 0 ? [b.engine] : [])) : []));
+  const killed = desk.kills.some((k) => k.where === "root") || (stopped.length > 0 && funded.every((engine) => stopped.some((s) => s.engine === engine)));
   return {
     armed: desk.armed.flatMap((account) => {
       const until = untilOf(account);
