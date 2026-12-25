@@ -12,14 +12,16 @@ const NOW = Date.parse("2027-02-10T07:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const read = (auto: unknown, asOf: string | null = iso(NOW - 2_000)): StandingRead => ({ ok: true, view: standingView(auto === undefined ? {} : { kill: KILLS_READ, auto }), asOf });
 const GRANTED = { granted: true, granted_at: iso(NOW - 3_600_000), figures_match: true, figures_checked_at: iso(NOW - 60_000) };
-const on = autoAnswer(GRANTED, { state: "on" });
+/** The order service has reported since that yes, long enough after it. */
+const REPORTED = { reported_at: iso(NOW - 20_000) };
+const on = autoAnswer(GRANTED, { state: "on", ...REPORTED });
 
 describe("automatic arming on the morning page", () => {
   it("each state the api gives, in the word the Switch page has for it", () => {
     const cases: [string, unknown][] = [
       ["on", on],
       ["off", autoAnswer()],
-      ["suspended", autoAnswer(GRANTED, { state: "suspended", reason_code: "LATCH", since: iso(NOW - 60_000) })],
+      ["suspended", autoAnswer(GRANTED, { state: "suspended", reason_code: "LATCH", since: iso(NOW - 60_000), ...REPORTED })],
       ["unreported", autoAnswer(GRANTED, { state: "not_known" })],
       ["limits_differ", autoAnswer({ ...GRANTED, figures_match: false }, { state: "on" })],
     ];
@@ -27,6 +29,26 @@ describe("automatic arming on the morning page", () => {
       const r = read(auto);
       expect(autoOf(r, NOW).state).toBe(state);
       expect(autoOf(r, NOW).chip?.word).toBe(switchHead(r.view, "current").word);
+    }
+  });
+  it("a yes the order service has not answered, and one it still calls suspended, in the Switch page's reading and word", () => {
+    const YES = { ...GRANTED, granted_at: iso(NOW - 120_000) };
+    const cases: [string, string, unknown][] = [
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 150_000) })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 120_000) })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "on" })],
+      ["unanswered", "Yes in, not answered yet", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 150_000) })],
+      ["still_suspended", "Still suspended", autoAnswer(YES, { state: "suspended", reason_code: "KILL", since: iso(NOW - 200_000), reported_at: iso(NOW - 60_000) })],
+      ["on", "On", autoAnswer(YES, { state: "on", reported_at: iso(NOW - 60_000) })],
+    ];
+    for (const [state, word, auto] of cases) {
+      const got = autoOf(read(auto), NOW);
+      expect(got.state, word).toBe(state);
+      expect(got.said).toEqual({ arming: state, granted: true });
+      expect(got.chip?.word).toBe(word);
+      expect(got.chip?.tone).not.toBe("good");
+      // An old answer decides nothing, and still tells what it said.
+      expect(autoOf(read(auto, iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: state, granted: true } });
     }
   });
   it("is never drawn green: it is not a result of the night", () => {
@@ -53,7 +75,7 @@ describe("automatic arming on the morning page", () => {
     }
   });
   it("an old answer still tells what it said, and every answer whether it says that a yes stands", () => {
-    const suspended = (over: object) => autoAnswer({ ...GRANTED, ...over }, { state: "suspended", reason_code: "LATCH", since: iso(NOW - 60_000) });
+    const suspended = (over: object) => autoAnswer({ ...GRANTED, ...over }, { state: "suspended", reason_code: "LATCH", since: iso(NOW - 60_000), ...REPORTED });
     expect(autoOf(read(on, iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: "on", granted: true } });
     expect(autoOf(read(suspended({}), iso(NOW - 3_600_000)), NOW)).toMatchObject({ state: "late", said: { arming: "suspended", granted: true } });
     for (const granted of [true, false, null]) expect(autoOf(read(suspended({ granted })), NOW)).toMatchObject({ state: "suspended", said: { arming: "suspended", granted } });

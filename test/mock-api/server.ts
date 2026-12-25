@@ -544,7 +544,8 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const { account_ref, env, ...figures } = doc;
     const at = iso(Date.now());
     // The server's last night decision is older than a yes given now, as it is on the real desk.
-    auto = autoAnswer({ granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, figures_checked_at: iso(Date.now() - 3_600_000) }, { state: "on", reported_at: at });
+    // So is the order service's last report: it has not answered this yes yet.
+    auto = autoAnswer({ granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, figures_checked_at: iso(Date.now() - 3_600_000) }, { state: "on", reported_at: iso(Date.now() - 20_000) });
     return send(res, 200, { record: { type: "standing_grant", account_ref, env }, audit: entry() });
   }
   if (action === "standing_revoke") {

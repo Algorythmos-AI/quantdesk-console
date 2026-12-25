@@ -246,16 +246,44 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
 /**
  * What an answer comes to: the one reading of it, which both this page and the morning page take their words from.
  * `limits_differ`: a yes is in force for other limits than the server holds, so nothing arms under it. `unreported`: a
- * yes is in force and the order service has not reported. `late`: what the answer said may no longer hold.
+ * yes is in force and the order service has not reported. `unanswered`: a yes is in force and the order service's last
+ * report is not later than it, so what that report said (on, or suspended) is no answer to this yes.
+ * `still_suspended`: a report from the first minutes after the yes still says suspended. `late`: what the answer said
+ * may no longer hold.
  */
-export type Arming = "on" | "limits_differ" | "off" | "suspended" | "unreported" | "not_known" | "late";
+export type Arming = "on" | "limits_differ" | "off" | "suspended" | "unreported" | "unanswered" | "still_suspended" | "not_known" | "late";
 /** What an answer says, whatever its age. */
 export type ArmingSaid = Exclude<Arming, "late">;
+
+/**
+ * How long after a yes a report that still says suspended is not the last word on it. The order service looks for a
+ * new yes every half minute and reports every minute, so a good yes can take a moment to show; one that still says
+ * suspended after this long has not been lifted by this yes.
+ */
+export const YES_COUNTED_WITHIN_S = 240;
+
+/**
+ * How long after the yes the order service's last report came in, in milliseconds: both are the api's own clock. Null
+ * when no report is known to be later than the yes: there is none, it is of the same instant or older, or one of the two
+ * times is missing or cannot be read.
+ */
+function reportedAfterYesMs(v: StandingView): number | null {
+  if (v.grantedAt === null || v.reportedAt === null) return null;
+  const ms = Date.parse(v.reportedAt) - Date.parse(v.grantedAt);
+  return ms > 0 ? ms : null;
+}
+
 export function readOf(v: StandingView): ArmingSaid {
-  if (v.state === "off" || v.state === "suspended") return v.state;
+  if (v.state === "off") return "off";
   const unreported = v.why === "no_report" && v.granted === true;
   if (v.state === "not_known" && !unreported) return "not_known";
-  return v.figuresMatch === false ? "limits_differ" : unreported ? "unreported" : "on";
+  // On and suspended are the order service's word of a yes, and only a report later than the yes is its word of this
+  // one. The api says suspended only of a yes in force: an answer that does not is no yes to wait for.
+  const after = reportedAfterYesMs(v);
+  if (v.state === "suspended") return v.granted !== true ? "suspended" : after === null ? "unanswered" : after <= YES_COUNTED_WITHIN_S * 1000 ? "still_suspended" : "suspended";
+  if (v.figuresMatch === false) return "limits_differ";
+  if (unreported) return "unreported";
+  return after === null ? "unanswered" : "on";
 }
 export function armingOf(v: StandingView, age: AnswerAge): Arming {
   const read = readOf(v);
@@ -267,6 +295,7 @@ export function armingOf(v: StandingView, age: AnswerAge): Arming {
  * would arm into it. Where the fault itself is known, the words say "until the cause is fixed" outright.
  */
 export const CAUSE_FIRST_WORDS = "If a fault stopped the desk, its cause must be fixed first.";
+const LOOK_AGAIN = "Look again in a few minutes.";
 export const LIMITS_DIFFER_WORDS = `Your yes was given for other limits than the server holds now, so it does not count as it stands. ${CAUSE_FIRST_WORDS} Then give it again. Until then do not count on it being off.`;
 
 /**
@@ -293,10 +322,19 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
     const sentence = v.endedBy === null ? "Automatic arming is off." : `Off since ${bothTimes(v.endedBy.ts) ?? NO_TIME} because ${endWords(v.endedBy)}. It stays off until ${until}.`;
     return { ...aged("Off", "neutral"), sentence: told(sentence) };
   }
-  if (read === "suspended") {
-    const since = bothTimes(v.since) ?? NO_TIME;
-    return { ...aged("Suspended", "bad"), sentence: told(`Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays suspended until the cause is fixed and you switch it on again.`) };
+  const since = `since ${bothTimes(v.since) ?? NO_TIME} because ${reasonWords(v.reasonCode)}.`;
+  if (read === "unanswered") {
+    // The yes stands, so the desk may arm under it: this is neither on nor off, and nothing is asked of him but to look again.
+    const last = v.state === "suspended" ? `Its last one said suspended ${since}` : "Whether automatic arming is on is not known.";
+    return { ...aged("Yes in, not answered yet", "warn", true), sentence: told(`Your yes is in, but the order service has not answered it yet: it has sent no report since. ${last} ${LOOK_AGAIN} Do not count on it being off.`) };
   }
+  if (read === "still_suspended") {
+    // Which of the three it is cannot be told from the answer: the time a suspension is dated at is moved up to the
+    // newest yes the order service has read, whether that yes counts or not. So nothing is said to be dropped.
+    const why = "it may not have counted the yes yet, the yes may have come too soon after the stop, or something new has suspended it since";
+    return { ...aged("Still suspended", "warn"), sentence: told(`Suspended ${since} The order service has reported since your yes and still says so: ${why}. ${LOOK_AGAIN} If it still says suspended 4 minutes after your yes, look at the cause: once it is fixed, give the yes again. Meanwhile do not count on it being off.`) };
+  }
+  if (read === "suspended") return { ...aged("Suspended", "bad"), sentence: told(`Suspended ${since} It stays suspended until the cause is fixed and you switch it on again.`) };
   if (read === "limits_differ") return { ...aged("Limits differ", "warn"), sentence: told(LIMITS_DIFFER_WORDS) };
   const sentence = "Automatic arming is on.";
   if (age !== "current") return { ...aged("On", "warn"), sentence: told(sentence) };
@@ -442,6 +480,9 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
 const refusalWords = (codes: readonly string[]): string => codes.map((c) => { const w = known(REFUSAL_WORDS, c); return w === null ? notListed(c) : `${w} (${c})`; }).join("; ");
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
+const ACCEPTED = "Accepted and audited";
+const ACCEPTED_UNAUDITED = "Accepted, not audited";
+const TOOK_EFFECT = "Took effect, not audited";
 /** A withdrawal ends later nights only. The answer to it does not say whether the desk is armed, so this holds either way. */
 const LATER_NIGHTS = "It ends later nights only: if the desk is armed now, it can still trade tonight, until that arming ends. Stop, or Disarm on the Live page, ends tonight. ";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
@@ -463,10 +504,10 @@ export function standingOutcome(action: StandingAction, status: number, body: un
     const none = action === REVOKE && b.was_granted === false ? "No standing yes was in force. " : "";
     const later = action === REVOKE ? LATER_NIGHTS : "";
     return seq !== null
-      ? { tone: "good", headline: "Accepted and audited", detail: `The api took ${what} and recorded it in the audit log as entry ${seq}. ${none}${later}${READ_AGAIN}` }
-      : { tone: "warn", headline: "Accepted, not audited", detail: `The api took ${what} and returned no audit entry. Check the audit log on the Operations page. ${none}${later}${READ_AGAIN}` };
+      ? { tone: "good", headline: ACCEPTED, detail: `The api took ${what} and recorded it in the audit log as entry ${seq}. ${none}${later}${READ_AGAIN}` }
+      : { tone: "warn", headline: ACCEPTED_UNAUDITED, detail: `The api took ${what} and returned no audit entry. Check the audit log on the Operations page. ${none}${later}${READ_AGAIN}` };
   }
-  if (has("EFFECT_APPLIED")) return { tone: "warn", headline: "Took effect, not audited", detail: `The change was made, but the audit row was not written. ${action === REVOKE ? LATER_NIGHTS : ""}${READ_AGAIN}` };
+  if (has("EFFECT_APPLIED")) return { tone: "warn", headline: TOOK_EFFECT, detail: `The change was made, but the audit row was not written. ${action === REVOKE ? LATER_NIGHTS : ""}${READ_AGAIN}` };
   if (has("API_NO_ANSWER")) return { tone: "bad", headline: "Not confirmed", detail: `No answer from the api in time. The call was handed to it and may have taken effect. ${CHECK}` };
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: `The api could not be reached. The call may or may not have taken effect. ${CHECK}` };
   if (status >= 400 && status < 500) {
@@ -476,6 +517,19 @@ export function standingOutcome(action: StandingAction, status: number, body: un
   }
   const said = codes.filter((c) => !c.startsWith("HTTP_"));
   return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${said.length > 0 ? `Why: ${refusalWords(said)}. ` : ""}${CHECK}` };
+}
+
+/**
+ * Said beside the answer to a yes the api took. The api's yes is not the order service's: until that has reported
+ * since the yes, automatic arming is not known to be on, and a yes given too soon after a stop does not count at all.
+ * The answer stays on the page while the state beside it is read anew, so the words hold whatever the state says later.
+ */
+export const NOT_ON_YET_WORDS = "This alone does not switch it on: the order service has to answer your yes first. It is on only when the state on this page says so: look again in a few minutes.";
+
+/** Those words for the answer to a grant that the api took, audited or not; null for any other answer and for a withdrawal. */
+export function notOnYetWords(action: StandingAction, outcome: Outcome | null): string | null {
+  const taken: readonly string[] = [ACCEPTED, ACCEPTED_UNAUDITED, TOOK_EFFECT];
+  return action === GRANT && outcome !== null && taken.includes(outcome.headline) ? NOT_ON_YET_WORDS : null;
 }
 
 /**

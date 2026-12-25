@@ -50,6 +50,8 @@ test.describe("the state, in plain words", () => {
     ["on", AUTO.on, /Automatic arming is on\./],
     ["off", AUTO.off, /Automatic arming is off\./],
     ["suspended", AUTO.suspended, /Suspended since .+ Sydney \(.+ New York\) because the broker and the order service's records did not agree\. It stays suspended until the cause is fixed and you switch it on again\./],
+    ["a yes not answered yet", () => autoAnswer({ ...given(), granted_at: at(30) }, sw("on", { reported_at: at(50) })), /Your yes is in, but the order service has not answered it yet: it has sent no report since\. Whether automatic arming is on is not known\. Look again in a few minutes\. Do not count on it being off\./],
+    ["still suspended after a yes", () => autoAnswer({ ...given(), granted_at: at(60) }, sw("suspended", { reason_code: "RECONCILE_MISMATCH", since: at(3600), reported_at: at(20) })), /The order service has reported since your yes and still says so: .+ If it still says suspended 4 minutes after your yes, look at the cause: once it is fixed, give the yes again\. Meanwhile do not count on it being off\./],
     ["not_known", AUTO.not_known, /Not known: your yes stands, but the order service has not reported\. The desk may still arm itself\. To be sure it does not, switch it off here\./],
     ["an answer with no auto", null, /Not known: the api's answer does not say\. Do not count on it being off\./],
   ];
@@ -249,7 +251,11 @@ test.describe("giving", () => {
     await dlg.getByLabel(/One-time step-up code/).fill(RIGHT);
     await dlg.getByRole("button", { name: "Give the standing yes", exact: true }).click();
     await expect(result(page)).toContainText("Accepted and audited");
-    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    // The api took the yes; the order service has not reported since. Neither the answer nor the page says on.
+    await expect(page.getByTestId("switch-not-on-yet")).toHaveText("This alone does not switch it on: the order service has to answer your yes first. It is on only when the state on this page says so: look again in a few minutes.");
+    await expect(stateCard(page)).toContainText("Yes in, not answered yet");
+    await expect(stateCard(page)).toContainText("Your yes is in, but the order service has not answered it yet");
+    await expect(stateCard(page)).not.toContainText("Automatic arming is on.");
     await expect(page.getByTestId("dollar-limits")).toContainText("US$40.00");
     // The server's last check is older than a yes given now: it says nothing of it until the next one.
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not checked yet");

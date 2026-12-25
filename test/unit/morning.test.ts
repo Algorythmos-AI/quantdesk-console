@@ -717,6 +717,65 @@ describe("a stop of the owner's beside automatic arming", () => {
     for (const s of both("limits_differ", [disarm()])) expect(s).toContain(LIMITS_DIFFER_WORDS);
     for (const s of both("unreported", [disarm()])) expect(s).toMatch(/your yes stands, but the order service has not reported: the desk may still arm itself/i);
   });
+  describe("a yes the order service has not answered, and one it still calls suspended", () => {
+    const NEW: Auto[] = ["unanswered", "still_suspended"];
+    const NOTE = {
+      unanswered: " Your yes is in, but the order service has not answered it yet: the desk may still arm itself.",
+      still_suspended: " Automatic arming still says suspended after your yes: the Switch page says when to look again.",
+    } as const;
+    it("beside a disarm of the owner's: the yes counts as given since, with what is known of it and no promise that the desk stays off", () => {
+      for (const auto of ["unanswered", "still_suspended"] as const)
+        for (const s of both(auto, [disarm()])) {
+          expect(s, auto).toContain(`and you have given a new yes since.${NOTE[auto]}`);
+          expect(s).not.toMatch(/arming is on|arming is off|still off|no trade until|undefined/);
+        }
+    });
+    it("beside a kill of his that still holds, it is said all the same", () => {
+      for (const auto of ["unanswered", "still_suspended"] as const)
+        for (const s of both(auto, [kill("gap_hunter")])) {
+          expect(s, auto).toContain(NOTE[auto].trim());
+          expect(s).not.toMatch(/arming is on|arming is off|undefined/);
+        }
+    });
+    it("an old answer says what it said", () => {
+      const said = { unanswered: "When last read, your yes was in, and the order service had not answered it. That answer is late, or of no known age: do not count on it being off.", still_suspended: "When last read, automatic arming still said suspended after your yes. That answer is late, or of no known age: do not count on it being off." } as const;
+      for (const arming of ["unanswered", "still_suspended"] as const) expect(view("late", [disarm()], { autoSaid: { arming, granted: true } }).verdict.sentence).toContain(said[arming]);
+    });
+    it("no new yes is asked for a yes that is not answered yet; one still called suspended is sent to the Switch page, the cause first", () => {
+      for (const over of NIGHTS) {
+        expect(view("unanswered", [], { ...over, auto: "unanswered" }).needsYou.filter((x) => /yes/i.test(x)), JSON.stringify(over)).toEqual([]);
+        expect(view("late", [], { ...over, auto: "late", autoSaid: { arming: "unanswered", granted: true } }).needsYou.filter((x) => /yes/i.test(x))).toEqual([]);
+        expect(view("still_suspended", [], { ...over, auto: "still_suspended" }).needsYou.filter((x) => /yes/i.test(x))).toEqual([
+          "Automatic arming still says suspended after your yes. Open Switch in a few minutes. If it still says so 4 minutes after the yes, its cause must be fixed first. Then give a new yes there.",
+        ]);
+        expect(view("late", [], { ...over, auto: "late", autoSaid: { arming: "still_suspended", granted: true } }).needsYou.filter((x) => /yes/i.test(x))).toEqual([
+          "When last read, automatic arming still said suspended after your yes. Open Switch to see what is so now. If it still is, its cause must be fixed first. Then give a new yes there.",
+        ]);
+      }
+    });
+    it("they change the verdict and what is asked at most, and with no stop of the owner's no verdict", () => {
+      for (const over of NIGHTS)
+        for (const auto of NEW) {
+          expect(view(auto, [], { ...over, auto }).verdict, `${auto} ${JSON.stringify(over)}`).toEqual(view("off", [], { ...over, auto: "off" }).verdict);
+          for (const events of [[], [disarm()], [kill("gap_hunter")], [kill(null, false)]]) {
+            const rest = (a: Auto) => ({ ...view(a, events, { ...over, auto: a }), verdict: null, needsYou: null, needsNote: null });
+            expect(rest(auto)).toEqual(rest("off"));
+          }
+        }
+    });
+    it("no words ask for a new yes without saying before it that a cause is to be fixed, and none says undefined", () => {
+      for (const over of [...NIGHTS, { oneContractTest: "failed" } as const, { latches: ["DAY"] }])
+        for (const events of [[], [disarm()], [kill(null)], [disarm(false)], [kill("gap_hunter")]])
+          for (const auto of [...NEW, "late"] as const)
+            for (const arming of NEW as ("unanswered" | "still_suspended")[]) {
+              const v = view(auto, events, { ...over, auto, ...(auto === "late" ? { autoSaid: { arming, granted: true } } : {}) });
+              for (const text of [v.verdict.sentence, ...v.needsYou]) {
+                expect(text).not.toMatch(/undefined/);
+                for (const m of text.matchAll(/takes a new yes|give a new yes|give it again/gi)) expect(text.slice(0, m.index), text).toMatch(/cause (is|must be) fixed/);
+              }
+            }
+    });
+  });
   it("only an answer that says so makes it off", () => {
     for (const auto of AUTOS) for (const events of [[disarm()], [kill(null)], [kill(null, false)]]) for (const s of both(auto, events)) expect(/arming is off/.test(s), `${auto}: ${s}`).toBe(auto === "off");
   });

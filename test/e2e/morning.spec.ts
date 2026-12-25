@@ -160,8 +160,9 @@ test("automatic arming is said in the Switch page's own word, and leads there", 
   const at = new Date(Date.now() - 60_000).toISOString();
   const given = { granted: true, granted_at: at, figures_match: true, figures_checked_at: new Date().toISOString() };
   for (const [auto, word] of [
-    [autoAnswer(given, { state: "on", reported_at: at }), "On"],
-    [autoAnswer({ ...given, figures_match: false }, { state: "on", reported_at: at }), "Limits differ"],
+    [autoAnswer(given, { state: "on", reported_at: new Date().toISOString() }), "On"],
+    [autoAnswer({ ...given, figures_match: false }, { state: "on", reported_at: new Date().toISOString() }), "Limits differ"],
+    [autoAnswer(given, { state: "on", reported_at: at }), "Yes in, not answered yet"],
     [autoAnswer(), "Off"],
     [autoAnswer(given, { state: "not_known" }), "Not known"],
   ] as const) {
@@ -178,7 +179,7 @@ test("automatic arming is said in the Switch page's own word, and leads there", 
 test("at twice the text size on a 375 px phone, nothing of Morning or of Switch runs past the screen", async ({ page, request }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   const at = new Date(Date.now() - 60_000).toISOString();
-  await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: at, figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });
+  await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: new Date(Date.now() - 600_000).toISOString(), figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });
   for (const path of ["/morning", "/switch"]) {
     await page.goto(path);
     await expect(page.locator("main")).toContainText("Automatic arming");

@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
-import { GiveForm, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
+import { GiveForm, Results, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
 import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
-import { EMPTY_GRANT, grantBody, grantFigures, grantProblems, LIMITS_DIFFER_WORDS, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
+import { EMPTY_GRANT, grantBody, grantFigures, grantProblems, LIMITS_DIFFER_WORDS, NO_CALLS, NOT_ON_YET_WORDS, READ_FAILED, standingOutcome, standingView, type StandingRead } from "@/lib/standing-switch";
 import { autoAnswer, KILLS_READ } from "../mock-api/auto";
 
 // Everything here is invented: the figures, the times, the account label and the one-time code.
@@ -303,5 +303,75 @@ describe("what the review shows and what is sent", () => {
         expect(words.budgets.map((b) => ({ engine: b.engine, usd: Number(plain(b.usd)) })), `${name} ${t}`).toEqual(sent.budgets);
       }
     expect(through).toBeGreaterThan(30);
+  });
+});
+
+// The yes is the api's word and whether it counts the order service's: the card never says more than the two times show.
+describe("a yes the order service has not answered, on the card", () => {
+  const YES = "2026-12-01T14:57:00Z";
+  /** A yes given three minutes before the draw, its limits checked since, and the order service's last report at `reported_at`. */
+  const yes = (state: string, reported_at: string | null, sw: Record<string, unknown> = {}) => read(state, { granted_at: YES, figures_checked_at: "2026-12-01T14:58:00Z" }, { reported_at, ...sw });
+  const KILL = { reason_code: "KILL", since: "2026-12-01T14:49:00Z" };
+  const BEFORE = "2026-12-01T14:56:40Z";
+  const AFTER = "2026-12-01T14:57:40Z";
+
+  it("on from a report older than the yes is not drawn as on, nor as off, and not in green", () => {
+    for (const reported_at of [BEFORE, YES, null]) {
+      const html = state(yes("on", reported_at));
+      const b = badge(html);
+      expect([b![1], b![3]!.trim()], String(reported_at)).toEqual(["warn", "Yes in, not answered yet"]);
+      expect(html).toContain("Your yes is in, but the order service has not answered it yet: it has sent no report since. Whether automatic arming is on is not known. Look again in a few minutes. Do not count on it being off.");
+      expect(html).not.toContain('data-tone="good"');
+      expect(html).not.toMatch(/arming is on\.|arming is off|>On[,<]|>Off[,<]/);
+    }
+    // Both times are on the card, so the owner sees which came first.
+    const html = state(yes("on", BEFORE));
+    expect(html).toContain("Your yes was given Wed, Dec 2, 01:57 Sydney (Tue, Dec 1, 09:57 New York).");
+    expect(html).toContain("The order service last reported Wed, Dec 2, 01:56 Sydney (Tue, Dec 1, 09:56 New York).");
+  });
+
+  it("suspended from a report older than the yes says what that report said, and asks for no new yes", () => {
+    const html = state(yes("suspended", BEFORE, KILL));
+    expect(badge(html)![3]!.trim()).toBe("Yes in, not answered yet");
+    expect(html).toContain("Its last one said suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because a kill was set. Look again in a few minutes. Do not count on it being off.");
+    expect(html).not.toMatch(/switch it on again|give the yes again|stays suspended|arming is off/);
+  });
+
+  it("suspended from a report within four minutes after the yes: still suspended, with when to look again and what to do then", () => {
+    const html = state(yes("suspended", AFTER, KILL));
+    const b = badge(html);
+    expect([b![1], b![3]!.trim()]).toEqual(["warn", "Still suspended"]);
+    expect(html).toContain("The order service has reported since your yes and still says so: it may not have counted the yes yet, the yes may have come too soon after the stop, or something new has suspended it since.");
+    expect(html).toContain("If it still says suspended 4 minutes after your yes, look at the cause: once it is fixed, give the yes again. Meanwhile do not count on it being off.");
+    expect(html).not.toMatch(/stays suspended|arming is off|dropped/);
+  });
+
+  it("with a report later than the yes, on is on and a suspension long after it is a suspension", () => {
+    const on = badge(state(yes("on", AFTER)));
+    expect([on![1], on![3]!.trim()]).toEqual(["good", "On"]);
+    expect(state(yes("on", AFTER))).toContain("Automatic arming is on.");
+    const long = state(read("suspended", {}, KILL));
+    expect(long).toContain("because a kill was set. It stays suspended until the cause is fixed and you switch it on again.");
+    expect(badge(long)![3]!.trim()).toBe("Suspended");
+  });
+});
+
+describe("the answer to a yes, as it is drawn", () => {
+  const ok = { record: { type: "standing_grant" }, audit: { seq: 12, hash: "00" } };
+  const done = (action: "standing_grant" | "standing_revoke", status: number, body: unknown) => ({ ...NO_CALLS, [action]: { sending: false, outcome: standingOutcome(action, status, body), crossed: false } });
+  const drawn = (now: Parameters<typeof Results>[0]["now"]) => renderToStaticMarkup(h(Results, { now }));
+
+  it("accepted and audited says in the same line that this alone does not switch it on, and to look again", () => {
+    const html = drawn(done("standing_grant", 200, ok));
+    expect(html).toContain("Accepted and audited");
+    expect(html).toContain(NOT_ON_YET_WORDS);
+    expect(html).toMatch(/data-call="standing_grant"[^>]*>.*data-testid="switch-not-on-yet"/);
+  });
+
+  it("a refused yes, a withdrawal and a call still on its way do not say it", () => {
+    expect(drawn(done("standing_grant", 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] }))).not.toContain("switch-not-on-yet");
+    expect(drawn(done("standing_revoke", 200, { record: { type: "standing_revoke" }, audit: { seq: 13, hash: "00" } }))).not.toContain("switch-not-on-yet");
+    expect(drawn({ ...NO_CALLS, standing_grant: { sending: true, outcome: null, crossed: false } })).not.toContain("switch-not-on-yet");
+    expect(drawn(NO_CALLS)).not.toContain("switch-not-on-yet");
   });
 });

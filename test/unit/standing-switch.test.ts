@@ -16,8 +16,11 @@ import {
   LIMITS_DIFFER_WORDS,
   matchWords,
   NO_CALLS,
+  NOT_ON_YET_WORDS,
+  notOnYetWords,
   postStanding,
   READ_FAILED,
+  readOf,
   reasonWords,
   REASON_WORDS,
   revokeBody,
@@ -26,6 +29,7 @@ import {
   standingView,
   switchHead,
   withdrawNames,
+  YES_COUNTED_WITHIN_S,
   type StandingView,
 } from "@/lib/standing-switch";
 import { autoAnswer, KILLS_READ } from "../mock-api/auto";
@@ -687,7 +691,7 @@ describe("no words of the state say or imply off, unless the api says that no ye
 });
 
 describe("a yes given for other limits than the server holds now", () => {
-  const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
+  const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", figures_match: false }, { state, reported_at: "2026-12-01T14:59:30Z" }) });
   it("says that it does not count, and neither on nor off on the badge, at any age and with the report missing too", () => {
     expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. If a fault stopped the desk, its cause must be fixed first. Then give it again. Until then do not count on it being off.");
     for (const state of ["on", "not_known"])
@@ -705,7 +709,7 @@ describe("a yes given for other limits than the server holds now", () => {
 });
 
 describe("one reading of the state for both pages", () => {
-  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, ...over }, { state }) }), age);
+  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", ...over }, { state, reported_at: "2026-12-01T14:59:30Z" }) }), age);
   it("names what each answer comes to", () => {
     expect(of("on")).toBe("on");
     expect(of("on", { figures_match: false })).toBe("limits_differ");
@@ -725,5 +729,152 @@ describe("one reading of the state for both pages", () => {
     const off = standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: false }, { state: "off" }) });
     expect(switchHead(off, "late").sentence).toBe("When last read: automatic arming is off.");
     expect(switchHead(off, "unknown").sentence).toBe("By an answer of no known age: automatic arming is off.");
+  });
+});
+
+// A yes is the api's word; whether it counts is the order service's. Both times here are the api's own clock: when the
+// yes was given, and when the last report of the order service came in.
+describe("a yes the order service has not answered", () => {
+  const YES = "2026-12-01T14:55:00Z";
+  const after = (s: number) => new Date(Date.parse(YES) + s * 1000).toISOString();
+  const SUSPENDED = { reason_code: "KILL", since: SINCE };
+  /** An answer whose yes was given at `YES`, with the server's check of its limits a minute after it. */
+  const yes = (state: unknown, reported_at: unknown, swOver: Record<string, unknown> = {}, autoOver: Record<string, unknown> = {}) => viewOf(state, { reported_at, ...swOver }, { granted_at: YES, figures_checked_at: after(60), ...autoOver });
+  /** No report is known to be later than the yes: none, one that cannot be read, one of the same instant, an older one. */
+  const NOT_SINCE: unknown[] = [null, undefined, "yesterday", 5, after(0), after(-1), after(-170)];
+  const WAITING = "Your yes is in, but the order service has not answered it yet: it has sent no report since.";
+  const AGAIN = "Look again in a few minutes. Do not count on it being off.";
+  const ON = `${WAITING} Whether automatic arming is on is not known. ${AGAIN}`;
+  const WAS_SUSPENDED = `${WAITING} Its last one said suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because a kill was set. ${AGAIN}`;
+  const STILL =
+    "Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because a kill was set. The order service has reported since your yes and still says so: it may not have counted the yes yet, the yes may have come too soon after the stop, or something new has suspended it since. Look again in a few minutes. If it still says suspended 4 minutes after your yes, look at the cause: once it is fixed, give the yes again. Meanwhile do not count on it being off.";
+  const SETTLED = "Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because a kill was set. It stays suspended until the cause is fixed and you switch it on again.";
+
+  it("on from a report that is not later than the yes is never said as on: the yes is in, and it is to be looked at again", () => {
+    for (const reported_at of NOT_SINCE) {
+      const v = yes("on", reported_at);
+      expect(readOf(v), String(reported_at)).toBe("unanswered");
+      expect(switchHead(v, "current"), String(reported_at)).toEqual({ word: "Yes in, not answered yet", tone: "warn", unknown: true, sentence: ON });
+    }
+  });
+
+  it("suspended from such a report is not said as a suspension this yes has to lift again: what the last report said, and to look again", () => {
+    for (const reported_at of NOT_SINCE) {
+      const v = yes("suspended", reported_at, SUSPENDED);
+      expect(readOf(v), String(reported_at)).toBe("unanswered");
+      expect(switchHead(v, "current"), String(reported_at)).toEqual({ word: "Yes in, not answered yet", tone: "warn", unknown: true, sentence: WAS_SUSPENDED });
+    }
+    expect(switchHead(yes("suspended", after(-1)), "current").sentence).toBe(`${WAITING} Its last one said suspended since a time that was not reported because no reason was reported. ${AGAIN}`);
+  });
+
+  it("neither reads as on, as off or as settled, whatever the limits and the age of the answer, and neither is green", () => {
+    for (const state of ["on", "suspended"])
+      for (const reported_at of NOT_SINCE)
+        for (const figures_match of [true, null])
+          for (const age of ["current", "late", "unknown"] as const) {
+            const v = yes(state, reported_at, SUSPENDED, { figures_match });
+            const h = switchHead(v, age);
+            const name = `${state} ${String(reported_at)} ${String(figures_match)} ${age}`;
+            expect(readOf(v), name).toBe("unanswered");
+            expect(armingOf(v, age), name).toBe(age === "current" ? "unanswered" : "late");
+            expect(h.tone, name).toBe("warn");
+            expect(h.word, name).toMatch(/^Yes in, not answered yet/);
+            expect(h.word, name).not.toMatch(/\bon\b|\boff\b|suspended/i);
+            expect(h.sentence, name).not.toMatch(/arming is on\.|arming is off|^Off|stays suspended|switch it on again/i);
+            expect(h.sentence, name).toMatch(/Do not count on it being off\.$/);
+          }
+  });
+
+  it("an old answer says the same as what it said when last read", () => {
+    expect(switchHead(yes("on", after(-1)), "late")).toEqual({ word: "Yes in, not answered yet, but late", tone: "warn", unknown: true, sentence: `When last read: y${ON.slice(1)}` });
+    expect(switchHead(yes("on", after(-1)), "unknown")).toEqual({ word: "Yes in, not answered yet, age unknown", tone: "warn", unknown: true, sentence: `By an answer of no known age: y${ON.slice(1)}` });
+  });
+
+  it("a yes whose own time is missing or cannot be read has no report known to be later than it", () => {
+    for (const granted_at of [null, undefined, "yesterday", "2026-12-01"]) {
+      expect(readOf(yes("on", after(60), {}, { granted_at })), String(granted_at)).toBe("unanswered");
+      expect(readOf(yes("suspended", after(60), SUSPENDED, { granted_at })), String(granted_at)).toBe("unanswered");
+    }
+  });
+
+  it("times are compared as instants, to the millisecond and whatever their offsets: a report of the same millisecond is not later", () => {
+    const at = (granted_at: string, reported_at: string) => readOf(yes("on", reported_at, {}, { granted_at, figures_checked_at: "2026-12-01T14:58:00Z" }));
+    expect(at("2026-12-01T14:55:00.123000+00:00", "2026-12-01T14:55:00.123999+00:00")).toBe("unanswered");
+    expect(at("2026-12-01T14:55:00.123000+00:00", "2026-12-01T14:55:00.124000+00:00")).toBe("on");
+    expect(at("2026-12-01T14:55:00+00:00", "2026-12-02T01:55:01+11:00")).toBe("on");
+    expect(at("2026-12-02T01:55:00+11:00", "2026-12-01T14:54:59Z")).toBe("unanswered");
+  });
+
+  it("on from a report later than the yes is on, and green when the limits match", () => {
+    for (const s of [0.001, 1, 30, 240, 241, 3600]) {
+      const v = yes("on", after(s));
+      expect(readOf(v), String(s)).toBe("on");
+      expect(switchHead(v, "current"), String(s)).toEqual({ word: "On", tone: "good", unknown: false, sentence: "Automatic arming is on." });
+    }
+  });
+
+  it("suspended from a report up to four minutes after the yes: still suspended, why that can be, when to look again and what to do then", () => {
+    expect(YES_COUNTED_WITHIN_S).toBe(240);
+    for (const s of [0.001, 1, 32, 61, 240]) {
+      const v = yes("suspended", after(s), SUSPENDED);
+      expect(readOf(v), String(s)).toBe("still_suspended");
+      expect(switchHead(v, "current"), String(s)).toEqual({ word: "Still suspended", tone: "warn", unknown: false, sentence: STILL });
+    }
+    const v = yes("suspended", after(32), SUSPENDED);
+    expect(switchHead(v, "late")).toMatchObject({ word: "Still suspended, but late", tone: "warn", sentence: `When last read: s${STILL.slice(1)}` });
+    expect(armingOf(v, "late")).toBe("late");
+    // It is never said as a fact that the yes was dropped, and never as off.
+    expect(STILL).not.toMatch(/dropped|does not count|did not count|arming is off|stays suspended/);
+  });
+
+  it("the time the suspension is dated at decides nothing: a stop is dated at or after the newest yes the order service has read", () => {
+    for (const since of [after(-600), after(0), after(5), null]) {
+      expect(readOf(yes("suspended", after(32), { reason_code: "KILL", since })), String(since)).toBe("still_suspended");
+      expect(readOf(yes("suspended", after(241), { reason_code: "KILL", since })), String(since)).toBe("suspended");
+      expect(readOf(yes("suspended", after(-1), { reason_code: "KILL", since })), String(since)).toBe("unanswered");
+    }
+  });
+
+  it("suspended from a report more than four minutes after the yes is a suspension: the cause, and then a new yes", () => {
+    for (const s of [240.001, 241, 300, 86_400]) {
+      const v = yes("suspended", after(s), SUSPENDED);
+      expect(readOf(v), String(s)).toBe("suspended");
+      expect(switchHead(v, "current"), String(s)).toEqual({ word: "Suspended", tone: "bad", unknown: false, sentence: SETTLED });
+    }
+  });
+
+  it("changes nothing of the other readings: other limits, no report in time, off, and an answer with no yes in force", () => {
+    for (const reported_at of NOT_SINCE) {
+      expect(readOf(yes("on", reported_at, {}, { figures_match: false })), String(reported_at)).toBe("limits_differ");
+      expect(readOf(yes("not_known", reported_at)), String(reported_at)).toBe("unreported");
+      expect(switchHead(yes("not_known", reported_at), "current").sentence).toBe("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
+      expect(readOf(yes("off", reported_at, {}, { granted: false })), String(reported_at)).toBe("off");
+      expect(readOf(yes("on", reported_at, {}, { granted: false })), String(reported_at)).toBe("not_known");
+      // The api says suspended only of a yes in force. An answer that does not is no yes to wait for.
+      for (const granted of [false, null]) expect(readOf(yes("suspended", reported_at, SUSPENDED, { granted })), String(reported_at)).toBe("suspended");
+    }
+  });
+
+  it("the answer to a yes the api took says beside it that this alone does not switch it on, and to look again", () => {
+    const ok = { record: { type: "standing_grant" }, audit: { seq: 12, hash: "00" } };
+    expect(NOT_ON_YET_WORDS).toBe("This alone does not switch it on: the order service has to answer your yes first. It is on only when the state on this page says so: look again in a few minutes.");
+    // The line stays while the state beside it is read anew: it says nothing that a later "on" would make untrue.
+    expect(NOT_ON_YET_WORDS).not.toMatch(/is not on|not on yet|has not answered/);
+    expect(standingOutcome("standing_grant", 200, ok)).toMatchObject({ tone: "good", headline: "Accepted and audited" });
+    expect(notOnYetWords("standing_grant", standingOutcome("standing_grant", 200, ok))).toBe(NOT_ON_YET_WORDS);
+    // Taken without an audit entry, or with the audit row not written: it was taken all the same.
+    expect(notOnYetWords("standing_grant", standingOutcome("standing_grant", 200, { record: {}, audit: null }))).toBe(NOT_ON_YET_WORDS);
+    expect(notOnYetWords("standing_grant", standingOutcome("standing_grant", 500, { error: "EFFECT_APPLIED", codes: ["EFFECT_APPLIED"] }))).toBe(NOT_ON_YET_WORDS);
+  });
+
+  it("says so of nothing else: a withdrawal, a refusal, an answer that is not known, or none", () => {
+    const ok = { record: { type: "standing_revoke" }, audit: { seq: 12, hash: "00" } };
+    expect(notOnYetWords("standing_revoke", standingOutcome("standing_revoke", 200, ok))).toBeNull();
+    expect(notOnYetWords("standing_revoke", standingOutcome("standing_revoke", 500, { error: "EFFECT_APPLIED", codes: ["EFFECT_APPLIED"] }))).toBeNull();
+    for (const [status, body] of [[403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] }], [422, { error: "GRANT_REFUSED", codes: ["KILL_IN_FORCE"] }], [200, "<html>"], [200, {}], [502, {}], [500, { error: "INTERNAL" }], [504, { error: "API_NO_ANSWER" }]] as const) {
+      expect(notOnYetWords("standing_grant", standingOutcome("standing_grant", status, body)), `${status}`).toBeNull();
+    }
+    expect(notOnYetWords("standing_grant", null)).toBeNull();
+    expect(notOnYetWords("standing_grant", { tone: "bad", headline: "Not sent", detail: "x" })).toBeNull();
   });
 });
