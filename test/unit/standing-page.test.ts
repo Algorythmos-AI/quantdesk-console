@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+import { GiveForm, StandingSwitch, WithdrawConfirm } from "@/components/client/standing-switch";
+import { SwitchLimitsCard, SwitchStateCard } from "@/components/standing-parts";
+import { EMPTY_GRANT, READ_FAILED, standingView, type StandingRead } from "@/lib/standing-switch";
+
+// Everything here is invented: the figures, the times, the account label and the one-time code.
+const CODE = "913527";
+const NOW = new Date("2026-12-01T15:00:00Z");
+const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max_loss_usd: 5, per_day_max_loss_usd: 15, per_week_max_loss_usd: 40, max_positions: 2, max_gross_usd: 90 };
+const read = (state: unknown, autoOver: Record<string, unknown> = {}, swOver: Record<string, unknown> = {}, asOf = "2026-12-01T14:59:58Z"): StandingRead => ({
+  ok: true,
+  asOf,
+  view: standingView({ as_of: asOf, auto: { granted: true, granted_at: "2026-11-30T03:00:00Z", grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: { state, reason_code: null, since: null, reported_at: "2026-12-01T14:59:30Z", ...swOver }, ...autoOver } }),
+});
+const FAILED: StandingRead = { ok: false, reason: "unavailable", view: READ_FAILED };
+const NO_AUTO: StandingRead = { ok: true, asOf: "2026-12-01T14:59:58Z", view: standingView({ as_of: "2026-12-01T14:59:58Z" }) };
+const EVERY: [string, StandingRead][] = [
+  ["on", read("on")],
+  ["off", read("off", { granted: false, grant_figures: null, figures_match: null })],
+  ["suspended", read("suspended", {}, { reason_code: "LATCH_SELL_REFUSED", since: "2026-12-01T14:49:00Z" })],
+  ["not_known", read("not_known")],
+  ["an unknown state word", read("armed")],
+  ["no auto in the answer", NO_AUTO],
+  ["a failed read", FAILED],
+];
+const state = (r: StandingRead) => renderToStaticMarkup(h(SwitchStateCard, { read: r, now: NOW }));
+const limits = (r: StandingRead) => renderToStaticMarkup(h(SwitchLimitsCard, { read: r }));
+const controls = (over: Partial<Parameters<typeof StandingSwitch>[0]> = {}) => renderToStaticMarkup(h(StandingSwitch, { accounts: [], engines: ["gap_hunter", "options_clone"], envs: {}, listsLate: false, ...over }));
+const badge = (html: string) => /<span data-slot="badge" data-tone="([a-z]+)"[^>]*>(<svg[^>]*>.*?<\/svg>)([^<]*)<\/span>/.exec(html);
+
+describe("the state card", () => {
+  it("says each state in words, with an icon and a word beside any colour", () => {
+    expect(state(read("on"))).toContain("Automatic arming is on.");
+    expect(state(EVERY[1]![1])).toContain("Automatic arming is off.");
+    expect(state(EVERY[2]![1])).toContain("Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because the broker refused a sell three times. It stays off until the cause is fixed and you switch it on again.");
+    expect(state(read("not_known"))).toContain("Not known: the order service has not reported. Treated as off.");
+    expect(state(NO_AUTO)).toContain("Not known: the api&#x27;s answer does not say. Treated as off.");
+    expect(state(FAILED)).toContain("Not known: the state could not be read. Treated as off.");
+    expect(state(FAILED)).toContain("The api could not be reached.");
+    for (const [name, r] of EVERY) {
+      const b = badge(state(r));
+      expect(b, name).not.toBeNull();
+      expect(b![3]!.trim().length, name).toBeGreaterThan(1);
+    }
+  });
+
+  it("is green only for on with figures that match", () => {
+    expect(badge(state(read("on")))![1]).toBe("good");
+    for (const [name, r] of EVERY.slice(1)) expect(state(r), name).not.toContain('data-tone="good"');
+    for (const match of [false, null]) expect(state(read("on", { figures_match: match }))).not.toContain('data-tone="good"');
+    // An answer whose own time is old, or cannot be read, is not a current "on".
+    expect(state(read("on", {}, {}, "2026-12-01T14:58:00Z"))).not.toContain('data-tone="good"');
+    expect(state(read("on", {}, {}, "2026-12-01T14:58:00Z"))).toContain("On, but late");
+    expect(state(read("on", {}, {}, "not a time"))).toContain("On, age unknown");
+  });
+
+  it("draws nothing but an explicit on as on", () => {
+    for (const [name, r] of EVERY.slice(1)) {
+      expect(state(r), name).not.toContain("Automatic arming is on.");
+      expect(state(r), name).not.toMatch(/>On[,<]/);
+    }
+  });
+
+  it("has one heading, and prints no code and no hash of the answer as they came", () => {
+    const html = state(read("suspended", {}, { reason_code: "SOMETHING_NEW", since: "2026-12-01T14:49:00Z" }));
+    expect(html.match(/<h2/g)).toHaveLength(1);
+    expect(html).toContain("because code SOMETHING_NEW: not in the list yet.");
+    expect(state(read("on"))).not.toContain("ab".repeat(32));
+  });
+});
+
+describe("the limits it covers", () => {
+  it("lists the figures as the Live page lists an arming's", () => {
+    const html = limits(read("on"));
+    expect(html).toContain('data-testid="dollar-limits"');
+    for (const s of ["Most lost on one trade", "US$5.00", "Most lost in a day", "US$15.00", "Most lost in a week", "US$40.00", "Most gross exposure", "US$90.00", "Options clone US$70.00", "most positions at once 2"]) expect(html).toContain(s);
+    expect(html).toContain("Matches the server: yes");
+    expect(html).toContain('data-match="yes"');
+  });
+
+  it("says in words that a yes given for other limits must be given again", () => {
+    const html = limits(read("on", { figures_match: false }));
+    expect(html).toContain("Matches the server: no");
+    expect(html).toContain("Your yes was given for other limits than the server holds now. It must be given again.");
+    expect(html).not.toContain('data-tone="good"');
+  });
+
+  it("says not known when the api does not say, and never yes", () => {
+    for (const r of [read("on", { figures_match: null }), read("on", { figures_match: "true" }), NO_AUTO, FAILED]) {
+      const html = limits(r);
+      expect(html).toContain("Matches the server: not known");
+      expect(html).not.toContain("Matches the server: yes");
+      expect(html).not.toContain('data-tone="good"');
+    }
+  });
+
+  it("draws no figure it could not read, and says so", () => {
+    for (const r of [read("on", { grant_figures: { ...FIGURES, max_gross_usd: "90" } }), NO_AUTO, FAILED]) {
+      const html = limits(r);
+      expect(html).not.toContain('data-testid="dollar-limits"');
+      expect(html).not.toContain("US$");
+    }
+    expect(limits(read("off", { granted: false, grant_figures: null, figures_match: null }))).toContain("No standing yes is in force, so it covers no limits.");
+    expect(limits(FAILED)).toContain("could not be read");
+  });
+});
+
+describe("the two controls", () => {
+  it("offers the withdrawal whatever was read, with nothing read at all, and with lists that are late", () => {
+    for (const over of [{}, { accounts: ["paper-main"] }, { listsLate: true }, { accounts: ["paper-main", "paper-second"], listsLate: true }]) {
+      const html = controls(over);
+      const withdraw = /<button[^>]*data-testid="withdraw-open"[^>]*>/.exec(html);
+      expect(withdraw, JSON.stringify(over)).not.toBeNull();
+      expect(withdraw![0]).not.toContain("disabled");
+      expect(withdraw![0]).toContain("min-h-11");
+    }
+    // The controls take nothing of the state: no state, and no failed read, can take the withdrawal away.
+    const src = readFileSync(new URL("../../src/app/switch/page.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/<StandingSwitchHost\b/);
+    expect(/<Pane[^>]*>(?:(?!<\/Pane>)[\s\S])*<StandingSwitchHost/.test(src)).toBe(false);
+  });
+
+  it("puts the withdrawal first, and the grant is not the button the eye lands on", () => {
+    const html = controls();
+    expect(html.indexOf('data-testid="withdraw-open"')).toBeLessThan(html.indexOf('data-testid="give-open"'));
+    expect(html.indexOf('data-testid="withdraw-open"')).toBeGreaterThan(-1);
+    const give = /<button[^>]*data-testid="give-open"[^>]*>/.exec(html)![0];
+    expect(give).toContain("bg-card"); // the outline button
+    expect(give).toContain("min-h-11");
+    for (const b of html.match(/<button[^>]*aria-haspopup="dialog"[^>]*>/g) ?? []) expect(b).toContain("min-h-11");
+    expect(html.match(/aria-haspopup="dialog"/g)).toHaveLength(2);
+  });
+
+  it("asks for no code to withdraw, and says what it names", () => {
+    const none = renderToStaticMarkup(h(WithdrawConfirm, { accounts: [] }));
+    expect(none).not.toMatch(/<input/);
+    expect(none).not.toMatch(/step-up|one-time/i);
+    expect(none).toContain("It needs no code.");
+    expect(none).toContain("names no account");
+    expect(renderToStaticMarkup(h(WithdrawConfirm, { accounts: ["paper-main"] }))).toContain("on paper-main");
+  });
+});
+
+describe("the form to give it", () => {
+  const filled = { ...EMPTY_GRANT, account: "paper-main", budgets: { options_clone: "70" }, trade: "5", day: "15", week: "40", positions: "2", gross: "90", code: CODE };
+  const form = (over: Partial<Parameters<typeof GiveForm>[0]> = {}) =>
+    renderToStaticMarkup(h(GiveForm, { form: filled, review: true, accounts: ["paper-main"], engines: ["gap_hunter", "options_clone"], env: { env: "paper", late: false, armable: true }, refusal: null, onChange: () => undefined, onBudget: () => undefined, ...over }));
+
+  it("says what he is agreeing to before it asks for the code", () => {
+    const html = form();
+    for (const s of ["PAPER", "account only", "arms itself each trading day", "every check is green", "one contract and one trade"]) expect(html).toContain(s);
+    expect(html.indexOf("one contract and one trade")).toBeLessThan(html.indexOf("one-time-code"));
+    for (const s of ["US$5.00", "US$15.00", "US$40.00", "US$90.00", "US$70.00", "paper-main"]) expect(html).toContain(s);
+  });
+
+  it("holds the code in its own field only: no name, no address, no other text of the page", () => {
+    const html = form();
+    const inputs = html.match(/<input[^>]*>/g) ?? [];
+    const code = inputs.filter((i) => i.includes(CODE));
+    expect(code).toHaveLength(1);
+    expect(code[0]).toContain('autoComplete="one-time-code"'.toLowerCase());
+    expect(code[0]).toContain('inputMode="numeric"'.toLowerCase());
+    expect(code[0]).not.toMatch(/\sname=/);
+    expect(html.replace(/<input[^>]*>/g, "")).not.toContain(CODE);
+    expect(html).not.toMatch(/<a\b|href=|action=/);
+  });
+
+  it("asks for no code until the limits are reviewed, and has no default figure", () => {
+    const first = form({ review: false, form: EMPTY_GRANT });
+    expect(first).not.toContain("one-time-code");
+    for (const i of first.match(/<input[^>]*>/g) ?? []) expect(i).toContain('value=""');
+    expect(first).toContain("no defaults");
+  });
+
+  it("is not offered on an environment that is not a current PAPER", () => {
+    for (const env of [{ env: "live", late: false, armable: true }, { env: "unknown", late: false, armable: false }, { env: "paper", late: true, armable: false }] as const) {
+      const html = form({ env, review: false });
+      expect(html, env.env).toContain('data-testid="give-env-blocked"');
+      expect(html).toContain("is not offered");
+    }
+    expect(form({ review: false })).not.toContain('data-testid="give-env-blocked"');
+    expect(form({ review: false })).toContain("Environment of paper-main");
+  });
+});

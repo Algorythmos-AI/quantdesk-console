@@ -1,0 +1,309 @@
+import { existsSync, readFileSync } from "node:fs";
+import { request as pwRequest, type Page } from "@playwright/test";
+import { expect, mockLog, scan, test } from "./fixtures";
+
+// The switch: the one place where the owner gives or withdraws his standing yes for automatic arming. The state is the
+// api's own (`auto` of the control state), never guessed; giving needs the one-time code, withdrawing needs none and
+// works in every state. Everything here is invented: the figures, the times and the codes.
+const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
+/** The mock api's one-time code (test/mock-api/server.ts), and one it refuses. */
+const RIGHT = "246810";
+const WRONG = "135791";
+const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max_loss_usd: 5, per_day_max_loss_usd: 15, per_week_max_loss_usd: 40, max_positions: 2, max_gross_usd: 90 };
+const at = (agoS: number) => new Date(Date.now() - agoS * 1000).toISOString();
+const sw = (state: string, over: Record<string, unknown> = {}) => ({ state, reason_code: null, since: null, reported_at: at(20), ...over });
+const AUTO = {
+  on: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: sw("on") }),
+  off: () => ({ granted: false, granted_at: null, grant_figures: null, grant_figures_sha256: null, figures_match: null, switch: sw("off") }),
+  suspended: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, switch: sw("suspended", { reason_code: "RECONCILE_MISMATCH", since: at(3600) }) }),
+  not_known: () => ({ granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: null, switch: sw("not_known", { reported_at: at(900) }) }),
+} as const;
+
+/** Sets the `auto` of the mock api's control state; null serves a state with none, as an api without the routes does. */
+async function setAuto(auto: Record<string, unknown> | null): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.post(`${API}/__auto`, { data: { auto } });
+  await ctx.dispose();
+}
+
+const stateCard = (page: Page) => page.getByTestId("switch-state");
+const result = (page: Page) => page.getByTestId("switch-result");
+const posts = async (action: string) => (await mockLog()).filter((l) => l.method === "POST" && l.path === `/control/${action}`);
+
+async function fillLimits(page: Page): Promise<void> {
+  const dlg = page.getByRole("dialog");
+  await dlg.getByLabel("Account").selectOption("paper-main");
+  await dlg.getByLabel("Budget, options clone (US$)").fill("70");
+  await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
+  await dlg.getByLabel("Most it may lose in a day (US$)").fill("15");
+  await dlg.getByLabel("Most it may lose in a week (US$)").fill("40");
+  await dlg.getByLabel("Most positions at once").fill("2");
+  await dlg.getByLabel("Most gross exposure (US$)").fill("90");
+  await dlg.getByRole("button", { name: "Review", exact: true }).click();
+}
+
+test.describe("the state, in plain words", () => {
+  const CASES: [string, (() => Record<string, unknown>) | null, RegExp][] = [
+    ["on", AUTO.on, /Automatic arming is on\./],
+    ["off", AUTO.off, /Automatic arming is off\./],
+    ["suspended", AUTO.suspended, /Suspended since .+ Sydney \(.+ New York\) because the broker and the order service's records did not agree\. It stays off until the cause is fixed and you switch it on again\./],
+    ["not_known", AUTO.not_known, /Not known: the order service has not reported\. Treated as off\./],
+    ["an answer with no auto", null, /Not known: the api's answer does not say\. Treated as off\./],
+  ];
+  for (const [name, auto, words] of CASES) {
+    test(`${name}: said in words, with the withdrawal in reach`, async ({ page }) => {
+      await setAuto(auto ? auto() : null);
+      const res = await page.goto("/switch");
+      expect(res?.status()).toBe(200);
+      await expect(page.locator("h1")).toHaveCount(1);
+      await expect(stateCard(page)).toContainText(words);
+      // Never colour alone: the state is a badge with an icon and a word.
+      await expect(stateCard(page).locator('[data-slot="badge"]').first().locator("svg")).toHaveCount(1);
+      if (name !== "on") await expect(stateCard(page).locator('[data-tone="good"]')).toHaveCount(0);
+      await expect(page.getByTestId("withdraw-open")).toBeEnabled();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("a failed read is not known, never off and never on, and the withdrawal is still there", async ({ page, scenario }) => {
+    await setAuto(AUTO.on());
+    await scenario("down");
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await expect(stateCard(page)).not.toContainText("Automatic arming is on.");
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not known");
+    await expect(page.getByTestId("withdraw-open")).toBeEnabled();
+  });
+
+  test("on is green only with figures that match the server", async ({ page }) => {
+    await setAuto(AUTO.on());
+    await page.goto("/switch");
+    await expect(stateCard(page).locator('[data-slot="badge"]').first()).toHaveAttribute("data-tone", "good");
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: yes");
+    await expect(page.getByTestId("dollar-limits")).toContainText("US$15.00");
+    await setAuto({ ...AUTO.on(), figures_match: false });
+    await page.reload();
+    await expect(stateCard(page)).toContainText("On, limits differ");
+    await expect(stateCard(page).locator('[data-tone="good"]')).toHaveCount(0);
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: no");
+    await expect(page.getByTestId("switch-limits")).toContainText("Your yes was given for other limits than the server holds now. It must be given again.");
+    await setAuto({ ...AUTO.on(), figures_match: null });
+    await page.reload();
+    await expect(stateCard(page)).toContainText("On, limits not checked");
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not known");
+    await expect(page.locator("main").locator('[data-tone="good"]')).toHaveCount(0);
+  });
+
+  test("a reason code that is not in the list is said by its name", async ({ page }) => {
+    await setAuto({ ...AUTO.suspended(), switch: sw("suspended", { reason_code: "SOMETHING_NEW", since: at(60) }) });
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("because code SOMETHING_NEW: not in the list yet.");
+  });
+});
+
+test.describe("withdrawing", () => {
+  for (const name of ["on", "off", "suspended", "not_known"] as const) {
+    test(`from ${name}: one button, one confirm, no code`, async ({ page }) => {
+      await setAuto(AUTO[name]());
+      await page.goto("/switch");
+      await page.getByTestId("withdraw-open").click();
+      const dlg = page.getByRole("dialog");
+      await expect(dlg).toContainText("It needs no code.");
+      // The one account the control state lists is named, and said before it is sent.
+      await expect(dlg).toContainText("on live-main");
+      await expect(dlg.locator("input")).toHaveCount(0);
+      await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
+      await expect(result(page)).toContainText("Accepted and audited");
+      await expect(result(page)).toContainText("Withdraw");
+      // The state is the api's, read again: off only because the api now says off.
+      await expect(stateCard(page)).toContainText("Automatic arming is off.");
+      const sent = await posts("standing_revoke");
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.headers["x-qd-step-up"]).toBeUndefined();
+      expect(JSON.parse(sent[0]!.body)).toEqual({ account_ref: "live-main" });
+    });
+  }
+
+  test("with no auto in the answer, and after a read that failed: still sent, and no state is made up", async ({ page, scenario }) => {
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Not known");
+    await page.getByTestId("withdraw-open").click();
+    await expect(page.getByRole("dialog")).toContainText("on live-main");
+    await page.getByRole("dialog").getByRole("button", { name: "Withdraw it", exact: true }).click();
+    await expect(result(page)).toContainText("Accepted and audited");
+    expect(await posts("standing_revoke")).toHaveLength(1);
+
+    await scenario("down");
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await page.getByTestId("withdraw-open").click();
+    const dlg = page.getByRole("dialog");
+    // Nothing was read, so no account is named: the body is empty.
+    await expect(dlg).toContainText("names no account");
+    await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
+    await expect(result(page)).toContainText("Accepted and audited");
+    const sent = await posts("standing_revoke");
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[1]!.body)).toEqual({});
+    expect(sent[1]!.headers["x-qd-step-up"]).toBeUndefined();
+    // The api's answer was "accepted", and the state still could not be read: it stays not known.
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await expect(stateCard(page)).not.toContainText("Automatic arming is off.");
+  });
+
+  test("a refusal is said as one, with the reason", async ({ page }) => {
+    await setAuto(AUTO.on());
+    await page.goto("/switch");
+    await page.route("**/api/control/standing_revoke", (r) => r.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "NOT_FOUND", codes: ["NOT_FOUND"] }) }));
+    await page.getByTestId("withdraw-open").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Withdraw it", exact: true }).click();
+    await expect(result(page)).toContainText("Refused");
+    await expect(result(page)).toContainText("Nothing changed. Why: the api does not have this control yet (NOT_FOUND).");
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+  });
+});
+
+test.describe("giving", () => {
+  test("the code goes in its header only: never in an address, a body, a log or the page, and the field is emptied", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await setAuto(AUTO.off());
+    const urls: string[] = [];
+    page.on("request", (r) => urls.push(r.url()));
+    await page.goto("/switch");
+    await expect(stateCard(page)).toContainText("Automatic arming is off.");
+
+    // A wrong code first: refused, with the reason, and nothing changes.
+    await page.getByTestId("give-open").click();
+    const dlg = page.getByRole("dialog");
+    await fillLimits(page);
+    for (const s of ["PAPER", "arms itself each trading day", "every check is green", "one contract and one trade", "US$15.00"]) await expect(dlg.getByTestId("give-review")).toContainText(s);
+    await dlg.getByLabel(/One-time step-up code/).fill(WRONG);
+    await dlg.getByRole("button", { name: "Give the standing yes", exact: true }).click();
+    await expect(result(page)).toContainText("Refused");
+    await expect(result(page)).toContainText("Nothing changed. Why: the one-time code was not right (STEP_UP_INVALID).");
+    await expect(stateCard(page)).toContainText("Automatic arming is off.");
+
+    // The dialog opens again with no code in it, and no account picked.
+    await page.getByTestId("give-open").click();
+    await expect(dlg.getByLabel("Account")).toHaveValue("");
+    await fillLimits(page);
+    await expect(dlg.getByLabel(/One-time step-up code/)).toHaveValue("");
+    await dlg.getByLabel(/One-time step-up code/).fill(RIGHT);
+    await dlg.getByRole("button", { name: "Give the standing yes", exact: true }).click();
+    await expect(result(page)).toContainText("Accepted and audited");
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    await expect(page.getByTestId("dollar-limits")).toContainText("US$40.00");
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: yes");
+
+    // Where the codes went.
+    const sent = await posts("standing_grant");
+    expect(sent.map((s) => s.headers["x-qd-step-up"])).toEqual([WRONG, RIGHT]);
+    for (const s of sent) {
+      expect(JSON.parse(s.body)).toEqual({ account_ref: "paper-main", env: "paper", ...FIGURES });
+      expect(s.path).toBe("/control/standing_grant");
+    }
+    for (const code of [WRONG, RIGHT]) {
+      expect(urls.filter((u) => u.includes(code))).toEqual([]);
+      expect((await mockLog()).filter((l) => l.path.includes(code) || l.body.includes(code))).toEqual([]);
+      expect(await page.content()).not.toContain(code);
+      const log = process.env.E2E_SERVER_LOG;
+      expect(log !== undefined && existsSync(log), "the console's own log is there to be read").toBe(true);
+      expect(readFileSync(log!, "utf8")).not.toContain(code);
+    }
+    for (const store of await page.evaluate(() => [JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.cookie])) {
+      expect(store).not.toContain(RIGHT);
+      expect(store).not.toContain(WRONG);
+    }
+  });
+
+  test("the state shown after an accepted answer is the one the api returns, not the one asked for", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await setAuto(AUTO.off());
+    await page.goto("/switch");
+    // The console's route says "accepted" and the api's state does not change.
+    await page.route("**/api/control/standing_grant", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ record: { type: "standing_grant" }, audit: { seq: 9, hash: "00" } }) }));
+    await page.getByTestId("give-open").click();
+    await fillLimits(page);
+    await page.getByRole("dialog").getByLabel(/One-time step-up code/).fill(RIGHT);
+    await page.getByRole("dialog").getByRole("button", { name: "Give the standing yes", exact: true }).click();
+    await expect(result(page)).toContainText("Accepted and audited");
+    await expect(result(page)).toContainText("The state on this page is read again now");
+    await expect(stateCard(page)).toContainText("Automatic arming is off.");
+    await expect(stateCard(page)).not.toContainText("Automatic arming is on.");
+  });
+
+  test("it is not offered on an account that is not PAPER, and nothing is sent", async ({ page }) => {
+    await setAuto(AUTO.off());
+    await page.goto("/switch");
+    await page.getByTestId("give-open").click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Account").selectOption("live-main");
+    await expect(dlg.getByTestId("give-env-blocked")).toContainText("is not offered");
+    await expect(dlg.getByRole("button", { name: "Review", exact: true })).toBeDisabled();
+    await dlg.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await posts("standing_grant")).toHaveLength(0);
+  });
+
+  test("a figure the api would refuse is said before the code is asked for", async ({ page, scenario }) => {
+    await scenario("env_paper");
+    await page.goto("/switch");
+    await page.getByTestId("give-open").click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Account").selectOption("paper-main");
+    await dlg.getByLabel("Budget, options clone (US$)").fill("70");
+    await dlg.getByLabel("Most it may lose in a day (US$)").fill("0");
+    await dlg.getByRole("button", { name: "Review", exact: true }).click();
+    await expect(dlg.getByTestId("give-problems")).toContainText("per day limit must be at least US$1.00");
+    await expect(dlg.getByLabel(/One-time step-up code/)).toHaveCount(0);
+    expect(await posts("standing_grant")).toHaveLength(0);
+  });
+});
+
+test.describe("on a phone, by touch and by keyboard", () => {
+  test("the buttons are large enough to tap, and the dialog takes and gives back the focus", async ({ page }) => {
+    await setAuto(AUTO.on());
+    await page.goto("/switch");
+    for (const id of ["withdraw-open", "give-open"]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box!.height, id).toBeGreaterThanOrEqual(44);
+    }
+    await page.getByTestId("withdraw-open").focus();
+    await page.keyboard.press("Enter");
+    const dlg = page.getByRole("dialog");
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toHaveAccessibleName("Withdraw the standing yes");
+    expect(await page.evaluate(() => document.activeElement?.closest("dialog") !== null)).toBe(true);
+    for (const b of await dlg.getByRole("button").all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
+    await expect(page.getByTestId("withdraw-open")).toBeFocused();
+    expect(await posts("standing_revoke")).toHaveLength(0);
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test.describe(`${scheme} scheme`, () => {
+      test.use({ colorScheme: scheme });
+      test(`the page and both dialogs pass the accessibility scan in every state, in ${scheme}`, async ({ page, isMobile, scenario }) => {
+        test.skip(!isMobile, "phone project only");
+        for (const auto of [AUTO.on(), { ...AUTO.on(), figures_match: false }, AUTO.off(), AUTO.suspended(), AUTO.not_known(), null]) {
+          await setAuto(auto);
+          await page.goto("/switch");
+          await expect(page.locator("h1")).toBeVisible();
+          await expect(stateCard(page)).toBeVisible();
+          expect(await scan(page)).toEqual([]);
+        }
+        await page.getByTestId("withdraw-open").click();
+        expect(await scan(page)).toEqual([]);
+        await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+        await scenario("env_paper");
+        await page.goto("/switch");
+        await page.getByTestId("give-open").click();
+        expect(await scan(page)).toEqual([]);
+        await fillLimits(page);
+        await expect(page.getByTestId("give-review")).toBeVisible();
+        expect(await scan(page)).toEqual([]);
+      });
+    });
+  }
+});

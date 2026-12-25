@@ -32,6 +32,11 @@ type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
+/**
+ * The `auto` object of the control state (the standing yes for automatic arming), as a test set it or as a grant or a
+ * withdrawal left it. Undefined: the answer carries none, as an api without the routes answers.
+ */
+let auto: Record<string, unknown> | undefined;
 const sseClients = new Set<ServerResponse>();
 /**
  * The stream's cursor, as the api counts it: the last order event id and the last snapshot id. An order event's id is
@@ -104,6 +109,7 @@ function reset(): void {
   scenario = "default";
   fx = buildFixtures(Date.now());
   auditSeq = 1;
+  auto = undefined;
   log.length = 0;
   cursor.o = FIRST_STREAM_ORDER;
   cursor.s = 0;
@@ -518,6 +524,22 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     if (typeof doc.symbol_ref !== "string" || !(typeof doc.qty === "number" && doc.qty > 0)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     return send(res, 200, { record: { type: "close_delivery", engine: doc.engine }, audit: entry() });
   }
+  if (action === "standing_grant") {
+    // As the api does: the owner's one-time code, the one environment it takes, then the yes with its figures.
+    const code = String(h["x-qd-step-up"] ?? "");
+    if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
+    if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
+    if (doc.env !== "paper") return send(res, 422, { error: "GRANT_REFUSED", codes: ["AUTO_NOT_PAPER"] });
+    const { account_ref, env, ...figures } = doc;
+    const at = iso(Date.now());
+    auto = { granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, switch: { state: "on", reason_code: null, since: null, reported_at: at } };
+    return send(res, 200, { record: { type: "standing_grant", account_ref, env }, audit: entry() });
+  }
+  if (action === "standing_revoke") {
+    // No code is asked for, and it is accepted whatever stands, also when nothing does.
+    auto = { granted: false, granted_at: null, grant_figures: null, grant_figures_sha256: null, figures_match: null, switch: { state: "off", reason_code: null, since: null, reported_at: iso(Date.now()) } };
+    return send(res, 200, { record: { type: "standing_revoke" }, audit: entry() });
+  }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }
 
@@ -534,6 +556,11 @@ const server = createServer((req, res) => {
       return send(res, 200, { ok: true });
     }
     if (path === "/__log") return send(res, 200, log);
+    if (path === "/__auto" && req.method === "POST") {
+      // `{ "auto": {...} }` sets the control state's `auto`; `{ "auto": null }` serves a state with none.
+      auto = ((JSON.parse(await readBody(req)) as { auto?: Record<string, unknown> | null }).auto ?? undefined) as Record<string, unknown> | undefined;
+      return send(res, 200, { auto: auto ?? null });
+    }
     if (path === "/__emit") {
       return send(res, 200, { clients: emit(url.searchParams.get("kind") ?? "snapshot") });
     }
@@ -588,7 +615,7 @@ const server = createServer((req, res) => {
       });
       return;
     }
-    if (path === "/control/state") return send(res, 200, f.control);
+    if (path === "/control/state") return send(res, 200, auto === undefined ? f.control : { ...f.control, auto });
     if (path === "/health") return send(res, 200, f.health);
     if (path === "/audit") return send(res, 200, f.audit);
     if (path.startsWith("/snapshot/")) {
