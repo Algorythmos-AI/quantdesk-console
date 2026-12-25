@@ -43,6 +43,8 @@ function Over({ used, max }: { used: number | null | undefined; max: number }) {
   return used != null && used > max ? <Badge tone="bad" className="mt-1 flex w-fit">Over the limit</Badge> : null;
 }
 
+type Unread = "failed" | "none_sent" | null;
+
 function riskOf(d: Desk) {
   const view = deskSafety(d);
   const nowMs = d.now.getTime();
@@ -54,7 +56,14 @@ function riskOf(d: Desk) {
     return { e, r, ...accountRows(r) };
   });
   const { openPositions, usedGross, allKnown, acct, fresh } = roomOf({ snaps, armed: live ? live.account_ref : null });
-  return { d, view, live, snaps, openPositions, usedGross, allKnown, acct, fresh };
+  // The limit is on what the broker holds (execution's guard counts every position there), so that count is the figure
+  // held against it. The engines' own total stands in only when execution did not send one.
+  const atBroker = acct != null && acct.brokerPositionCount !== null;
+  // It is the whole account's, so one row of the armed account carries it: another engine's missing row never hides it.
+  const held = atBroker ? acct.brokerPositionCount : allKnown ? openPositions : null;
+  // Why a row is missing: a read that failed or a row that could not be read, or no snapshot sent yet.
+  const unread: Unread = allKnown ? null : snaps.some((x) => x.skipped > 0 || (x.r && !x.r.ok && !isNoneYet(x.r))) ? "failed" : "none_sent";
+  return { unread, d, view, live, snaps, openPositions, usedGross, allKnown, acct, fresh, held, atBroker };
 }
 
 /** How far back the closed trades are read: the week execution counts (Monday to today) is never longer than this. */
@@ -62,15 +71,15 @@ const TRADE_DAYS_BACK = 8;
 
 /**
  * Not armed is an answer, not a feed that is missing: said plainly, in the look of a note. Said flatly only while the
- * control state is current and no engine's row still says armed; otherwise it is what one source says, and why it may
- * not hold is said with it (rule 7).
+ * control state is current, every engine's row was read and none still says armed; otherwise it is what one source
+ * says, and why it may not hold is said with it (rule 7).
  */
-function NoLimits({ late, rowArmed }: { late: boolean; rowArmed: boolean }) {
+function NoLimits({ late, rowArmed, unread }: { late: boolean; rowArmed: boolean; unread: Unread }) {
   const box = "border-border bg-muted text-muted-foreground rounded-md border border-dashed p-3 text-sm";
-  if (late || rowArmed)
+  if (late || rowArmed || unread)
     return (
       <p data-testid="no-limits" className={box}>
-        <strong className="text-foreground">Whether a dollar limit is in force is not known.</strong> The control state shows no arming in force, but {rowArmed ? "an engine's snapshot still says it is armed" : "that answer is not current"}. The owner sets every figure when arming.
+        <strong className="text-foreground">Whether a dollar limit is in force is not known.</strong> The control state shows no arming in force, but {rowArmed ? "an engine's snapshot still says it is armed" : late ? "that answer is not current" : unread === "failed" ? "not every engine's snapshot could be read to confirm it" : "not every engine has sent a snapshot yet to confirm it"}. The owner sets every figure when arming.
       </p>
     );
   return (
@@ -112,7 +121,7 @@ export default async function RiskPage() {
 
       <Pane name="Dollar limits">
         <When p={risk}>
-          {({ d, live, snaps, openPositions, usedGross, allKnown, acct, fresh }) => (
+          {({ d, live, snaps, openPositions, usedGross, allKnown, acct, fresh, held, atBroker, unread }) => (
       <Card aria-labelledby="arm-h" data-testid="risk-arming">
         <CardTitle id="arm-h" icon={ShieldCheck}>Dollar limits (arming record)</CardTitle>
         {!d.control.ok ? (
@@ -128,9 +137,9 @@ export default async function RiskPage() {
             <div className="grid gap-2 sm:grid-cols-3" data-testid="room">
               <Stat
                 label="Positions held"
-                value={allKnown ? String(openPositions) : "Not known"}
-                sub={<>Counted by execution over every position at the broker.<Over used={allKnown ? openPositions : null} max={live.record.max_positions} /></>}
-                meter={{ value: allKnown ? openPositions : null, max: live.record.max_positions, text: `Positions held by the engines: ${allKnown ? openPositions : "not known"}; the limit is ${num(live.record.max_positions)}`, tone: allKnown ? roomTone(openPositions, live.record.max_positions) : undefined }}
+                value={held !== null ? String(held) : "Not known"}
+                sub={<>{atBroker ? `As execution counts it: every position at the broker. ${allKnown ? `The engines list ${openPositions}.` : "How many the engines list is not known."}` : allKnown ? "Counted over the engines' own positions: execution did not send the broker's count." : "The broker's count was not sent, or could not be read."}<Over used={held} max={live.record.max_positions} /></>}
+                meter={{ value: held, max: live.record.max_positions, text: `Positions held${atBroker ? " at the broker" : allKnown ? " by the engines" : ""}: ${held ?? "not known"}; the limit is ${num(live.record.max_positions)}`, tone: held !== null ? roomTone(held, live.record.max_positions) : undefined }}
               />
               <Stat label="Committed by the engines" value={allKnown ? usd(usedGross) : "Not known"} sub="Held and working entries." />
               <Stat
@@ -146,14 +155,14 @@ export default async function RiskPage() {
               />
             </div>
             </SourcedBlock>
-            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">Totals are not shown while any engine&apos;s snapshot is missing, has no row for the armed account, or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
+            {!allKnown ? <p className="text-muted-foreground mt-1 text-xs">The engines&apos; totals are not shown while any engine&apos;s snapshot is missing, has no row for the armed account, or has an account row that could not be read: a total over some of them would read as more room than there is.</p> : null}
           </div>
         ) : (
           <div className="mt-2">
             {/* "Not armed" is the control document's answer too, judged by its age as Live judges it (rule 7). */}
             <p className="mb-2 flex flex-wrap items-center gap-2 text-sm"><ArmWord word="Not armed" tone="neutral" cf={controlFreshness(d.control.data.as_of, d.now)} /></p>
             <ArmNote cf={controlFreshness(d.control.data.as_of, d.now)} />
-            <NoLimits late={controlFreshness(d.control.data.as_of, d.now).state !== "fresh"} rowArmed={snaps.some(({ rows }) => rows.some((x) => x.state.armed))} />
+            <NoLimits late={controlFreshness(d.control.data.as_of, d.now).state !== "fresh"} rowArmed={snaps.some(({ rows }) => rows.some((x) => x.state.armed))} unread={unread} />
           </div>
         )}
       </Card>

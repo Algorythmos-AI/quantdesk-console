@@ -7,7 +7,7 @@ test("the nav puts Options straight after Today, and labels Gap Hunter as next p
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Sections" });
   await expect(nav.getByTestId("nav-sections").getByRole("link")).toHaveText(["Desk", "Risk", "Review", "System", "Gap Hunternext phase"]);
-  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Today", "Options", "Live"]);
+  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Morning", "Today", "Options", "Live"]);
   await expect(nav.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "page");
 });
 
@@ -17,7 +17,7 @@ test.describe("first live day: nothing sent yet", () => {
     await page.goto("/");
     await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("health-reasons")).toContainText("execution: has never reported");
-    await expect(page.getByTestId("health-reasons")).toContainText("P5 go-live");
+    await expect(page.getByTestId("health-reasons")).toContainText("when execution is deployed and running");
     await expect(page.getByTestId("health-reasons")).toContainText("market-data: degraded (CALENDAR_UNREACHABLE, TAPE_ROWS_DROPPED)");
     await expect(page.getByTestId("today-options")).toContainText("No snapshot yet");
     await expect(page.getByTestId("tile-latch-options_clone")).toContainText("No snapshot yet");
@@ -177,7 +177,7 @@ test.describe("owner controls: clear a kill, close a delivery", () => {
     expect(posts[0]!.headers["x-qd-signature"]).toBeUndefined();
   });
   test("a delivery listed by the api is closed from its own button, by id, with its quantity filled in", async ({ page, scenario }) => {
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     const rows = page.getByTestId("delivery-row");
     await expect(rows).toHaveCount(2);
@@ -199,7 +199,7 @@ test.describe("risk and calendar", () => {
   test("Risk shows the dollar limits and the room left, and the fixed caps", async ({ page }) => {
     await page.goto("/risk");
     await expect(page.getByTestId("risk-arming").getByTestId("dollar-limits")).toContainText("US$15.00");
-    await expect(page.getByTestId("room")).toContainText("Positions held by the engines: 1; the limit is 2");
+    await expect(page.getByTestId("room")).toContainText("Positions held at the broker: 1; the limit is 2");
     await expect(page.getByTestId("room")).toContainText("US$10.50");
     await expect(page.getByTestId("room")).toContainText("US$10.50 against a limit of US$120.00, over 1 position at the broker");
     await expect(page.getByTestId("risk-caps")).toContainText("US$1.25 or less");

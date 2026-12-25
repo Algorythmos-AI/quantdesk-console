@@ -15,6 +15,7 @@ const control = (over: (c: ControlState) => void = () => undefined): Read<Contro
 };
 const snap = (engine: string, over: (r: SnapshotRow) => void = () => undefined): Read<{ rows: SnapshotRow[] }> => {
   const r = structuredClone((fx.snapshots[engine] as { snapshots: SnapshotRow[] }).snapshots[0]!);
+  r.account = { grossUsd: 10.5, brokerPositionCount: 1 }; // as the reads layer parses it
   over(r);
   return { ok: true, data: { rows: [r] } };
 };

@@ -307,7 +307,7 @@ test.describe("the lists the owner controls offer", () => {
 
   test("stay current while draws keep arriving with the same lists", async ({ page, scenario }) => {
     await page.clock.install();
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     await expect(row(page)).toBeEnabled();
     for (let i = 0; i < 5; i += 1) {
@@ -322,7 +322,7 @@ test.describe("the lists the owner controls offer", () => {
 
   test("when draws stop they are said to be late with their age, a listed delivery cannot be closed from its row, and a kill still works", async ({ page, scenario }) => {
     await page.clock.install();
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     await expect(row(page)).toBeEnabled();
     await page.route(/_rsc=/, () => undefined); // the redraw requests never answer
@@ -339,7 +339,7 @@ test.describe("the lists the owner controls offer", () => {
   });
 
   test("a close opened from a row is not sent once that delivery has left the list, and the dialog says so", async ({ page, scenario }) => {
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await row(page).click();
@@ -366,7 +366,7 @@ test.describe("the lists the owner controls offer", () => {
 
   test("a close opened from a row is not sent once the list has gone late", async ({ page, scenario }) => {
     await page.clock.install();
-    await scenario("options_trade");
+    await scenario("delivered");
     await page.goto("/live");
     await row(page).click();
     await expect(page.getByRole("button", { name: "Close it" })).toBeEnabled();

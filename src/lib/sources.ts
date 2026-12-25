@@ -3,8 +3,9 @@
  * source here, so "not reported" always says who has not sent what, and when that is expected.
  *
  * The phases are the plan's (revision 5, `quantdesk-infra/docs/handover/plan-rev5-clone-first.md`): P2 market data on the
- * host, P5 go-live (execution and the Options Clone deployed and armed by the owner), P7 Gap Hunter's own phase. The
- * owner updates these words by pull request when a phase moves.
+ * host, P7 Gap Hunter's own phase. What execution sends is described by what must be running for it to arrive, not by a
+ * phase: it arrives on whichever account the owner has set, so the words name no account and no go-live. The owner
+ * updates these words by pull request when a phase moves.
  */
 export interface Source {
   /** What is missing, as a noun phrase. */
@@ -19,7 +20,7 @@ export const SOURCES = {
   snapshot_options_clone: {
     what: "the Options Clone's desk snapshot",
     sender: "execution, every few seconds while it runs",
-    phase: "P5 go-live, when execution and the clone are deployed",
+    phase: "when execution is running and has sent its first snapshot",
   },
   snapshot_gap_hunter: {
     what: "Gap Hunter's desk snapshot",
@@ -29,7 +30,7 @@ export const SOURCES = {
   orders: {
     what: "order events",
     sender: "execution's journal",
-    phase: "P5 go-live, with the first intent the engine sends",
+    phase: "when the engine sends its first intent",
   },
   focus: {
     what: "the options edition (focus names and levels)",
@@ -39,32 +40,32 @@ export const SOURCES = {
   tca: {
     what: "execution-quality (TCA) reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
-    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); running execution alone does not bring it",
   },
   drift: {
     what: "drift reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
-    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); running execution alone does not bring it",
   },
   attribution: {
     what: "P&L attribution reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
-    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); running execution alone does not bring it",
   },
   replay: {
     what: "replay-parity reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
-    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); running execution alone does not bring it",
   },
   gates: {
     what: "evidence-gate reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",
-    phase: "when a sender is built (quantdesk-research or quantdesk-infra); go-live alone does not bring it",
+    phase: "when a sender is built (quantdesk-research or quantdesk-infra); running execution alone does not bring it",
   },
   trades: {
     what: "booked trades",
     sender: "execution's fills",
-    phase: "P5 go-live, after the first closed trade",
+    phase: "when the first trade has closed",
   },
   audit: {
     what: "control audit entries",
@@ -74,7 +75,7 @@ export const SOURCES = {
   execution: {
     what: "execution's heartbeat",
     sender: "execution",
-    phase: "P5 go-live (execution is not deployed before then)",
+    phase: "when execution is deployed and running",
   },
   "market-data": {
     what: "market-data's heartbeat",
@@ -82,9 +83,9 @@ export const SOURCES = {
     phase: "P2 market data (deployed at the end of P1)",
   },
   reconcile: {
-    what: "the broker reconcile check",
+    what: "execution's running check against the broker",
     sender: "execution's heartbeat",
-    phase: "P5 go-live; a dry run against the empty live account comes first",
+    phase: "when execution is running: its heartbeat carries this check",
   },
 } as const satisfies Record<string, Source>;
 
