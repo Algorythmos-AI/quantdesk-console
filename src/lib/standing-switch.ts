@@ -6,8 +6,8 @@ import { nyStamp } from "./ny";
 // the words the page says it in, and the two calls that give it and withdraw it.
 //
 // Nothing here guesses. A missing object, a word that is not one of the four states, an answer that disagrees with
-// itself or a read that failed is "not known", and not known is treated as off: nothing but the api's own explicit
-// `on` is ever drawn as on. This file imports nothing that only the server has, so the browser's part can use it.
+// itself or a read that failed is "not known". Not known is neither on nor off: nothing but the api's own explicit
+// `on` is ever drawn as on, and nothing but its word that no yes stands is ever said to be off. This file imports nothing that only the server has, so the browser's part can use it.
 
 export const GRANT = "standing_grant";
 export const REVOKE = "standing_revoke";
@@ -236,7 +236,12 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
  */
 export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
   if (v.state === "not_known") {
-    return { word: "Not known", tone: "warn", unknown: true, sentence: `Not known: ${NOT_KNOWN_WORDS[v.why ?? "not_said"]}. Treated as off.` };
+    // The api refuses nothing for a missing report: with a yes in force the desk may arm itself all the same.
+    const sentence =
+      v.why === "no_report" && v.granted === true
+        ? "Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here."
+        : `Not known: ${NOT_KNOWN_WORDS[v.why ?? "not_said"]}. Do not count on it being off.`;
+    return { word: "Not known", tone: "warn", unknown: true, sentence };
   }
   const aged = (word: string, tone: SwitchTone, unknown = false): Pick<SwitchHead, "word" | "tone" | "unknown"> =>
     age === "current" ? { word, tone, unknown } : age === "late" ? { word: `${word}, but late`, tone: tone === "bad" ? "bad" : "warn", unknown } : { word: `${word}, age unknown`, tone: tone === "bad" ? "bad" : "warn", unknown: true };
@@ -246,7 +251,7 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
   }
   if (v.state === "suspended") {
     const since = bothTimes(v.since) ?? NO_TIME;
-    return { ...aged("Suspended", "bad"), sentence: `Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays off until the cause is fixed and you switch it on again.` };
+    return { ...aged("Suspended", "bad"), sentence: `Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays suspended until the cause is fixed and you switch it on again.` };
   }
   const sentence = "Automatic arming is on.";
   if (age !== "current") return { ...aged("On", "warn"), sentence };

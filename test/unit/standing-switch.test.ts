@@ -161,9 +161,9 @@ describe("the state in plain words", () => {
     expect(head(viewOf("on")).sentence).toBe("Automatic arming is on.");
     expect(head(viewOf("off", {}, { granted: false })).sentence).toBe("Automatic arming is off.");
     expect(head(viewOf("suspended", { reason_code: "RECONCILE_MISMATCH", since: SINCE })).sentence).toBe(
-      "Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because the broker and the order service's records did not agree. It stays off until the cause is fixed and you switch it on again.",
+      "Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because the broker and the order service's records did not agree. It stays suspended until the cause is fixed and you switch it on again.",
     );
-    expect(head(viewOf("not_known")).sentence).toBe("Not known: the order service has not reported. Treated as off.");
+    expect(head(viewOf("not_known")).sentence).toBe("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
   });
 
   it("says why it is off and since when, when the api says what ended it, and that it stays off", () => {
@@ -215,13 +215,13 @@ describe("the state in plain words", () => {
     expect(head(viewOf("off", { ended_by }, { granted: false }), "late")).toMatchObject({ word: "Off, but late", tone: "warn" });
   });
 
-  it("says each other not-known path as not known and treated as off, with its own cause", () => {
-    expect(head(standingView({})).sentence).toBe("Not known: the api's answer does not say. Treated as off.");
-    expect(head(viewOf("on", {}, { granted: false })).sentence).toBe("Not known: the api's answer disagrees with itself. Treated as off.");
-    expect(head(READ_FAILED).sentence).toBe("Not known: the state could not be read. Treated as off.");
+  it("says each other not-known path as not known, with its own cause, and never as off", () => {
+    expect(head(standingView({})).sentence).toBe("Not known: the api's answer does not say. Do not count on it being off.");
+    expect(head(viewOf("on", {}, { granted: false })).sentence).toBe("Not known: the api's answer disagrees with itself. Do not count on it being off.");
+    expect(head(READ_FAILED).sentence).toBe("Not known: the state could not be read. Do not count on it being off.");
     for (const v of [standingView({}), viewOf("not_known"), viewOf("armed"), viewOf("on", {}, { granted: false }), READ_FAILED]) {
       expect(head(v)).toMatchObject({ word: "Not known", tone: "warn", unknown: true });
-      expect(head(v).sentence).toMatch(/^Not known: .* Treated as off\.$/);
+      expect(head(v).sentence).toMatch(/^Not known: .* (Do not count on it being off|The desk may still arm itself\. To be sure it does not, switch it off here)\.$/);
     }
   });
 
@@ -256,7 +256,7 @@ describe("the state in plain words", () => {
   });
 
   it("says a suspension with no time or no reason without guessing either", () => {
-    expect(head(viewOf("suspended")).sentence).toBe("Suspended since a time that was not reported because no reason was reported. It stays off until the cause is fixed and you switch it on again.");
+    expect(head(viewOf("suspended")).sentence).toBe("Suspended since a time that was not reported because no reason was reported. It stays suspended until the cause is fixed and you switch it on again.");
     expect(head(viewOf("suspended", { since: "yesterday", reason_code: "KILL" })).sentence).toContain("since a time that was not reported because a kill was set.");
   });
 
@@ -557,5 +557,30 @@ describe("an answer that disagrees with itself", () => {
     expect(standingView({ auto: autoAnswer({ granted: true }, { state: "off" }) })).toMatchObject({ state: "not_known", why: "disagrees" });
     // Off with no yes, or with nothing said of one, stays off.
     for (const granted of [false, null]) expect(standingView({ auto: autoAnswer({ granted }, { state: "off" }) }).state).toBe("off");
+  });
+});
+
+describe("no words of the state say or imply off, unless the api says that no yes stands", () => {
+  const AGES = ["current", "late", "unknown"] as const;
+  const told = (v: ReturnType<typeof standingView>) => AGES.map((a) => switchHead(v, a)).map((h) => `${h.word}. ${h.sentence}`);
+  it("every state, every flag beside it, every age, and every answer that cannot be read", () => {
+    let seen = 0;
+    for (const state of ["on", "off", "suspended", "not_known", "ON", null])
+      for (const granted of [true, false, null, undefined])
+        for (const reason_code of [null, "LATCH", "not a code"]) {
+          const v = standingView({ auto: autoAnswer({ granted }, { state, reason_code }) });
+          for (const words of told(v)) {
+            seen += 1;
+            if (state === "off" && granted !== true) expect(words).toMatch(/^Off/);
+            else expect(words.replace("Do not count on it being off.", "").replace("To be sure it does not, switch it off here.", ""), words).not.toMatch(/\boff\b/i);
+          }
+        }
+    expect(seen).toBe(6 * 4 * 3 * 3);
+    for (const v of [standingView({}), standingView(null), READ_FAILED]) for (const words of told(v)) expect(words).toMatch(/Do not count on it being off\.$/);
+  });
+  it("a missing report beside a yes in force says that the desk may still arm itself, and only then that the yes stands", () => {
+    const of = (granted: unknown) => switchHead(standingView({ auto: autoAnswer({ granted }, { state: "not_known" }) }), "current").sentence;
+    expect(of(true)).toBe("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
+    for (const granted of [false, null]) expect(of(granted)).toBe("Not known: the order service has not reported. Do not count on it being off.");
   });
 });

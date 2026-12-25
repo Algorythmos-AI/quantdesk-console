@@ -39,10 +39,10 @@ describe("the state card", () => {
   it("says each state in words, with an icon and a word beside any colour", () => {
     expect(state(read("on"))).toContain("Automatic arming is on.");
     expect(state(EVERY[1]![1])).toContain("Automatic arming is off.");
-    expect(state(EVERY[2]![1])).toContain("Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because the broker refused a sell three times. It stays off until the cause is fixed and you switch it on again.");
-    expect(state(read("not_known"))).toContain("Not known: the order service has not reported. Treated as off.");
-    expect(state(NO_AUTO)).toContain("Not known: the api&#x27;s answer does not say. Treated as off.");
-    expect(state(FAILED)).toContain("Not known: the state could not be read. Treated as off.");
+    expect(state(EVERY[2]![1])).toContain("Suspended since Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York) because the broker refused a sell three times. It stays suspended until the cause is fixed and you switch it on again.");
+    expect(state(read("not_known"))).toContain("Not known: your yes stands, but the order service has not reported. The desk may still arm itself. To be sure it does not, switch it off here.");
+    expect(state(NO_AUTO)).toContain("Not known: the api&#x27;s answer does not say. Do not count on it being off.");
+    expect(state(FAILED)).toContain("Not known: the state could not be read. Do not count on it being off.");
     expect(state(FAILED)).toContain("The api could not be reached.");
     for (const [name, r] of EVERY) {
       const b = badge(state(r));

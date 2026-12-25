@@ -49,9 +49,9 @@ test.describe("the state, in plain words", () => {
   const CASES: [string, (() => Record<string, unknown>) | null, RegExp][] = [
     ["on", AUTO.on, /Automatic arming is on\./],
     ["off", AUTO.off, /Automatic arming is off\./],
-    ["suspended", AUTO.suspended, /Suspended since .+ Sydney \(.+ New York\) because the broker and the order service's records did not agree\. It stays off until the cause is fixed and you switch it on again\./],
-    ["not_known", AUTO.not_known, /Not known: the order service has not reported\. Treated as off\./],
-    ["an answer with no auto", null, /Not known: the api's answer does not say\. Treated as off\./],
+    ["suspended", AUTO.suspended, /Suspended since .+ Sydney \(.+ New York\) because the broker and the order service's records did not agree\. It stays suspended until the cause is fixed and you switch it on again\./],
+    ["not_known", AUTO.not_known, /Not known: your yes stands, but the order service has not reported\. The desk may still arm itself\. To be sure it does not, switch it off here\./],
+    ["an answer with no auto", null, /Not known: the api's answer does not say\. Do not count on it being off\./],
   ];
   for (const [name, auto, words] of CASES) {
     test(`${name}: said in words, with the withdrawal in reach`, async ({ page }) => {
@@ -73,7 +73,7 @@ test.describe("the state, in plain words", () => {
     await setAuto(AUTO.on());
     await scenario("down");
     await page.goto("/switch");
-    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Do not count on it being off.");
     await expect(stateCard(page)).not.toContainText("Automatic arming is on.");
     await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not known");
     await expect(page.getByTestId("withdraw-open")).toBeEnabled();
@@ -178,7 +178,7 @@ test.describe("withdrawing", () => {
 
     await scenario("down");
     await page.reload();
-    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Do not count on it being off.");
     await page.getByTestId("withdraw-open").click();
     const dlg = page.getByRole("dialog");
     // A page opened while nothing can be read knows no account: none is asked for, none is sent, and it is taken.
@@ -190,7 +190,7 @@ test.describe("withdrawing", () => {
     expect(sent.map((l) => JSON.parse(l.body))).toEqual([{ account_ref: "live-main" }, {}]);
     for (const l of sent) expect(l.headers["x-qd-step-up"]).toBeUndefined();
     // The api's answer was "accepted", and the state still could not be read: it stays not known.
-    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Do not count on it being off.");
     await expect(stateCard(page)).not.toContainText("Automatic arming is off.");
   });
 
@@ -200,7 +200,7 @@ test.describe("withdrawing", () => {
     await expect(stateCard(page)).toContainText("Automatic arming is on.");
     await scenario("down");
     // The page's own timed draw brings the failed read.
-    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.", { timeout: 25_000 });
+    await expect(stateCard(page)).toContainText("Not known: the state could not be read. Do not count on it being off.", { timeout: 25_000 });
     await page.getByTestId("withdraw-open").click();
     await expect(page.getByRole("dialog")).toContainText("on live-main");
     await page.getByRole("dialog").getByRole("button", { name: "Withdraw it", exact: true }).click();

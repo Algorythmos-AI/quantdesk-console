@@ -662,6 +662,7 @@ describe("a stop of the owner's beside automatic arming", () => {
     for (const s of both("not_known", [disarm()])) {
       expect(s).not.toMatch(/no trade|still off/);
       expect(s).toMatch(/could not read whether automatic arming is on/);
+      expect(s).toMatch(/do not count on it being off/);
     }
   });
   it("automatic arming off: a stop that is lifted, or was, does not bring it back, and what does is said", () => {

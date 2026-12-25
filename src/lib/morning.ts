@@ -262,7 +262,7 @@ const AUTO_NOTE: Record<AutoArming, string> = {
   on: " Automatic arming is on, so the desk may arm itself.",
   off: " Automatic arming is off: it takes a new yes on the Switch page.",
   suspended: " Automatic arming is suspended: the Switch page says why.",
-  not_known: " This page could not read whether automatic arming is on.",
+  not_known: " This page could not read whether automatic arming is on: do not count on it being off.",
 };
 
 /** Whether it armed: no record is no; a record is a yes only once execution took it up, and otherwise says as much as that does. */
