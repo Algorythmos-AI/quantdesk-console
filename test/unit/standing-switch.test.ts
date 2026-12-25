@@ -691,7 +691,7 @@ describe("no words of the state say or imply off, unless the api says that no ye
 });
 
 describe("a yes given for other limits than the server holds now", () => {
-  const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, figures_match: false }, { state }) });
+  const differs = (state: string) => standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", figures_match: false }, { state, reported_at: "2026-12-01T14:59:30Z" }) });
   it("says that it does not count, and neither on nor off on the badge, at any age and with the report missing too", () => {
     expect(LIMITS_DIFFER_WORDS).toBe("Your yes was given for other limits than the server holds now, so it does not count as it stands. If a fault stopped the desk, its cause must be fixed first. Then give it again. Until then do not count on it being off.");
     for (const state of ["on", "not_known"])
@@ -709,7 +709,7 @@ describe("a yes given for other limits than the server holds now", () => {
 });
 
 describe("one reading of the state for both pages", () => {
-  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, ...over }, { state }) }), age);
+  const of = (state: unknown, over: Record<string, unknown> = {}, age: "current" | "late" | "unknown" = "current") => armingOf(standingView({ kill: KILLS_READ, auto: autoAnswer({ granted: true, granted_at: "2026-11-30T03:00:00Z", ...over }, { state, reported_at: "2026-12-01T14:59:30Z" }) }), age);
   it("names what each answer comes to", () => {
     expect(of("on")).toBe("on");
     expect(of("on", { figures_match: false })).toBe("limits_differ");
