@@ -83,7 +83,7 @@ export const SOURCES = {
     phase: "P2 market data (deployed at the end of P1)",
   },
   reconcile: {
-    what: "the broker reconcile check",
+    what: "execution's running check against the broker",
     sender: "execution's heartbeat",
     phase: "when execution is running: its heartbeat carries this check",
   },
