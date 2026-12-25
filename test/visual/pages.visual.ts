@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, PAGES, test } from "../e2e/fixtures";
+import { autoAnswer } from "../mock-api/auto";
 import { VISUAL_AT } from "../../playwright.visual.config";
 
 // Every page as the owner sees it, on a phone and on a desktop, compared pixel for pixel with a picture made in CI.
@@ -94,6 +95,41 @@ test.describe("the environment", () => {
       await expect(dlg).toHaveScreenshot(`arm-dialog-${name.replace("_", "-")}.png`);
     });
   }
+});
+
+// The switch on the PAPER account: automatic arming suspended over a yes in force, and what the owner agrees to before
+// he types the code. The figures are invented, and every time is counted from the frozen instant.
+test.describe("the switch on the PAPER account", () => {
+  const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
+  const at = (agoS: number) => new Date(AT - agoS * 1000).toISOString();
+  const FIGURES = { budgets: [{ engine: "options_clone", usd: 70 }], per_trade_max_loss_usd: 5, per_day_max_loss_usd: 15, per_week_max_loss_usd: 40, max_positions: 2, max_gross_usd: 90 };
+
+  test("suspended", async ({ page, scenario, request }) => {
+    await scenario("env_paper");
+    const given = { granted: true, granted_at: at(86_400), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: at(3600) };
+    await request.post(`${API}/__auto`, { data: { auto: autoAnswer(given, { state: "suspended", reason_code: "RECONCILE_MISMATCH", since: at(3600), reported_at: at(20) }) } });
+    await open(page, "/switch");
+    await expect(page.getByTestId("switch-sentence")).toContainText("Suspended since");
+    await shot(page, "switch-suspended");
+  });
+
+  test("the review before a yes is given", async ({ page, scenario, request }) => {
+    await scenario("env_paper");
+    await request.post(`${API}/__auto`, { data: { auto: autoAnswer({}, { reported_at: at(20) }) } });
+    await open(page, "/switch");
+    await page.getByTestId("give-open").click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Account").selectOption("paper-main");
+    await dlg.getByLabel("Budget, options clone (US$)").fill("70");
+    await dlg.getByLabel("Most it may lose on one trade (US$)").fill("5");
+    await dlg.getByLabel("Most it may lose in a day (US$)").fill("15");
+    await dlg.getByLabel("Most it may lose in a week (US$)").fill("40");
+    await dlg.getByLabel("Most positions at once").fill("2");
+    await dlg.getByLabel("Most gross exposure (US$)").fill("90");
+    await dlg.getByRole("button", { name: "Review", exact: true }).click();
+    await expect(dlg.getByTestId("give-review")).toBeVisible();
+    await expect(dlg).toHaveScreenshot("switch-review-dialog.png");
+  });
 });
 
 test.describe("dark", () => {
