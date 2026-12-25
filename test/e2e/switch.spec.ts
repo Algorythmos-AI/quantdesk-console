@@ -442,7 +442,7 @@ test.describe("the desk that is armed now, beside automatic arming, on this page
 test("left open with no new answer, both pages say it as of when it was last read, in their sentences too", async ({ page }) => {
   await setAuto(AUTO.off());
   await page.clock.install();
-  for (const [path, id, sentence] of [["/switch", "switch-state", "switch-sentence"], ["/morning", "morning-auto", "verdict-sentence"]] as const) {
+  for (const [path, id, sentence, late] of [["/switch", "switch-state", "switch-sentence", /^When last read: [a-z]/], ["/morning", "morning-auto", "verdict-sentence", /^When last read, also: it did not arm\. This may no longer hold\.$/]] as const) {
     await page.goto(path);
     await expect(page.getByTestId(id)).toContainText("Off");
     await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toHaveCount(0);
@@ -452,7 +452,7 @@ test("left open with no new answer, both pages say it as of when it was last rea
     await page.route(/_rsc=/, () => undefined);
     await page.clock.runFor(35_000);
     await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
-    await expect(page.getByTestId(sentence)).toHaveText(/^When last read: [a-z]/);
+    await expect(page.getByTestId(sentence)).toHaveText(late);
     await expect(page.getByTestId("armed-now")).toHaveAttribute("data-armed", "not_known");
     if (path === "/switch") await expect(page.getByTestId("switch-late")).toContainText("Do not count on it being off.");
     await page.unroute(/_rsc=/);
