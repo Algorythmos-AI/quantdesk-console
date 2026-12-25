@@ -423,7 +423,7 @@ const refusalWords = (codes: readonly string[]): string => codes.map((c) => { co
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
 /** A withdrawal ends later nights only. The answer to it does not say whether the desk is armed, so this holds either way. */
-const LATER_NIGHTS = "It ends later nights only: if the desk is armed now, tonight still trades until that arming ends. Stop, or Disarm on the Live page, ends tonight. ";
+const LATER_NIGHTS = "It ends later nights only: if the desk is armed now, it can still trade tonight, until that arming ends. Stop, or Disarm on the Live page, ends tonight. ";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
 
 /**

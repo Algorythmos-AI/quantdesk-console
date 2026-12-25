@@ -205,7 +205,7 @@ describe("the verdict: the first rule that applies decides", () => {
       const v = morningView(night({ armRecordInControl: { fact: "no", day: "2027-02-09" }, stops: { read: "yes", events: [stop] } }));
       expect(v.verdict).toMatchObject({ kind: "owner_off", word: "Off by you" });
       expect(v.verdict.sentence).toMatch(/not a fault/);
-      expect(v.verdict.sentence).toMatch(/Your stop is still on/);
+      expect(v.verdict.sentence).toMatch(/^Your stop is not a fault\. It is still on/);
       expect(morningView(night({ stops: { read: "yes", events: [{ ...stop, standing: false } as Stop] } })).verdict).toMatchObject({ kind: "own_stop", sentence: expect.stringMatching(/, and that stop is no longer on\./) });
       expect(v.needsYou).toEqual([]);
     });
@@ -854,8 +854,8 @@ describe("a stop of the owner's hides nothing else", () => {
 describe("a page left open", () => {
   it("its sentence is said as of when it was read, and that it may no longer hold", () => {
     const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] } })).verdict;
-    expect(v.sentence).toMatch(/^This is your own stop/);
-    expect(lateSentence(v)).toMatch(/^When last read: this is your own stop, not a fault\. .*This may no longer hold\.$/);
+    expect(v.sentence).toMatch(/^Your stop is not a fault\. It is still on/);
+    expect(lateSentence(v)).toMatch(/^When last read: your stop is not a fault\. .*This may no longer hold\.$/);
     expect(lateSentence(morningView(night()).verdict)).toMatch(/^When last read: it armed and /);
     // Several faults: the sentence of the verdict goes on from its headline.
     expect(lateSentence(morningView(night({ latches: ["DAY"], pageKnownLost: "yes" })).verdict)).toMatch(/^When last read, also: an alert to you is known to be lost\. This may no longer hold\.$/);

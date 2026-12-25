@@ -1,6 +1,6 @@
 import { nyDate, nyStamp } from "./ny";
 import { label, type Tone } from "./safety";
-import { LIMITS_DIFFER_WORDS, type Arming, type ArmingSaid } from "./standing-switch";
+import { bothTimes, LIMITS_DIFFER_WORDS, type Arming, type ArmingSaid } from "./standing-switch";
 import type { Calendar } from "./types";
 
 // The morning page: one verdict on the night that has just ended, for a reader who was away from the desk.
@@ -128,6 +128,27 @@ export interface UnplacedStop {
   day: string;
 }
 
+/**
+ * A stop made on the session's own New York day before the open, that a new yes replaced: it is no stop of the session,
+ * and no other night tells of it.
+ */
+export interface EarlierStop {
+  what: "disarm" | "kill";
+  /** Null: by a name this page does not know. */
+  by: "owner" | "system" | null;
+  engine: string | null;
+  at: string;
+  /** Whether the session armed after that yes. */
+  armed: boolean;
+}
+
+/** What a stop of the audit list was, and whose. */
+function stopWords(s: Pick<UnplacedStop, "what" | "by" | "engine">): string {
+  if (s.what === "disarm") return s.by === "owner" ? "You switched trading off" : s.by === "system" ? "The desk switched trading off by itself" : "Trading was switched off";
+  const kill = s.engine === null ? "a kill switch" : `the kill switch of ${label(s.engine)}`;
+  return s.by === "owner" ? `You set ${kill}` : `${kill.charAt(0).toUpperCase()}${kill.slice(1)} was set`;
+}
+
 /** The end-of-day check of the books against the broker, as recorded for one session. */
 export type Books = { state: "not_visible" } | { state: "not_known" } | { state: "read"; day: string; result: string; mismatches: number | null; orphans: number | null };
 
@@ -144,7 +165,7 @@ export interface MorningInput {
   /** Why it did not arm, in plain words; null while that is not served. */
   whyNotArmed: string | null;
   /** The stops and kills that count for this night, and whether they could be read whole. */
-  stops: { read: Fact; events: Stop[]; unplaced?: UnplacedStop[] };
+  stops: { read: Fact; events: Stop[]; unplaced?: UnplacedStop[]; earlier?: EarlierStop[] };
   /** Every latch code a snapshot row lists. Any one is red. */
   latches: string[];
   /** The session's closed trades: a count, never a result. */
@@ -473,20 +494,16 @@ export function morningView(input: MorningInput): MorningView {
   const after = over === "" ? "" : ` ${over}`;
   const ownNow = over !== "" ? over : `${ownWords}${mayBeOver ? "" : killed ? ", and it is still on" : ", and it is still off"}.${autoNote}`;
   const stopNow = mayBeOver
-    ? "Your stop is on record."
+    ? "It is on record."
     : inForce.some((s) => s.engine === null)
-      ? "Your stop is still on: the desk opens no trade until you lift it."
-      : `Your stop is still on: ${list(names(inForce))} ${names(inForce).length === 1 ? "opens" : "open"} no trade until you lift it. An engine's switch stops that engine only.`;
+      ? "It is still on: the desk opens no trade until you lift it."
+      : `It is still on: ${list(names(inForce))} ${names(inForce).length === 1 ? "opens" : "open"} no trade until you lift it. An engine's switch stops that engine only.`;
   const ownStop = `${stopNow}${autoNote}`;
   // On a closed day: the last session, and what is known and not known of it, whichever verdict that day has.
   const unseen = unseenOf(facts);
   // Each "no" of the night that is no fault in itself. Nothing below may leave one out: a stop of the owner's, a closed
   // day or something that could not be read is told beside it, never in its place.
-  const strays = (input.stops.unplaced ?? []).map((s) => {
-    const kill = s.engine === null ? "a kill switch" : `the kill switch of ${label(s.engine)}`;
-    const what = s.what === "disarm" ? (s.by === "owner" ? "You switched trading off" : s.by === "system" ? "The desk switched trading off by itself" : "Trading was switched off") : s.by === "owner" ? `You set ${kill}` : `${kill.charAt(0).toUpperCase()}${kill.slice(1)} was set`;
-    return ` ${what} on ${nyStamp(s.day)}. It lasted into this session, and this page cannot say which night it belongs to.`;
-  });
+  const strays = (input.stops.unplaced ?? []).map((s) => ` ${stopWords(s)} on ${nyStamp(s.day)}. It lasted into this session, and this page cannot say which night it belongs to.`);
   const stray = [...new Set(strays)].join("");
   const didNotFinish = bot === "no" ? "The bot did not run to its finish" : null;
   const stillWorking = closed.fact === "no" && closed.why === "orders" ? "Orders are still working after the close" : null;
@@ -518,7 +535,7 @@ export function morningView(input: MorningInput): MorningView {
     verdict = { kind: "amber", word: "Check", headline: first!, sentence: `No position is open and the books match the broker.${rest.length > 0 ? ` Also: ${rest.map(lowerFirst).join("; ")}.` : ""}${ownStops.length > 0 ? ` ${ownNow}` : ""}` };
     needsYou = [...askArm, ...askBot];
   } else if (inForce.length > 0) {
-    verdict = { kind: "owner_off", word: mayBeOver ? "Stopped by you" : "Off by you", headline: ownWords, sentence: `This is your own stop, not a fault. ${ownStop}${lastOne === "" ? (armed === "no" ? " The session did not arm." : "") : ` The market was closed. ${lastOne}`}` };
+    verdict = { kind: "owner_off", word: mayBeOver ? "Stopped by you" : "Off by you", headline: ownWords, sentence: `Your stop is not a fault. ${ownStop}${lastOne === "" ? (armed === "no" ? " The session did not arm." : "") : ` The market was closed. ${lastOne}`}` };
     needsYou = askBot;
   } else if (night.kind === "closed") {
     verdict = { kind: "closed", word: "Closed", headline: "No session: the market was closed", sentence: `${lastOne}${after}` };
@@ -532,6 +549,8 @@ export function morningView(input: MorningInput): MorningView {
     verdict = { ...as, word: "Worked", sentence: `It armed and ${closedTrades === 0 ? "took no trade" : `closed ${plural(closedTrades, "trade", "trades")}`}. Nothing is open and the books match the broker.${after}` };
     needsYou = [];
   }
+  // Said beside any verdict, and it changes neither its word nor its colour: a new yes was given after it.
+  verdict.sentence += (input.stops.earlier ?? []).map((s) => ` ${stopWords(s)} on ${bothTimes(s.at) ?? "a time this page could not read"}. A new yes was given after it, before the ${s.armed ? "session armed" : "open"}.`).join("");
   // A fault's own steps come first; an order left working and a failed one-contract test are said under any verdict.
   needsYou = [...needsYou, ...extras.filter((x) => !needsYou.includes(x))];
 

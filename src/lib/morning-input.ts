@@ -2,7 +2,7 @@ import type { ApiResult } from "./api";
 import { KNOWN_ENGINES } from "./engines";
 import { freshnessOf } from "./freshness";
 import { checkReading } from "./health";
-import { reportedNight, sessionOf, type CalendarDay, type Fact, type MorningInput, type Night, type Stop, type UnplacedStop } from "./morning";
+import { reportedNight, sessionOf, type CalendarDay, type EarlierStop, type Fact, type MorningInput, type Night, type Stop, type UnplacedStop } from "./morning";
 import { nyDate, nyDayBefore, nyInstant } from "./ny";
 import { readAudit, readCalendar, readCalendarAhead, readControlState, readHealth, readSnapshot, readTrades } from "./reads";
 import { autoOf } from "./morning-auto";
@@ -135,9 +135,12 @@ const endedAt = (rows: readonly AuditRow[], x: AuditRow, ends: (y: AuditRow) => 
  * the desk's own also when it came after the close. The audit row's reason is not among the fields read here.
  *
  * An automatic arming comes after the open, so a stop of the evening before is still in force then. One from before
- * the open that a newer yes had replaced by the time of the night's arming belongs to the night before (`replaced`).
- * One of a day before that was ended inside the session with no such yes cannot be placed: the stops are then not
- * known, and it is told of with its day (`unplaced`). Every stop that is older than the session carries its day.
+ * the open that a newer yes had replaced when the session armed by itself is no stop of the session (`replaced`): the
+ * night before tells of it, or this one when it was made on the session's own New York day (`earlier`). An arming by
+ * hand is another matter: whatever was on after the open until then stopped the session, a yes in between or not.
+ * One of a day before that was ended so cannot be placed: the stops are then not known, and it is told of with its day
+ * (`unplaced`). Every stop that is older than the session carries its day. A fault of the desk's lasts until
+ * something arms it, whatever yes was given.
  */
 function stopsOf(r: MorningReads, night: Night, window: { open: number; close: number } | null): MorningInput["stops"] {
   const events: Stop[] = [];
@@ -151,23 +154,24 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
   const dated = (t: number): string | null => (dayStart !== null && t < dayStart ? nyDate(t) : null);
   const sinceOf = (t: number | null): { since?: string } => (t === null || dated(t) === null ? {} : { since: dated(t)! });
   const unplaced: UnplacedStop[] = [];
-  const replaced = (x: Pick<AuditRow, "ts" | "seq" | "account_ref">): boolean => {
+  const earlier: EarlierStop[] = [];
+  /** What replaced a stop from before the open: the automatic arming, or a yes on a day that nothing armed; else null. */
+  const replaced = (x: Pick<AuditRow, "ts" | "seq" | "account_ref">): "armed" | "yes" | null => {
     const t = ms(x.ts);
-    if (t === null || window === null || dayStart === null || t >= window.open) return false;
+    if (t === null || window === null || dayStart === null || t >= window.open) return null;
     const later = rows.filter((y) => y.seq > x.seq && (x.account_ref === null || y.account_ref === x.account_ref));
     const armings = later.filter((y) => y.action === "arm" && ms(y.ts) !== null && ms(y.ts)! >= dayStart && ms(y.ts)! <= window.close);
-    // A disarm or a kill ends every yes, so an automatic arming after it says by itself that a newer one was given.
-    if (armings.some((y) => y.actor === AUTO)) return true;
     const first = armings.at(-1);
-    return later.some((y) => y.action === "standing_grant" && (first ? y.seq < first.seq : ms(y.ts) !== null && ms(y.ts)! <= window.open));
+    // The api arms by itself only under a yes and with no kill on, and a disarm or a kill ends every yes: that arming
+    // says by itself that a newer yes was given and that the stop was over.
+    if (first) return first.actor === AUTO ? "armed" : null;
+    return later.some((y) => y.action === "standing_grant" && ms(y.ts) !== null && ms(y.ts)! <= window.open) ? "yes" : null;
   };
 
   if (!r.control.ok || controlFreshness(r.control.data.as_of, new Date(r.atMs)).state !== "fresh") known = false;
   if (r.control.ok) {
     for (const arm of r.control.data.arms) {
       if (!arm.disarm) continue;
-      const row = rows.find((x) => x.action === "disarm" && x.account_ref === arm.account_ref);
-      if (row && replaced(row)) continue;
       if (arm.disarm.reason_code !== "OWNER") {
         const t = ms(arm.disarm.ts);
         events.push({ what: "disarm", by: "system", code: arm.disarm.reason_code, since: t === null ? "not_known" : dated(t) });
@@ -175,6 +179,7 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       }
       const own = rows.filter((x) => x.account_ref === arm.account_ref && (x.action === "arm" || x.action === "disarm"));
       const newest = own[0];
+      if (newest?.action === "disarm" && replaced(newest)) continue;
       if (newest && newest.action === "disarm" && newest.actor === OWNER && armedBefore(rows, newest)) events.push({ what: "disarm", by: "owner", openingRow: false, standing: true, ...sinceOf(ms(newest.ts)) });
       else known = false;
     }
@@ -214,6 +219,13 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
     /** Whether a stop of a day before was ended inside the session, by nothing that says which night it belongs to. */
     const stray = (t: number, ended: number | null) => dated(t) !== null && ended !== null && ended > window.open && ended <= window.close;
     const by = (x: AuditRow): UnplacedStop["by"] => (x.actor === OWNER ? "owner" : x.actor === DESK ? "system" : null);
+    /** A stop a yes replaced: told by the night whose own New York day holds it. */
+    const tellEarlier = (x: AuditRow, t: number, how: "armed" | "yes") => {
+      if (dated(t) !== null || matched.has(x.seq)) return;
+      // A disarm of his with no arming before it may be the row a journal opens with: nobody's decision, so not told.
+      if (x.action === "disarm" && x.actor === OWNER && !armedBefore(rows, x)) return;
+      earlier.push({ what: x.action === "kill" ? "kill" : "disarm", by: by(x), engine: x.engine, at: x.ts, armed: how === "armed" });
+    };
     for (const x of [...rows].reverse()) {
       const t = ms(x.ts);
       if (t === null || t > until) continue;
@@ -221,7 +233,12 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
         const ended = endedAt(rows, x, armsAgain(x));
         // One that ended by the open did not touch the session.
         if (ended !== null && ended <= window.open) continue;
-        if (replaced(x)) continue;
+        const over = replaced(x);
+        // A yes alone does not end a fault of the desk's: where nothing armed, it was still off for the whole session.
+        if (over === "armed" || (over === "yes" && x.actor !== DESK)) {
+          tellEarlier(x, t, over);
+          continue;
+        }
         // The control state holds only the account's newest disarm, read above. An older one that no arming has ended
         // is under it, and only this list tells of it: the owner's disarm on top of the desk's own does not undo it.
         if (ended === null && !rows.some((y) => y.seq > x.seq && y.action === "disarm" && y.account_ref === x.account_ref)) continue;
@@ -240,7 +257,12 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
         }
       } else if (x.action === "kill" && t <= window.close) {
         const ended = endedAt(rows, x, (y) => y.action === "kill_clear" && sameSwitch(x, y));
-        if (ended === null || ended <= window.open || replaced(x)) continue;
+        if (ended === null || ended <= window.open) continue;
+        const over = replaced(x);
+        if (over !== null) {
+          tellEarlier(x, t, over);
+          continue;
+        }
         if (stray(t, ended)) {
           known = false;
           unplaced.push({ what: "kill", by: by(x), engine: x.engine, day: dated(t)! });
@@ -253,7 +275,7 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       }
     }
   }
-  return { read: known ? "yes" : "not_known", events: distinct(events), ...(unplaced.length > 0 ? { unplaced } : {}) };
+  return { read: known ? "yes" : "not_known", events: distinct(events), ...(unplaced.length > 0 ? { unplaced } : {}), ...(earlier.length > 0 ? { earlier } : {}) };
 }
 
 /** Every code the snapshot rows list in one place, once, in the order met. */

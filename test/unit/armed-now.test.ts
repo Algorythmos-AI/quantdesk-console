@@ -25,12 +25,22 @@ describe("whether the desk is armed now, from the control state", () => {
     expect(w.words).toContain(`The desk is armed now, until ${UNTIL}.`);
     expect(w.words).toMatch(/Stop, or Disarm on the Live page, ends it\./);
   });
-  it("a kill in force does not hide it, and it is then not said that the desk still trades", () => {
-    expect(words(control([arm()])).words).toContain("still trades until then");
+  it("a kill in force does not hide it, and it is then not said that the desk can still trade", () => {
+    expect(words(control([arm()])).words).toContain("It can still trade until then, whatever automatic arming says.");
     const killed = words(control([arm()], { kill: { root: { state: 1, unreadable: false }, engines: {} } }));
     expect(killed.state).toBe("armed");
     expect(killed.words).toContain(`The desk is armed now, until ${UNTIL}.`);
-    expect(killed.words).not.toMatch(/trades/);
+    expect(killed.words).not.toMatch(/trades?\b/);
+  });
+  it("a kill of one engine names it and says that the others can still trade; when every engine is stopped, none can", () => {
+    const off = { state: null, unreadable: false, source: null };
+    const on = { state: 1, unreadable: false, source: "engine" };
+    const engines = (gap_hunter: object, options_clone: object) => words(control([arm()], { kill: { root: { state: null, unreadable: false }, engines: { gap_hunter, options_clone } } } as Partial<ControlState>)).words;
+    expect(engines(on, off)).toContain("The kill switch of Gap Hunter is on: the others can still trade until then, whatever automatic arming says.");
+    expect(engines({ ...off, unreadable: true }, off)).toContain("The kill switch of Gap Hunter could not be read, which counts as on: the others can still trade until then");
+    expect(engines(on, on)).toContain("That arming stands until then");
+    expect(engines(on, on)).not.toMatch(/trades?\b/);
+    expect(engines(off, off)).toContain("It can still trade until then");
   });
   it("several accounts are each named with their own end", () => {
     const two = words(control([arm(), arm({ account_ref: "paper-two", record: { ...rec, account_ref: "paper-two", expires_at: "2027-02-10T20:00:00Z" } }), arm({ account_ref: "paper-three", armed: false, record: null })]));
@@ -57,7 +67,7 @@ describe("whether the desk is armed now, from the control state", () => {
     for (const [c, since] of cases) {
       const w = words(c, since);
       expect(w.state, JSON.stringify([c, since])).toBe("not_known");
-      expect(w.words).toMatch(/not known whether the desk is armed now, and so whether it still trades tonight/);
+      expect(w.words).toMatch(/not known whether the desk is armed now, and so whether it can still trade tonight/);
       expect(w.words).toMatch(/Stop, or Disarm on the Live page, ends it if it is\./);
     }
   });

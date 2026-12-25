@@ -392,8 +392,8 @@ test.describe("nothing is sent twice, too early, or with what was typed before",
 
 test.describe("the desk that is armed now, beside automatic arming, on this page and on Morning", () => {
   const CARDS = [["/switch", "switch-state"], ["/morning", "morning-tonight"]] as const;
-  const ARMED = /The desk is armed now, until \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} Sydney \(.+ New York\)\. It still trades until then, whatever automatic arming says\. Stop, or Disarm on the Live page, ends it\./;
-  const NOT_KNOWN = /It is not known whether the desk is armed now, and so whether it still trades tonight/;
+  const ARMED = /The desk is armed now, until \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} Sydney \(.+ New York\)\. It can still trade until then, whatever automatic arming says\. Stop, or Disarm on the Live page, ends it\./;
+  const NOT_KNOWN = /It is not known whether the desk is armed now, and so whether it can still trade tonight/;
   /** What the api answers after a withdrawal: no yes, and nothing named as what ended it. */
   const withdrawn = () => autoAnswer({ outcome: "taken", night: { ny_date: "2026-12-01", attempted: true, refused: false, armed: true, taken: true, judged: true } }, sw("off"));
 
@@ -422,13 +422,13 @@ test.describe("the desk that is armed now, beside automatic arming, on this page
     }
   });
 
-  test("the owner's own steps: he withdraws on an armed night, and both the answer and the page say that tonight still trades", async ({ page }) => {
+  test("the owner's own steps: he withdraws on an armed night, and both the answer and the page say that tonight can still trade", async ({ page }) => {
     await setAuto(AUTO.on());
     await page.goto("/switch");
     await page.getByTestId("withdraw-open").click();
     await page.getByRole("dialog").getByRole("button", { name: "Withdraw it" }).click();
     await expect(result(page)).toContainText("Accepted");
-    await expect(result(page)).toContainText("It ends later nights only: if the desk is armed now, tonight still trades until that arming ends. Stop, or Disarm on the Live page, ends tonight.");
+    await expect(result(page)).toContainText("It ends later nights only: if the desk is armed now, it can still trade tonight, until that arming ends. Stop, or Disarm on the Live page, ends tonight.");
     await setAuto(withdrawn());
     for (const [path, id] of CARDS) {
       await page.goto(path);
@@ -442,17 +442,19 @@ test.describe("the desk that is armed now, beside automatic arming, on this page
 test("left open with no new answer, both pages say it as of when it was last read, in their sentences too", async ({ page }) => {
   await setAuto(AUTO.off());
   await page.clock.install();
-  for (const [path, id, sentence, late] of [["/switch", "switch-state", "switch-sentence", /^When last read: [a-z]/], ["/morning", "morning-auto", "verdict-sentence", /^When last read, also: it did not arm\. This may no longer hold\.$/]] as const) {
+  for (const [path, id, sentence, late] of [["/switch", "switch-state", "switch-sentence", /^When last read: [a-z]/], ["/morning", "morning-auto", "verdict-sentence", null]] as const) {
     await page.goto(path);
     await expect(page.getByTestId(id)).toContainText("Off");
     await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toHaveCount(0);
     await expect(page.getByTestId(sentence)).not.toContainText("When last read");
+    // The night reported, and so Morning's sentence, changes with the hour this runs at: the late one is that same sentence.
+    const current = (await page.getByTestId(sentence).innerText()).trim();
     await expect(page.getByTestId("armed-now")).toHaveAttribute("data-armed", "armed");
     // No new draw comes.
     await page.route(/_rsc=/, () => undefined);
     await page.clock.runFor(35_000);
     await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
-    await expect(page.getByTestId(sentence)).toHaveText(late);
+    await expect(page.getByTestId(sentence)).toHaveText(late ?? `When last read${current.startsWith("Also: ") ? "," : ":"} ${current[0]!.toLowerCase()}${current.slice(1)} This may no longer hold.`);
     await expect(page.getByTestId("armed-now")).toHaveAttribute("data-armed", "not_known");
     if (path === "/switch") await expect(page.getByTestId("switch-late")).toContainText("Do not count on it being off.");
     await page.unroute(/_rsc=/);
