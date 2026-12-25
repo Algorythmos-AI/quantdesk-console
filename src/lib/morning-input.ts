@@ -165,15 +165,19 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
       }
     }
   }
-  // The row carries no day for a code: it is that of the desk's own disarms of the account that no arming has ended.
+  // The row carries no day for a code, and the list as read here gives no reason, so the two are matched by day only:
+  // a desk disarm of the session is the code's. An older one may be another fault, so the code's day is then not known.
+  const matched = new Set<number>();
   for (const row of Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []))) {
     for (const code of row.state.disarmed_codes ?? []) {
       if (code === "OWNER" || events.some((e) => e.what === "disarm" && e.by === "system" && e.code === code)) continue;
       const own = rows.filter((x) => x.action === "disarm" && x.actor === DESK && x.account_ref === row.account_ref);
       const unended = own.filter((x) => endedAt(rows, x, armsAgain(x)) === null);
       // An arming was recorded since and the code is still there: the newest of them is the one it can be.
-      const days = (unended.length > 0 ? unended : own.slice(0, 1)).map((x) => ms(x.ts)).filter((t) => t !== null);
-      events.push({ what: "disarm", by: "system", code, since: days.length === 0 ? "not_known" : days.some((t) => dated(t) === null) ? null : dated(Math.min(...days)) });
+      const candidates = unended.length > 0 ? unended : own.slice(0, 1);
+      for (const x of candidates) matched.add(x.seq);
+      const inSession = candidates.some((x) => ms(x.ts) !== null && dated(ms(x.ts)!) === null);
+      events.push({ what: "disarm", by: "system", code, since: inSession ? null : "not_known" });
     }
   }
 
@@ -192,6 +196,8 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
         // is under it, and only this list tells of it: the owner's disarm on top of the desk's own does not undo it.
         if (ended === null && !rows.some((y) => y.seq > x.seq && y.action === "disarm" && y.account_ref === x.account_ref)) continue;
         if (x.actor === DESK) {
+          // Told already, with its code.
+          if (matched.has(x.seq)) continue;
           const since = ended === null ? dated(t) : null;
           if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since)) events.push({ what: "disarm", by: "system", code: null, since });
         } else if (t <= window.close) {

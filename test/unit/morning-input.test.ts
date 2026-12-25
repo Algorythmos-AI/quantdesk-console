@@ -297,12 +297,21 @@ describe("stops, kills and latches", () => {
     expect(input.stops).toEqual({ read: "yes", events: [{ what: "kill", by: "owner", engine: "gap_hunter", standing: true }] });
     expect(morningView(input).verdict.sentence).toMatch(/^You set the kill switch of Gap Hunter, and it is still on/);
   });
-  it("an old fault still in the snapshot rows takes its day from the audit list", () => {
-    const a = audit([auditRow(1, at("2027-02-03T09:00:00-05:00"), "arm"), auditRow(2, at("2027-02-03T10:00:00-05:00"), "disarm", { actor: "execution" }), auditRow(3, at("2027-02-04T10:00:00-05:00"), "disarm")]);
-    const c = control(AFTER_CLOSE, (x) => (x.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 3, disarm: { reason_code: "OWNER", ts: "2027-02-04T15:00:00Z" } }]));
-    const told = { gap_hunter: engineRead(AFTER_CLOSE, "gap_hunter", (r) => (r.state.disarmed_codes = ["LATCH", "OWNER"])), options_clone: engineRead(AFTER_CLOSE, "options_clone") };
-    const events = morningInput(reads(AFTER_CLOSE, { audit: a, control: c, snapshots: told })).stops.events.filter((e) => e.by === "system");
-    expect(events).toEqual([{ what: "disarm", by: "system", code: "LATCH", since: "2027-02-03" }]);
+  it("a fault code whose only day in the audit list is an older one has no known day: the list gives no reason, so the two may not be one", () => {
+    const coded = (rows: Parameters<typeof audit>[0]) => {
+      const told = { gap_hunter: engineRead(AFTER_CLOSE, "gap_hunter", (r) => (r.state.disarmed_codes = ["LATCH", "OWNER"])), options_clone: engineRead(AFTER_CLOSE, "options_clone") };
+      return morningInput(reads(AFTER_CLOSE, { audit: audit(rows), snapshots: told })).stops.events.filter((e) => e.by === "system");
+    };
+    const feb = (d: number, time = "10:00") => at(`2027-02-${String(d).padStart(2, "0")}T${time}:00-05:00`);
+    const desk = { actor: "execution" };
+    const undated = [{ what: "disarm", by: "system", code: "LATCH", since: "not_known" }];
+    // Under the owner's own later disarm, and after armings: told once, and never with the old day.
+    expect(coded([auditRow(1, feb(3, "09:00"), "arm"), auditRow(2, feb(3), "disarm", desk), auditRow(3, feb(4), "disarm")])).toEqual(undated);
+    expect(coded([auditRow(1, feb(3, "09:00"), "arm"), auditRow(2, feb(3), "disarm", desk), auditRow(3, feb(4), "arm"), auditRow(4, feb(9, "09:00"), "arm")])).toEqual(undated);
+    // One that began the day before and ended after the open is that same row: it is not told again.
+    expect(coded([auditRow(1, feb(8, "09:00"), "arm"), auditRow(2, feb(8, "14:00"), "disarm", desk), auditRow(3, feb(9), "arm")])).toEqual(undated);
+    // Of two that ended, the newest is the one the code can be: here the session's own.
+    expect(coded([auditRow(1, feb(3, "09:00"), "arm"), auditRow(2, feb(3), "disarm", desk), auditRow(3, feb(4), "arm"), auditRow(4, feb(9, "11:00"), "disarm", desk), auditRow(5, feb(9, "11:30"), "arm")])).toEqual([{ ...undated[0], since: null }]);
   });
   it("a kill switch cleared after the open with no kill before it in the list is not known: it was on, and nothing says since when", () => {
     const saturday = at("2027-02-13T10:00:00-05:00");

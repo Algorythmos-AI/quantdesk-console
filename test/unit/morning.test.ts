@@ -541,9 +541,15 @@ describe("what must not be taken for something else", () => {
 });
 
 describe("with the books check and the bot's finish not visible, as today", () => {
-  it("no combination of the other facts is green or amber", () => {
+  // One test for each kind of night: together they are over half a million combinations.
+  it.each<[string, Night, string[]]>([
+    ["a session", SESSION, ["not_known", "red"]],
+    ["a session with a later one running", { ...SESSION, runningNow: true }, ["not_known", "red"]],
+    ["a closed day", WEEKEND, ["closed", "not_known", "owner_off", "red"]],
+    ["a closed day with a session running", { ...WEEKEND, runningNow: true }, ["not_known", "red"]],
+    ["a night that is not known", { kind: "not_known" }, ["not_known", "red"]],
+  ])("no combination of the other facts is green or amber: %s", (_name, nightOf, verdicts) => {
     const facts: Fact[] = ["yes", "no", "not_known", "not_visible"];
-    const nights: Night[] = [SESSION, { ...SESSION, runningNow: true }, WEEKEND, { ...WEEKEND, runningNow: true }, { kind: "not_known" }];
     const stops: MorningInput["stops"][] = [
       { read: "yes", events: [] },
       { read: "not_known", events: [] },
@@ -556,19 +562,18 @@ describe("with the books check and the bot's finish not visible, as today", () =
     for (const positionsOpen of [0, 1, null]) for (const workingOrders of [0, 1, null]) for (const fresh of facts) for (const brokerViewOk of facts) accounts.push({ positionsOpen, withoutStop: positionsOpen === null ? null : 0, workingOrders, fresh, brokerViewOk, openSeenBeforeClose: false });
     const seen = new Set<string>();
     let n = 0;
-    for (const nightOf of nights)
-      for (const arm of facts)
-        for (const s of stops)
-          for (const account of accounts)
-            for (const read of facts)
-              for (const pageKnownLost of facts)
-                for (const latches of [[], ["LATCH_SELL_REFUSED"]]) {
-                  const k = kind({ night: nightOf, armRecordInControl: { fact: arm, day: "2027-02-09" }, armTakenUp: { fact: "not_visible", day: null }, stops: s, account, trades: { read, count: read === "yes" ? 0 : null }, pageKnownLost, latches, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, oneContractTest: "not_visible", backupDay: null });
-                  seen.add(k);
-                  n += 1;
-                }
+    for (const arm of facts)
+      for (const s of stops)
+        for (const account of accounts)
+          for (const read of facts)
+            for (const pageKnownLost of facts)
+              for (const latches of [[], ["LATCH_SELL_REFUSED"]]) {
+                const k = kind({ night: nightOf, armRecordInControl: { fact: arm, day: "2027-02-09" }, armTakenUp: { fact: "not_visible", day: null }, stops: s, account, trades: { read, count: read === "yes" ? 0 : null }, pageKnownLost, latches, books: { state: "not_visible" }, botFinished: { fact: "not_visible", day: null }, oneContractTest: "not_visible", backupDay: null });
+                seen.add(k);
+                n += 1;
+              }
     expect(n).toBeGreaterThan(100_000);
-    expect([...seen].sort()).toEqual(["closed", "not_known", "owner_off", "red"]);
+    expect([...seen].sort()).toEqual(verdicts);
   });
 });
 
