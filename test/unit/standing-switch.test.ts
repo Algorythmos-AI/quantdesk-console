@@ -15,6 +15,7 @@ import {
   grantProblems,
   LIMITS_DIFFER_WORDS,
   matchWords,
+  NEW_STOP_AFTER_S,
   NO_CALLS,
   NOT_ON_YET_WORDS,
   notOnYetWords,
@@ -827,11 +828,56 @@ describe("a yes the order service has not answered", () => {
     expect(STILL).not.toMatch(/dropped|does not count|did not count|arming is off|stays suspended/);
   });
 
-  it("the time the suspension is dated at decides nothing: a stop is dated at or after the newest yes the order service has read", () => {
-    for (const since of [after(-600), after(0), after(5), null]) {
-      expect(readOf(yes("suspended", after(32), { reason_code: "KILL", since })), String(since)).toBe("still_suspended");
+  it("a suspension dated before the yes, or up to a minute after it, decides nothing: a stop is dated at or after the newest yes the order service has read", () => {
+    for (const since of [after(-600), after(0), after(5), after(60)]) {
+      expect(readOf(yes("suspended", after(100), { reason_code: "KILL", since })), String(since)).toBe("still_suspended");
       expect(readOf(yes("suspended", after(241), { reason_code: "KILL", since })), String(since)).toBe("suspended");
       expect(readOf(yes("suspended", after(-1), { reason_code: "KILL", since })), String(since)).toBe("unanswered");
+    }
+  });
+
+  // A report in the first four minutes after the yes that says suspended is not always one to wait out.
+  const RED = { word: "Suspended", tone: "bad", unknown: false };
+  const STAYS = /^Suspended since .+ because .+\. It stays suspended until the cause is fixed and you switch it on again\.$/;
+
+  it("a suspension dated more than a minute after the yes is a new fault: suspended, in red, the cause and then a new yes", () => {
+    expect(NEW_STOP_AFTER_S).toBe(60);
+    for (const s of [60.001, 61, 100, 199]) {
+      const v = yes("suspended", after(200), { reason_code: "KILL", since: after(s) });
+      expect(readOf(v), String(s)).toBe("suspended");
+      expect(switchHead(v, "current"), String(s)).toMatchObject(RED);
+      expect(switchHead(v, "current").sentence, String(s)).toMatch(STAYS);
+      expect(switchHead(v, "current").sentence).not.toMatch(/look again|still says so/i);
+    }
+    // A minute exactly is not yet more than one.
+    expect(readOf(yes("suspended", after(200), { reason_code: "KILL", since: after(60) }))).toBe("still_suspended");
+    expect(switchHead(yes("suspended", after(200), { reason_code: "KILL", since: after(60) }), "current")).toMatchObject({ word: "Still suspended", tone: "warn" });
+  });
+
+  it("so is a latch of any kind, and a marker that cannot be read, whatever time they carry", () => {
+    for (const reason_code of ["LATCH", "LATCH_DAY", "LATCH_WEEK", "LATCH_UNPROTECTED", "LATCH_UNREADABLE", "LATCH_SOMETHING_NEW", "AUTO_MARK_UNREADABLE"])
+      for (const since of [SINCE, after(0), after(30), null]) {
+        const v = yes("suspended", after(100), { reason_code, since });
+        expect(readOf(v), `${reason_code} ${String(since)}`).toBe("suspended");
+        expect(switchHead(v, "current"), reason_code).toMatchObject(RED);
+        expect(switchHead(v, "current").sentence, reason_code).toMatch(STAYS);
+      }
+    // Any other reason, and none, dated before the yes: it may still be the stop this yes was given to lift.
+    for (const reason_code of ["KILL", "AUTO_RESTART", "RECONCILE_MISMATCH", "NO_LATCH", "AUTO_MARK", "latch", null]) expect(readOf(yes("suspended", after(100), { reason_code, since: SINCE })), String(reason_code)).toBe("still_suspended");
+  });
+
+  it("and one whose time is missing or cannot be read: the careful side is red", () => {
+    for (const since of [null, undefined, "yesterday", "2026-12-01", 5, {}]) {
+      const v = yes("suspended", after(100), { reason_code: "KILL", since });
+      expect(readOf(v), String(since)).toBe("suspended");
+      expect(switchHead(v, "current"), String(since)).toEqual({ ...RED, sentence: "Suspended since a time that was not reported because a kill was set. It stays suspended until the cause is fixed and you switch it on again." });
+    }
+  });
+
+  it("none of this is asked of a report that is not later than the yes, nor of one more than four minutes after it", () => {
+    for (const sw of [{ reason_code: "LATCH_DAY", since: SINCE }, { reason_code: "KILL", since: null }]) {
+      expect(readOf(yes("suspended", after(-1), sw))).toBe("unanswered");
+      expect(readOf(yes("suspended", after(241), sw))).toBe("suspended");
     }
   });
 

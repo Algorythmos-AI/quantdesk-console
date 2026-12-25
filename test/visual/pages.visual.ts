@@ -97,8 +97,9 @@ test.describe("the environment", () => {
   }
 });
 
-// The switch on the PAPER account: automatic arming suspended over a yes in force, and what the owner agrees to before
-// he types the code. The figures are invented, and every time is counted from the frozen instant.
+// The switch on the PAPER account: automatic arming suspended over a yes in force, a yes the order service has not
+// answered, one it still calls suspended, and what the owner agrees to before he types the code. The figures are
+// invented, and every time is counted from the frozen instant.
 test.describe("the switch on the PAPER account", () => {
   const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
   const at = (agoS: number) => new Date(AT - agoS * 1000).toISOString();
@@ -111,6 +112,26 @@ test.describe("the switch on the PAPER account", () => {
     await open(page, "/switch");
     await expect(page.getByTestId("switch-sentence")).toContainText("Suspended since");
     await shot(page, "switch-suspended");
+  });
+
+  test("a yes the order service has not answered", async ({ page, scenario, request }) => {
+    await scenario("env_paper");
+    const given = { granted: true, granted_at: at(30), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: at(10) };
+    // Its last report came in before the yes.
+    await request.post(`${API}/__auto`, { data: { auto: autoAnswer(given, { state: "on", reported_at: at(50) }) } });
+    await open(page, "/switch");
+    await expect(page.getByTestId("switch-sentence")).toContainText("Your yes is in, but the order service has not answered it yet");
+    await shot(page, "switch-unanswered");
+  });
+
+  test("still suspended in the first minutes after a yes", async ({ page, scenario, request }) => {
+    await scenario("env_paper");
+    const given = { granted: true, granted_at: at(60), grant_figures: FIGURES, grant_figures_sha256: "ab".repeat(32), figures_match: true, figures_checked_at: at(10) };
+    // The stop is an hour old, and a report from after the yes still says it.
+    await request.post(`${API}/__auto`, { data: { auto: autoAnswer(given, { state: "suspended", reason_code: "RECONCILE_MISMATCH", since: at(3600), reported_at: at(20) }) } });
+    await open(page, "/switch");
+    await expect(page.getByTestId("switch-sentence")).toContainText("The order service has reported since your yes and still says so");
+    await shot(page, "switch-still-suspended");
   });
 
   test("the review before a yes is given", async ({ page, scenario, request }) => {

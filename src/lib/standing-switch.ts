@@ -248,8 +248,8 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
  * `limits_differ`: a yes is in force for other limits than the server holds, so nothing arms under it. `unreported`: a
  * yes is in force and the order service has not reported. `unanswered`: a yes is in force and the order service's last
  * report is not later than it, so what that report said (on, or suspended) is no answer to this yes.
- * `still_suspended`: a report from the first minutes after the yes still says suspended. `late`: what the answer said
- * may no longer hold.
+ * `still_suspended`: a report from the first minutes after the yes still says suspended, and nothing in it shows a
+ * new fault. `late`: what the answer said may no longer hold.
  */
 export type Arming = "on" | "limits_differ" | "off" | "suspended" | "unreported" | "unanswered" | "still_suspended" | "not_known" | "late";
 /** What an answer says, whatever its age. */
@@ -273,16 +273,44 @@ function reportedAfterYesMs(v: StandingView): number | null {
   return ms > 0 ? ms : null;
 }
 
+/**
+ * How long after the yes a suspension must be dated to be taken for a new stop. The order service dates a stop at or
+ * after the newest yes it has read, and moves the date of an older stop up to that yes, so a date at the yes or just
+ * after it does not tell the two apart. The api refuses a report timed more than a minute ahead of its own clock, so
+ * a date more than that after the yes is taken for a stop that came after it. The date itself is the order service's
+ * and is not checked by anyone.
+ */
+export const NEW_STOP_AFTER_S = 60;
+
+/**
+ * Whether a suspension reported in the first minutes after a yes is one that this yes cannot be waited out on: a latch
+ * (its cause is a fault of the desk, whenever it began), a marker that cannot be read (no yes removes it), or a stop
+ * dated more than `NEW_STOP_AFTER_S` after the yes. A date that is missing or cannot be read is taken for that too.
+ * `readOf` asks this only of an answer whose yes has a time it could read.
+ */
+function newFault(v: StandingView): boolean {
+  if (v.reasonCode !== null && (v.reasonCode.startsWith("LATCH") || v.reasonCode === "AUTO_MARK_UNREADABLE")) return true;
+  if (v.since === null || v.grantedAt === null) return true;
+  return Date.parse(v.since) - Date.parse(v.grantedAt) > NEW_STOP_AFTER_S * 1000;
+}
+
 export function readOf(v: StandingView): ArmingSaid {
   if (v.state === "off") return "off";
   const unreported = v.why === "no_report" && v.granted === true;
   if (v.state === "not_known" && !unreported) return "not_known";
-  // On and suspended are the order service's word of a yes, and only a report later than the yes is its word of this
-  // one. The api says suspended only of a yes in force: an answer that does not is no yes to wait for.
+  // On and suspended are the order service's word. A report that came in before the yes cannot be its word of this yes.
+  // One that came in after it is taken for that, and proves less: it arrived after the yes, not that the order service
+  // had read the yes when it sent it. The report does not carry the yes it has read.
+  // The api says suspended only of a yes in force: an answer that does not is no yes to wait for.
   const after = reportedAfterYesMs(v);
-  if (v.state === "suspended") return v.granted !== true ? "suspended" : after === null ? "unanswered" : after <= YES_COUNTED_WITHIN_S * 1000 ? "still_suspended" : "suspended";
+  if (v.state === "suspended") {
+    if (v.granted !== true) return "suspended";
+    if (after === null) return "unanswered";
+    return after <= YES_COUNTED_WITHIN_S * 1000 && !newFault(v) ? "still_suspended" : "suspended";
+  }
   if (v.figuresMatch === false) return "limits_differ";
   if (unreported) return "unreported";
+  // On by a report that arrived after the yes: one sent before the order service read this yes passes here too.
   return after === null ? "unanswered" : "on";
 }
 export function armingOf(v: StandingView, age: AnswerAge): Arming {

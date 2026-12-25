@@ -346,6 +346,16 @@ describe("a yes the order service has not answered, on the card", () => {
     expect(html).not.toMatch(/stays suspended|arming is off|dropped/);
   });
 
+  it("a new fault in the first minutes after the yes is a suspension in red, not one to wait out", () => {
+    for (const sw of [{ reason_code: "LATCH_DAY", since: "2026-12-01T14:49:00Z" }, { reason_code: "KILL", since: "2026-12-01T14:58:40Z" }, { reason_code: "KILL", since: null }, { reason_code: "AUTO_MARK_UNREADABLE", since: null }]) {
+      const html = state(yes("suspended", "2026-12-01T14:59:00Z", sw));
+      const b = badge(html);
+      expect([b![1], b![3]!.trim()], JSON.stringify(sw)).toEqual(["bad", "Suspended"]);
+      expect(html).toContain("It stays suspended until the cause is fixed and you switch it on again.");
+      expect(html).not.toMatch(/Still suspended|still says so|Look again/);
+    }
+  });
+
   it("with a report later than the yes, on is on and a suspension long after it is a suspension", () => {
     const on = badge(state(yes("on", AFTER)));
     expect([on![1], on![3]!.trim()]).toEqual(["good", "On"]);
