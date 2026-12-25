@@ -17,9 +17,10 @@ export type SwitchState = "on" | "off" | "suspended" | "not_known";
 /**
  * Why the state is not known: the api says the order service has not reported (`no_report`), the answer carries no
  * state or a word that is not one, or says off without saying whether a yes is in force (`not_said`), it says on
- * without saying granted, or off and granted (`disagrees`), or it could not be read at all (`read_failed`).
+ * without saying granted, or off and granted (`disagrees`), it says off while the kill files could not be read
+ * (`kill_unread`), or it could not be read at all (`read_failed`).
  */
-export type NotKnownWhy = "no_report" | "not_said" | "disagrees" | "read_failed";
+export type NotKnownWhy = "no_report" | "not_said" | "disagrees" | "kill_unread" | "read_failed";
 
 /** The limits a standing yes was given for: the six figures of an arming, with no time and no account. */
 export interface StandingFigures {
@@ -45,7 +46,7 @@ export interface StandingView {
   reasonCode: string | null;
   since: string | null;
   reportedAt: string | null;
-  /** Whether a standing yes is in force, as the api says it; null when it does not say. */
+  /** Whether a standing yes is in force, as the api says it; null when it does not say, or could not know. */
   granted: boolean | null;
   grantedAt: string | null;
   figures: StandingFigures | null;
@@ -103,6 +104,12 @@ function endOf(v: unknown): StandingEnd | null {
   return { action: isStr(v.action) && ACTION.test(v.action) ? v.action : null, reason, ts: isInstant(v.ts) ? v.ts : null };
 }
 
+/** Whether the same answer shows every kill file as read: the root's and each engine's. One that is missing is not shown. */
+function killFilesRead(kill: unknown): boolean {
+  const read = (f: unknown): boolean => isObj(f) && f.unreadable === false;
+  return isObj(kill) && read(kill.root) && isObj(kill.engines) && Object.values(kill.engines).every(read);
+}
+
 /**
  * The standing yes as the body of `GET /control/state` says it. It never throws and never fails: what the answer
  * does not say, or says in a way that does not fit, is not known.
@@ -111,7 +118,11 @@ export function standingView(body: unknown): StandingView {
   const auto = isObj(body) && isObj(body.auto) ? body.auto : null;
   if (auto === null) return { state: "not_known", why: "not_said", ...NOTHING };
   const sw = isObj(auto.switch) ? auto.switch : null;
-  const granted = typeof auto.granted === "boolean" ? auto.granted : null;
+  const endedBy = sw !== null ? endOf(sw.ended_by) : null;
+  // The api takes a yes for not standing while it cannot read the kill folder. No row ends it then, so nothing is named
+  // as its end, and it stands again once the folder is read: that "no" is one the api could not know. A row is for good.
+  const unread = auto.granted === false && (endedBy === null || endedBy.action === null) && !killFilesRead((body as Obj).kill);
+  const granted = typeof auto.granted === "boolean" && !unread ? auto.granted : null;
   const said = sw !== null && isStr(sw.state) && STATES.includes(sw.state) ? (sw.state as SwitchState) : null;
   // "On" is a standing yes in force with the order service reporting. An answer that says on and does not say the
   // yes is in force disagrees with itself: not known, never on. So does one that says off with the yes in force: it is
@@ -119,7 +130,7 @@ export function standingView(body: unknown): StandingView {
   const disagrees = (said === "on" && granted !== true) || (said === "off" && granted === true);
   const unsaid = said === null || (said === "off" && granted === null);
   const state: SwitchState = unsaid || disagrees ? "not_known" : said;
-  const why: NotKnownWhy | null = state !== "not_known" ? null : unsaid ? "not_said" : disagrees ? "disagrees" : "no_report";
+  const why: NotKnownWhy | null = state !== "not_known" ? null : said === "off" && unread ? "kill_unread" : unsaid ? "not_said" : disagrees ? "disagrees" : "no_report";
   const grantedAt = isInstant(auto.granted_at) ? auto.granted_at : null;
   const checkedAt = isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null;
   const dated = grantedAt !== null && checkedAt !== null;
@@ -138,7 +149,7 @@ export function standingView(body: unknown): StandingView {
     notChecked: auto.figures_match === null || (checkedBefore && typeof auto.figures_match === "boolean"),
     checkedBefore,
     checkedAt,
-    endedBy: sw !== null ? endOf(sw.ended_by) : null,
+    endedBy,
   };
 }
 
@@ -228,6 +239,7 @@ const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
   no_report: "the order service has not reported",
   not_said: "the api's answer does not say",
   disagrees: "the api's answer disagrees with itself",
+  kill_unread: "the kill files could not be read, so a yes you gave may still stand",
   read_failed: "the state could not be read",
 };
 
