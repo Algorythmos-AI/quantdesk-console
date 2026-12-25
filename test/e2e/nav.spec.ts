@@ -2,7 +2,7 @@ import { expect, scan, test } from "./fixtures";
 
 // Grouped navigation: four sections and Gap Hunter, then the pages of the section the reader is in.
 const SECTIONS: [string, string, string[]][] = [
-  ["Desk", "/", ["Today", "Options", "Live"]],
+  ["Desk", "/", ["Today", "Options", "Live", "Switch"]],
   ["Risk", "/risk", ["Risk", "Calendar", "Readiness"]],
   ["Review", "/trades", ["Trades", "TCA", "Drift", "Research"]],
   ["System", "/operations", ["Operations", "Host", "Engineering"]],

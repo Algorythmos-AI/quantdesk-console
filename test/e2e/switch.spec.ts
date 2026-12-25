@@ -91,8 +91,17 @@ test.describe("the state, in plain words", () => {
     await setAuto({ ...AUTO.on(), figures_match: null });
     await page.reload();
     await expect(stateCard(page)).toContainText("On, limits not checked");
-    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not known");
+    await expect(page.getByTestId("switch-limits")).toContainText("Matches the server: not checked yet");
+    await expect(page.getByTestId("switch-match").locator('[data-tone="good"], [data-tone="bad"]')).toHaveCount(0);
     await expect(page.locator("main").locator('[data-tone="good"]')).toHaveCount(0);
+  });
+
+  test("off says what ended it and since when, and matches nothing", async ({ page }) => {
+    await setAuto({ ...AUTO.off(), ended_by: { action: "disarm", reason: "RECONCILE_MISMATCH", ts: at(3600) } });
+    await page.goto("/switch");
+    await expect(page.getByTestId("switch-sentence")).toHaveText(/^Off since .+ Sydney \(.+ New York\) because trading was disarmed: the broker and the order service's records did not agree\. It stays off until you switch it on again\.$/);
+    await expect(page.getByTestId("switch-limits")).toContainText("No standing yes is in force, so it covers no limits.");
+    await expect(page.getByTestId("switch-match")).toHaveCount(0);
   });
 
   test("a reason code that is not in the list is said by its name", async ({ page }) => {
@@ -140,18 +149,13 @@ test.describe("withdrawing", () => {
     await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
     await page.getByTestId("withdraw-open").click();
     const dlg = page.getByRole("dialog");
-    // A page opened while nothing can be read knows no account: it is sent all the same, and the api's word is shown.
-    await expect(dlg).toContainText("names no account");
-    await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
-    await expect(result(page)).toContainText("Refused");
-    await expect(result(page)).toContainText("Name the account and send it again");
-    // With the account typed, it is taken.
-    await page.getByTestId("withdraw-open").click();
-    await dlg.getByLabel(/^Account/).fill("live-main");
+    // A page opened while nothing can be read knows no account: none is asked for, none is sent, and it is taken.
+    await expect(dlg).toContainText("it ends every standing yes");
+    await expect(dlg.locator("input, select")).toHaveCount(0);
     await dlg.getByRole("button", { name: "Withdraw it", exact: true }).click();
     await expect(result(page)).toContainText("Accepted and audited");
     const sent = await posts("standing_revoke");
-    expect(sent.map((l) => JSON.parse(l.body))).toEqual([{ account_ref: "live-main" }, {}, { account_ref: "live-main" }]);
+    expect(sent.map((l) => JSON.parse(l.body))).toEqual([{ account_ref: "live-main" }, {}]);
     for (const l of sent) expect(l.headers["x-qd-step-up"]).toBeUndefined();
     // The api's answer was "accepted", and the state still could not be read: it stays not known.
     await expect(stateCard(page)).toContainText("Not known: the state could not be read. Treated as off.");
@@ -306,7 +310,7 @@ test.describe("on a phone, by touch and by keyboard", () => {
       test.use({ colorScheme: scheme });
       test(`the page and both dialogs pass the accessibility scan in every state, in ${scheme}`, async ({ page, isMobile, scenario }) => {
         test.skip(!isMobile, "phone project only");
-        for (const auto of [AUTO.on(), { ...AUTO.on(), figures_match: false }, AUTO.off(), AUTO.suspended(), AUTO.not_known(), null]) {
+        for (const auto of [AUTO.on(), { ...AUTO.on(), figures_match: false }, AUTO.off(), { ...AUTO.off(), ended_by: { action: "disarm", reason: "LATCH", ts: at(3600) } }, { ...AUTO.on(), figures_match: null, figures_checked_at: at(7200) }, AUTO.suspended(), AUTO.not_known(), null]) {
           await setAuto(auto);
           await page.goto("/switch");
           await expect(page.locator("h1")).toBeVisible();

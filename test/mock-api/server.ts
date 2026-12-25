@@ -536,11 +536,12 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     return send(res, 200, { record: { type: "standing_grant", account_ref, env }, audit: entry() });
   }
   if (action === "standing_revoke") {
-    // No code is asked for, and it is accepted whatever stands, also when nothing does. The account must be named.
-    if (typeof doc.account_ref !== "string") return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    // No code is asked for, and it is accepted whatever stands, also when nothing does. With no account named
+    // it ends every standing yes; an account that is named must be a label.
+    if (doc.account_ref !== undefined && typeof doc.account_ref !== "string") return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     const was_granted = auto?.granted === true;
     auto = { granted: false, granted_at: null, grant_figures: null, grant_figures_sha256: null, figures_match: null, switch: { state: "off", reason_code: null, since: null, reported_at: iso(Date.now()) } };
-    return send(res, 200, { record: { type: "standing_revoke", account_ref: doc.account_ref }, audit: entry(), was_granted });
+    return send(res, 200, { record: { type: "standing_revoke", account_ref: doc.account_ref ?? null }, audit: entry(), was_granted });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }

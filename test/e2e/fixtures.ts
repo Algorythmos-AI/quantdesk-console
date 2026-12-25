@@ -111,7 +111,7 @@ export async function mockLog(): Promise<{ method: string; path: string; headers
   return j;
 }
 
-export const PAGES = ["/", "/options", "/live", "/risk", "/calendar", "/readiness", "/gap-hunter", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;
+export const PAGES = ["/", "/options", "/live", "/switch", "/risk", "/calendar", "/readiness", "/gap-hunter", "/trades", "/tca", "/drift", "/research", "/operations", "/host", "/engineering"] as const;
 
 /** How many streams the mock api holds open now. */
 export async function streamClients(): Promise<number> {

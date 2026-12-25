@@ -91,8 +91,34 @@ describe("the limits it covers", () => {
     expect(html).not.toContain('data-tone="good"');
   });
 
+  it("says not checked yet when the server has not checked, neither green nor red", () => {
+    const html = limits(read("on", { figures_match: null }));
+    expect(html).toContain("Matches the server: not checked yet");
+    expect(html).toContain('data-match="not-checked-yet"');
+    expect(html).not.toMatch(/data-tone="(good|bad)"/);
+    expect(html).not.toContain("Last checked");
+    expect(state(read("on", { figures_match: null }))).toContain("The server has not checked its limits yet: see below.");
+  });
+
+  it("says when they were last checked, in both times, when the api says it", () => {
+    for (const figures_match of [true, false, null]) {
+      expect(limits(read("on", { figures_match, figures_checked_at: "2026-12-01T14:49:00Z" })), String(figures_match)).toContain("Last checked Wed, Dec 2, 01:49 Sydney (Tue, Dec 1, 09:49 New York).");
+      expect(limits(read("on", { figures_match, figures_checked_at: "soon" }))).not.toContain("Last checked");
+    }
+  });
+
+  it("leaves the match out when it is off: there is nothing to match", () => {
+    for (const over of [{ grant_figures: null, figures_match: null }, { figures_match: true }, { figures_match: false, figures_checked_at: "2026-12-01T14:49:00Z" }]) {
+      const html = limits(read("off", { granted: false, ...over }));
+      expect(html).not.toContain("Matches the server");
+      expect(html).not.toContain("Last checked");
+    }
+    // Any other state still says it, also one that is not known.
+    for (const r of [read("on"), read("suspended"), read("not_known"), NO_AUTO, FAILED]) expect(limits(r)).toContain("Matches the server");
+  });
+
   it("says not known when the api does not say, and never yes", () => {
-    for (const r of [read("on", { figures_match: null }), read("on", { figures_match: "true" }), NO_AUTO, FAILED]) {
+    for (const r of [read("on", { figures_match: undefined }), read("on", { figures_match: "true" }), NO_AUTO, FAILED]) {
       const html = limits(r);
       expect(html).toContain("Matches the server: not known");
       expect(html).not.toContain("Matches the server: yes");
@@ -149,10 +175,10 @@ describe("the two controls", () => {
     // One account known: it is named, and there is nothing to fill in.
     expect(one).toContain("on paper-main");
     expect(one).not.toMatch(/<input|<select/);
-    // None known: it can be typed, and it is not required, so the button is never held back.
-    expect(none).toContain("names no account");
-    expect(none.match(/<input[^>]*>/g)).toHaveLength(1);
-    expect(none).not.toContain("required");
+    // None known: nothing is asked for, and what it then does is said.
+    expect(none).toContain("No account is known here, so this names none: it ends every standing yes.");
+    expect(none).not.toMatch(/<input|<select|required/);
+    for (const html of [one, two]) expect(html).not.toContain("every standing yes");
     // Several: none is picked for the owner.
     expect(two).toMatch(/<option value=""[^>]*>Pick the account<\/option>/);
     expect(two).not.toMatch(/<input/);
