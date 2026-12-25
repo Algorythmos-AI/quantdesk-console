@@ -29,6 +29,13 @@ async function setAuto(auto: Record<string, unknown> | null): Promise<void> {
   await ctx.dispose();
 }
 
+/** The order service's next report comes in at the mock api: what it said last, received now. */
+async function reportComesIn(): Promise<void> {
+  const ctx = await pwRequest.newContext();
+  await ctx.post(`${API}/__auto_report`);
+  await ctx.dispose();
+}
+
 const stateCard = (page: Page) => page.getByTestId("switch-state");
 const result = (page: Page) => page.getByTestId("switch-result");
 const posts = async (action: string) => (await mockLog()).filter((l) => l.method === "POST" && l.path === `/control/${action}`);
@@ -279,6 +286,11 @@ test.describe("giving", () => {
       expect(store).not.toContain(RIGHT);
       expect(store).not.toContain(WRONG);
     }
+    // A report of the order service comes in after the yes: only now does the page say on.
+    await reportComesIn();
+    await page.reload();
+    await expect(stateCard(page)).toContainText("Automatic arming is on.");
+    await expect(stateCard(page)).not.toContainText("Yes in, not answered yet");
   });
 
   test("the state shown after an accepted answer is the one the api returns, not the one asked for", async ({ page, scenario }) => {

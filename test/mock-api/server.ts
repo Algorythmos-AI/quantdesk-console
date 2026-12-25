@@ -578,6 +578,12 @@ const server = createServer((req, res) => {
       auto = ((JSON.parse(await readBody(req)) as { auto?: Record<string, unknown> | null }).auto ?? undefined) as Record<string, unknown> | undefined;
       return send(res, 200, { auto: auto ?? null });
     }
+    if (path === "/__auto_report" && req.method === "POST") {
+      // The order service's next report comes in: what it said last, received now. Only the time of its last report moves.
+      // To the millisecond: a yes is dated to the second it was given in, and a report of that same second is not after it.
+      if (auto !== undefined && typeof auto.switch === "object" && auto.switch !== null) auto = { ...auto, switch: { ...(auto.switch as Record<string, unknown>), reported_at: new Date().toISOString() } };
+      return send(res, 200, { auto: auto ?? null });
+    }
     if (path === "/__emit") {
       return send(res, 200, { clients: emit(url.searchParams.get("kind") ?? "snapshot") });
     }
