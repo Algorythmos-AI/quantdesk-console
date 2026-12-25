@@ -1,6 +1,6 @@
 import { nyDate, nyStamp } from "./ny";
 import { label, type Tone } from "./safety";
-import { bothTimes, LIMITS_DIFFER_WORDS, type Arming, type ArmingSaid } from "./standing-switch";
+import { bothTimes, CAUSE_FIRST_WORDS, LIMITS_DIFFER_WORDS, type Arming, type ArmingSaid } from "./standing-switch";
 import type { Calendar } from "./types";
 
 // The morning page: one verdict on the night that has just ended, for a reader who was away from the desk.
@@ -328,7 +328,7 @@ function forNight(r: Recorded, night: Night): Fact {
 /** What is said of automatic arming beside a stop of the owner's: lifting a stop does not switch it on, a new yes does. */
 const AUTO_NOTE: Record<ArmingSaid, string> = {
   on: " Automatic arming is on, so the desk may arm itself.",
-  off: " Automatic arming is off: it takes a new yes on the Switch page.",
+  off: ` Automatic arming is off. ${CAUSE_FIRST_WORDS} Then it takes a new yes on the Switch page.`,
   suspended: " Automatic arming is suspended: the Switch page says why.",
   limits_differ: ` ${LIMITS_DIFFER_WORDS}`,
   unreported: " Your yes stands, but the order service has not reported: the desk may still arm itself.",
@@ -347,12 +347,17 @@ const autoNoteOf = (i: MorningInput): string => (i.auto === "late" ? ` When last
 /** What automatic arming itself asks of the owner, on any night. */
 const AUTO_TODO: Partial<Record<Arming, string>> = {
   suspended: "Automatic arming is suspended. Open Switch to see why, and once the cause is fixed give a new yes there.",
-  limits_differ: "Your yes was given for other limits than the server holds now. Give a new yes on the Switch page.",
+  limits_differ: `Your yes was given for other limits than the server holds now. ${CAUSE_FIRST_WORDS} Then give a new yes on the Switch page.`,
+};
+/** What follows from the same two in a late answer, once he has seen on the Switch page what is so now. */
+const AUTO_TODO_LATE: Partial<Record<Arming, string>> = {
+  suspended: "If it still is, its cause must be fixed first. Then give a new yes there.",
+  limits_differ: `${CAUSE_FIRST_WORDS} Then, if the limits still differ, give a new yes there.`,
 };
 /** A late answer that said so still asks: nothing says that it was put right since. */
 function autoTodo(i: MorningInput): string | null {
   const todo = AUTO_TODO[i.autoSaid.arming];
-  return todo === undefined ? null : i.auto === "late" ? `When last read, ${AUTO_WAS[i.autoSaid.arming]}. Open Switch to see what is so now, and give a new yes there if it still is.` : todo;
+  return todo === undefined ? null : i.auto === "late" ? `When last read, ${AUTO_WAS[i.autoSaid.arming]}. Open Switch to see what is so now. ${AUTO_TODO_LATE[i.autoSaid.arming]}` : todo;
 }
 /** The api ends a yes at any disarm and any kill: one that is in force was given after every such stop. */
 const YES_IN_FORCE: readonly Arming[] = ["on", "limits_differ", "suspended", "unreported"];
@@ -502,7 +507,7 @@ export function morningView(input: MorningInput): MorningView {
   const missing = missingOf(input, facts);
   const ownStops = input.stops.events.flatMap((s) => (s.by === "owner" && !(s.what === "disarm" && s.openingRow) ? [{ what: s.what, standing: s.standing, since: s.since ?? null, engine: s.what === "kill" ? s.engine : null }] : []));
   const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
-  const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: look at it before the next session." : null;
+  const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: its cause must be found and fixed before the next session, and before the desk is switched on again." : null;
   const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
   const now = (input.now ?? []).map(nowWords);
   const extras = [...new Set([bare, ordersLeft, testFailed, autoTodo(input), ...now.map((n) => n.todo)])].filter((x): x is string => x !== null);

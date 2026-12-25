@@ -262,7 +262,12 @@ export function armingOf(v: StandingView, age: AnswerAge): Arming {
   return age === "current" || read === "not_known" ? read : "late";
 }
 
-export const LIMITS_DIFFER_WORDS = "Your yes was given for other limits than the server holds now, so it does not count as it stands. Give it again. Until then do not count on it being off.";
+/**
+ * Said before every request for a new yes whose reason is not known here: a yes given over a fault that is still there
+ * would arm into it. Where the fault itself is known, the words say "until the cause is fixed" outright.
+ */
+export const CAUSE_FIRST_WORDS = "If a fault stopped the desk, its cause must be fixed first.";
+export const LIMITS_DIFFER_WORDS = `Your yes was given for other limits than the server holds now, so it does not count as it stands. ${CAUSE_FIRST_WORDS} Then give it again. Until then do not count on it being off.`;
 
 /**
  * The state as the owner reads it: a word, a tone and one sentence. Green is for one case only: on, with figures the
@@ -283,7 +288,9 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
   // What an old answer says is said as that, in one place for every state.
   const told = (sentence: string): string => (age === "current" ? sentence : `${age === "late" ? "When last read" : "By an answer of no known age"}: ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`);
   if (read === "off") {
-    const sentence = v.endedBy === null ? "Automatic arming is off." : `Off since ${bothTimes(v.endedBy.ts) ?? NO_TIME} because ${endWords(v.endedBy)}. It stays off until you switch it on again.`;
+    // Only his own word needs no cause fixed: any other end, one that cannot be read too, may be a fault.
+    const until = v.endedBy?.reason === "OWNER" ? "you switch it on again" : "the cause is fixed and you switch it on again";
+    const sentence = v.endedBy === null ? "Automatic arming is off." : `Off since ${bothTimes(v.endedBy.ts) ?? NO_TIME} because ${endWords(v.endedBy)}. It stays off until ${until}.`;
     return { ...aged("Off", "neutral"), sentence: told(sentence) };
   }
   if (read === "suspended") {
@@ -300,7 +307,7 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
 /** "Matches the server": yes, no, not checked yet or not known, and for no what that means in words. */
 export function matchWords(v: StandingView): { word: "yes" | "no" | "not checked yet" | "not known"; tone: SwitchTone; detail: string | null } {
   if (v.figuresMatch === true) return { word: "yes", tone: "good", detail: null };
-  if (v.figuresMatch === false) return { word: "no", tone: "bad", detail: "Your yes was given for other limits than the server holds now. It must be given again." };
+  if (v.figuresMatch === false) return { word: "no", tone: "bad", detail: `Your yes was given for other limits than the server holds now. ${CAUSE_FIRST_WORDS} Then it must be given again.` };
   if (v.notChecked) return { word: "not checked yet", tone: "warn", detail: v.checkedBefore ? "The server's last check was before you gave this yes." : null };
   return { word: "not known", tone: "warn", detail: "The api does not say whether these limits are the ones the server holds now." };
 }
