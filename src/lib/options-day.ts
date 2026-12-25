@@ -27,7 +27,7 @@ const pct = (f: number) => `${Math.round(f * 100)}%`;
  */
 export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   SIZE_ZERO: `Too dear to size: at ${usd(STARTING_CAPITAL_USD)} one entry may commit ${pct(EQUITY_FRACTION)} of equity, so one contract must ask ${usd(MAX_ASK_USD)} or less.`,
-  NOT_ARMED: "Not armed: the owner has not armed this session.",
+  NOT_ARMED: "Not armed: no arming was in force.",
   ARM_EXPIRED: "The arming window had ended.",
   ARM_NOT_STARTED: "The arming window had not started.",
   QUOTE_MISSING: "No quote for the contract.",

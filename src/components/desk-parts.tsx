@@ -64,7 +64,7 @@ export function ProtectionRecord({ orders }: { orders: ApiResult<Counted<OrderEv
           </p>
           <Explain summary="What counts as clean">
             <p className="text-muted-foreground text-xs">
-              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. Reconcile and latch checks are not part of this strip. Counted on the account the api serves: the count starts again when the account changes.
+              Clean: every entry that filled reached &quot;protected&quot; and nothing was rejected, left unresolved or missing its stop. The live account check and latch checks are not part of this strip. Counted on the account the api serves: the count starts again when the account changes.
             </p>
           </Explain>
           {orders.ok && orders.data.older ? (

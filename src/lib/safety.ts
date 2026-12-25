@@ -413,7 +413,7 @@ const unfundedOff = (s: SnapshotRow, funded: ReadonlySet<string>): boolean =>
 function notTakenUp(off: readonly SnapshotRow[]): string {
   const lead = "The api recorded the arming, but execution reports";
   const codes = [...new Set(off.flatMap((s) => s.state.disarmed_codes ?? []))].sort();
-  if (codes.length > 0) return `${lead} it disarmed since: ${codes.join(", ")}. No entry is sent until the owner arms again.`;
+  if (codes.length > 0) return `${lead} it disarmed since: ${codes.join(", ")}. No entry is sent until a new arming is in force.`;
   return `${lead} it is not armed and gives no disarm code. Execution takes an arming up within seconds; if this stays, it refused the arming and no entry is sent. Its log says why (ARM_REFUSED).`;
 }
 
@@ -504,8 +504,8 @@ export function safetyView(input: SafetyInput): SafetyView {
             : a.armed
               ? "The arming window has ended."
               : a.disarm
-                ? `Disarmed ${nyStamp(a.disarm.ts)}, ${DISARM_WHY[a.disarm.reason_code] ?? a.disarm.reason_code}. Trading is off until the owner arms it.`
-                : "Trading is off until the owner arms it.",
+                ? `Disarmed ${nyStamp(a.disarm.ts)}, ${DISARM_WHY[a.disarm.reason_code] ?? a.disarm.reason_code}. Trading is off: no arming is in force.`
+                : "Trading is off: no arming is in force.",
         source: "control",
         stale: false,
         conflict,

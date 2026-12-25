@@ -80,7 +80,7 @@ export default async function LivePage() {
         </When>
       </Pane>
 
-      <Pane name="Reconcile">
+      <Pane name="Live account check">
         <When p={desk}>{(d) => <Reconcile d={d} />}</When>
       </Pane>
     </>
@@ -158,13 +158,15 @@ function Reconcile({ d }: { d: Desk }) {
   const reconcile = exec ? checkReading(exec, "reconcile") : null;
   return (
     <Card aria-labelledby="rec-h">
-      <CardTitle id="rec-h" icon={Scale}>Reconcile</CardTitle>
+      <CardTitle id="rec-h" icon={Scale}>Live account check</CardTitle>
+      {/* Named for what it is: execution's running check. The end-of-day check is another one, and this card never stands in for it. */}
+      <p className="text-muted-foreground mt-1 text-xs">Execution&apos;s running check of its journal against the broker. The end-of-day check is separate and is not shown here.</p>
       {!d.health.ok ? (
-        <div className="mt-2"><ReadFailed what="Reconcile state" r={d.health} source={SOURCES.reconcile} /></div>
+        <div className="mt-2"><ReadFailed what="Live account check" r={d.health} source={SOURCES.reconcile} /></div>
       ) : !exec ? (
-        <div className="mt-2"><NotReported what="Reconcile state" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
+        <div className="mt-2"><NotReported what="Live account check" why="The execution service has not reported." source={SOURCES.reconcile} /></div>
       ) : !reconcile || reconcile.kind === "missing" ? (
-        <div className="mt-2"><NotReported what="Reconcile state" why="Execution's heartbeat carries no reconcile check." source={SOURCES.reconcile} /></div>
+        <div className="mt-2"><NotReported what="Live account check" why="Execution's heartbeat does not carry this check." source={SOURCES.reconcile} /></div>
       ) : reconcile.kind === "unknown" ? (
         // Execution itself is not ok (STALE, CONTRACT_MISMATCH, down): its last reconcile answer is not current (rule 7).
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="reconcile-unknown">
