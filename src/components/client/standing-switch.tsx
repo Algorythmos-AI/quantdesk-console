@@ -21,6 +21,7 @@ import {
   grantHeaders,
   grantProblems,
   NO_CALLS,
+  notOnYetWords,
   postStanding,
   REVOKE,
   revokeBody,
@@ -213,18 +214,23 @@ function GiveReview({ account, figures }: { account: string; figures: StandingFi
   );
 }
 
-/** The answers to the last grant and the last withdrawal, the one sent last first. */
-function Results({ now }: { now: StandingCalls }) {
+/**
+ * The answers to the last grant and the last withdrawal, the one sent last first. A yes the api took is not yet the
+ * order service's: its line says so, and to look again.
+ */
+export function Results({ now }: { now: StandingCalls }) {
   const order: StandingAction[] = latest === GRANT ? [GRANT, REVOKE] : [REVOKE, GRANT];
   const shown = order.filter((a) => now[a].sending || now[a].outcome !== null);
   return (
     <div role="status" aria-live="polite" data-testid="switch-result" className="space-y-1">
       {shown.map((a, i) => {
         const { outcome, crossed } = now[a];
+        const notOnYet = notOnYetWords(a, outcome);
         return (
           <p key={a} className="flex flex-wrap items-center gap-2 text-sm" data-call={a}>
             {outcome ? <Badge tone={outcome.tone}>{outcome.headline}</Badge> : <Badge tone="warn" unknown>Sending: {LABEL[a]}</Badge>}
             <span>{outcome ? `${i > 0 ? "Before that. " : ""}${LABEL[a]}: ${outcome.detail}` : "Sent, no answer yet. Its answer will show here."}</span>
+            {notOnYet !== null ? <span className="text-warn basis-full font-semibold" data-testid="switch-not-on-yet">{notOnYet}</span> : null}
             {crossed ? <span className="text-warn basis-full font-semibold" data-testid="switch-crossed">{CROSSED_WORDS}</span> : null}
           </p>
         );

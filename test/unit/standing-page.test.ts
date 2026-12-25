@@ -347,7 +347,8 @@ describe("a yes the order service has not answered, on the card", () => {
   });
 
   it("with a report later than the yes, on is on and a suspension long after it is a suspension", () => {
-    expect(badge(state(yes("on", AFTER)))!.slice(1, 4).map((x, i) => (i === 1 ? "" : x!.trim()))).toEqual(["good", "", "On"]);
+    const on = badge(state(yes("on", AFTER)));
+    expect([on![1], on![3]!.trim()]).toEqual(["good", "On"]);
     expect(state(yes("on", AFTER))).toContain("Automatic arming is on.");
     const long = state(read("suspended", {}, KILL));
     expect(long).toContain("because a kill was set. It stays suspended until the cause is fixed and you switch it on again.");
@@ -360,7 +361,7 @@ describe("the answer to a yes, as it is drawn", () => {
   const done = (action: "standing_grant" | "standing_revoke", status: number, body: unknown) => ({ ...NO_CALLS, [action]: { sending: false, outcome: standingOutcome(action, status, body), crossed: false } });
   const drawn = (now: Parameters<typeof Results>[0]["now"]) => renderToStaticMarkup(h(Results, { now }));
 
-  it("accepted and audited says in the same line that it is not on yet, and to look again", () => {
+  it("accepted and audited says in the same line that this alone does not switch it on, and to look again", () => {
     const html = drawn(done("standing_grant", 200, ok));
     expect(html).toContain("Accepted and audited");
     expect(html).toContain(NOT_ON_YET_WORDS);

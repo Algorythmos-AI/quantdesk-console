@@ -332,6 +332,8 @@ const AUTO_NOTE: Record<ArmingSaid, string> = {
   suspended: " Automatic arming is suspended: the Switch page says why.",
   limits_differ: ` ${LIMITS_DIFFER_WORDS}`,
   unreported: " Your yes stands, but the order service has not reported: the desk may still arm itself.",
+  unanswered: " Your yes is in, but the order service has not answered it yet: the desk may still arm itself.",
+  still_suspended: " Automatic arming still says suspended after your yes: the Switch page says when to look again.",
   not_known: " This page could not read whether automatic arming is on: do not count on it being off.",
 };
 /** The same from an answer that is late or of no known age: what it said, as of when it was read. */
@@ -341,17 +343,22 @@ const AUTO_WAS: Record<ArmingSaid, string> = {
   suspended: "automatic arming was suspended",
   limits_differ: "your yes was for other limits than the server held",
   unreported: "your yes stood, and the order service had not reported",
+  unanswered: "your yes was in, and the order service had not answered it",
+  still_suspended: "automatic arming still said suspended after your yes",
   not_known: "it was not known whether automatic arming was on",
 };
 const autoNoteOf = (i: MorningInput): string => (i.auto === "late" ? ` When last read, ${AUTO_WAS[i.autoSaid.arming]}. That answer is late, or of no known age: do not count on it being off.` : AUTO_NOTE[i.auto]);
 /** What automatic arming itself asks of the owner, on any night. */
 const AUTO_TODO: Partial<Record<Arming, string>> = {
   suspended: "Automatic arming is suspended. Open Switch to see why, and once the cause is fixed give a new yes there.",
+  // A yes was given a moment ago: it may yet count, so he is asked to look again before he is asked for another.
+  still_suspended: "Automatic arming still says suspended after your yes. Open Switch in a few minutes. If it still says so 4 minutes after the yes, its cause must be fixed first. Then give a new yes there.",
   limits_differ: `Your yes was given for other limits than the server holds now. ${CAUSE_FIRST_WORDS} Then give a new yes on the Switch page.`,
 };
 /** What follows from the same two in a late answer, once he has seen on the Switch page what is so now. */
 const AUTO_TODO_LATE: Partial<Record<Arming, string>> = {
   suspended: "If it still is, its cause must be fixed first. Then give a new yes there.",
+  still_suspended: "If it still is, its cause must be fixed first. Then give a new yes there.",
   limits_differ: `${CAUSE_FIRST_WORDS} Then, if the limits still differ, give a new yes there.`,
 };
 /** A late answer that said so still asks: nothing says that it was put right since. */
@@ -360,7 +367,9 @@ function autoTodo(i: MorningInput): string | null {
   return todo === undefined ? null : i.auto === "late" ? `When last read, ${AUTO_WAS[i.autoSaid.arming]}. Open Switch to see what is so now. ${AUTO_TODO_LATE[i.autoSaid.arming]}` : todo;
 }
 /** The api ends a yes at any disarm and any kill: one that is in force was given after every such stop. */
-const YES_IN_FORCE: readonly Arming[] = ["on", "limits_differ", "suspended", "unreported"];
+const YES_IN_FORCE: readonly Arming[] = ["on", "limits_differ", "suspended", "unreported", "unanswered", "still_suspended"];
+/** The readings that are said beside a stop of his that still holds, though a yes was given since: none of them is "on". */
+const NOT_ON: readonly Arming[] = ["suspended", "unanswered", "still_suspended"];
 
 /** Whether it armed: no record is no; a record is a yes only once execution took it up, and otherwise says as much as that does. */
 function armedFact(input: MorningInput): { fact: Fact; record: Fact } {
@@ -532,7 +541,7 @@ export function morningView(input: MorningInput): MorningView {
   const rootKill = inForce.some((s) => s.what === "kill" && s.engine === null);
   // Whether a disarm still holds is known only from an answer that says automatic arming is off: a newer yes would have ended it.
   const mayBeOver = inForce.some((s) => s.what === "disarm") && !rootKill && input.auto !== "off";
-  const autoNote = ownStops.length === 0 || (inForce.length > 0 && renewed && input.auto !== "suspended") ? "" : autoNoteOf(input);
+  const autoNote = ownStops.length === 0 || (inForce.length > 0 && renewed && !NOT_ON.includes(input.auto)) ? "" : autoNoteOf(input);
   // A stop that is over: what it was and what became of it, beside the verdict the night has without it.
   const over = ownStops.length === 0 || inForce.length > 0 ? "" : `${ownWords}, and ${ownStops.some((s) => s.standing) ? "you have given a new yes since" : "that stop is no longer on"}.${autoNote}`;
   const after = over === "" ? "" : ` ${over}`;

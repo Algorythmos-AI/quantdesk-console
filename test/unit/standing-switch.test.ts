@@ -855,9 +855,11 @@ describe("a yes the order service has not answered", () => {
     }
   });
 
-  it("the answer to a yes the api took says beside it that it is not on yet, and to look again", () => {
+  it("the answer to a yes the api took says beside it that this alone does not switch it on, and to look again", () => {
     const ok = { record: { type: "standing_grant" }, audit: { seq: 12, hash: "00" } };
-    expect(NOT_ON_YET_WORDS).toBe("It is not on yet: the order service has not answered this yes. Look at the state on this page again in a few minutes.");
+    expect(NOT_ON_YET_WORDS).toBe("This alone does not switch it on: the order service has to answer your yes first. It is on only when the state on this page says so: look again in a few minutes.");
+    // The line stays while the state beside it is read anew: it says nothing that a later "on" would make untrue.
+    expect(NOT_ON_YET_WORDS).not.toMatch(/is not on|not on yet|has not answered/);
     expect(standingOutcome("standing_grant", 200, ok)).toMatchObject({ tone: "good", headline: "Accepted and audited" });
     expect(notOnYetWords("standing_grant", standingOutcome("standing_grant", 200, ok))).toBe(NOT_ON_YET_WORDS);
     // Taken without an audit entry, or with the audit row not written: it was taken all the same.
