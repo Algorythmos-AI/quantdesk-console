@@ -10,6 +10,7 @@ import { consoleUnreachable, drawIfReachable } from "./reach";
 
 /** The pages, in order: every one keeps the address it always had. */
 export const NAV = [
+  { href: "/morning", label: "Morning", group: "Desk" },
   { href: "/", label: "Today", group: "Desk" },
   { href: "/options", label: "Options", group: "Desk" },
   { href: "/live", label: "Live", group: "Desk" },

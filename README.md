@@ -7,6 +7,7 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 
 | Page | Shows |
 |---|---|
+| `/morning` | How the last session went, what needs the owner, and what comes next: one verdict, the first rule that applies deciding (`src/lib/morning.ts`). It only reads. It cannot say "Worked" while the api does not serve the end-of-day check of the books and the bot's finish: those rows read "Not visible here", and an ordinary night reads "Not known". |
 | `/` Today | Safety tiles (arming and expiry, root kill, per-engine kill, latches): three states, never colour alone, never "all clear" while a source is late, unknown or in dispute. Owner controls. |
 | `/options` | The first live engine. Now (arming, kill, entries-off codes including execution's pauses and disarm codes, heartbeat), today's decisions (intents, entries, refusals in words, and the api's day count from `GET /decisions`), positions (protected at broker, stop, time in trade, risk to the stop, execution's mark, open P&L and R now), fills and TCA, an expiry-day banner when a held contract expires today, focus names and the edition, the protection record. |
 | `/live` | The arming record's four dollar limits and the engine budgets, what US$500 means for one contract (`src/lib/capital.ts`), delivered shares by id from `GET /deliveries` with a Close button on each open one, budgets used and left, latches, positions with a "protected at broker" badge, working orders, the live account check, service levels. Owner controls. |
