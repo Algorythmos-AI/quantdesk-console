@@ -30,7 +30,7 @@ deployed console, and no test or script does either except against the local moc
 4. **Copy, never import, from `trading-lab-research`**, only at `96b66c09` via `git show`. Every ported file starts with
    `// Ported from trading-lab-research@96b66c09 <path>; changes: <one line>`. Nothing RESTRICTED is copied: no `research/specs/**`,
    `knowledge/**`, hypothesis or decision prose, setup names or headlines. No "paper" wording and no production decision ids in code, except the environment label (`PAPER`) that
-   the console shows from the snapshot's `env` (D-032), in the banner and the arm dialog only.
+   the console shows from the snapshot's `env` (D-032), in the banner, the arm dialog and the Switch dialog only.
 5. **D-016.** No `Co-Authored-By` trailer and no AI-tool mention anywhere: commits, PR text, code, docs.
    Author and committer: `skalaliya <skalaliya@gmail.com>`.
 6. **Contracts** are core's. `contracts/` is a verbatim vendored copy with its lock; `src/gen/` is generated from it

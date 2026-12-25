@@ -1,6 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { autoAnswer } from "../mock-api/auto";
 import { expect, scan, test } from "./fixtures";
+
+const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 
 // The morning page, drawn by the real console against the mock api. The mock desk lives on the real clock, so which
 // night is reported changes with the hour and the day the tests run: what is asserted here holds at any hour. The
@@ -111,17 +114,25 @@ test("no calendar: the night and tonight are not known, never a weekday guess", 
 test("a latch on a snapshot row is a problem, said in plain words", async ({ page, scenario }) => {
   await scenario("latched");
   await page.goto("/morning");
-  await expect(verdict(page)).toHaveAttribute("data-verdict", "red");
-  await expect(page.getByTestId("verdict-word")).toHaveText("Problem");
+  await expect(verdict(page)).toBeVisible();
+  // While a session is open the night reported is the day before: the limit of today is told as now, and is asked for,
+  // but it is no fault of that night. The seeded calendar opens every weekday, 09:30 to 16:00 New York.
+  const ny = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
+  const minute = ny.getHours() * 60 + ny.getMinutes();
+  const running = ny.getDay() % 6 !== 0 && minute >= 570 && minute < 960;
+  await expect(page.getByTestId("morning-running")).toHaveCount(running ? 1 : 0);
+  await expect(verdict(page)).toHaveAttribute("data-verdict", running ? "not_known" : "red");
+  await expect(page.getByTestId("verdict-word")).toHaveText(running ? "Not known" : "Problem");
   await expect(verdict(page)).toContainText(/the loss limit for the day is on/i);
-  await expect(page.getByTestId("morning-needs").locator("li").first()).toBeVisible();
+  if (running) await expect(verdict(page)).toContainText("Now, and no part of this night: a safety latch is on");
+  await expect(page.getByTestId("morning-needs")).toContainText("Open Today to see the latch and what it holds off.");
 });
 
 test("the page only reads: no button, form or field of its own, and automatic arming is one read-only line", async ({ page }) => {
   await page.goto("/morning");
   await expect(verdict(page)).toBeVisible();
   await expect(page.locator("main").locator("button, form, input, select, textarea, [role='switch'], [role='checkbox']")).toHaveCount(0);
-  await expect(page.getByTestId("morning-auto")).toHaveText(/Automatic arming:\s*not visible here/);
+  await expect(page.getByTestId("morning-auto")).toHaveText(/Automatic arming:\s*Not known\s*Open Switch/);
   // No amount of money anywhere on it: trades are a count and a word.
   await expect(page.locator("main")).not.toContainText(/\$|USD/);
 });
@@ -142,5 +153,41 @@ test("each link under Look closer leads to its page", async ({ page }) => {
     await page.goto("/morning");
     await page.getByTestId("morning-closer").getByRole("link", { name: new RegExp(`^${name}`) }).click();
     await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : `${path}$`}`));
+  }
+});
+
+test("automatic arming is said in the Switch page's own word, and leads there", async ({ page, request }) => {
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const given = { granted: true, granted_at: at, figures_match: true, figures_checked_at: new Date().toISOString() };
+  for (const [auto, word] of [
+    [autoAnswer(given, { state: "on", reported_at: at }), "On"],
+    [autoAnswer({ ...given, figures_match: false }, { state: "on", reported_at: at }), "Limits differ"],
+    [autoAnswer(), "Off"],
+    [autoAnswer(given, { state: "not_known" }), "Not known"],
+  ] as const) {
+    await request.post(`${API}/__auto`, { data: { auto } });
+    await page.goto("/morning");
+    await expect(page.getByTestId("morning-auto")).toHaveText(new RegExp(`Automatic arming:\\s*${word}\\s*Open Switch`));
+    expect(await scan(page)).toEqual([]);
+    await page.getByTestId("morning-auto").getByRole("link").click();
+    await expect(page).toHaveURL(/\/switch$/);
+    await expect(page.getByTestId("switch-state")).toContainText(word);
+  }
+});
+
+test("at twice the text size on a 375 px phone, nothing of Morning or of Switch runs past the screen", async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const at = new Date(Date.now() - 60_000).toISOString();
+  await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: at, figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });
+  for (const path of ["/morning", "/switch"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toContainText("Automatic arming");
+    if (path === "/morning") await expect(page.getByTestId("local-time").first()).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const past = await page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      return [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > width + 1).map((e) => `${e.closest("[data-testid]")?.getAttribute("data-testid")}: ${(e.textContent ?? "").slice(0, 40)}`);
+    });
+    expect(past, path).toEqual([]);
   }
 });
