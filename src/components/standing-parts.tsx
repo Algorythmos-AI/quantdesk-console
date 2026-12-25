@@ -41,7 +41,13 @@ export function SwitchStateCard({ read, now }: { read: StandingRead; now: Date }
         </p>
       ) : null}
       {v.state === "on" && v.figuresMatch !== true ? (
-        <p className="text-warn mt-1 text-sm">{v.figuresMatch === false ? "The limits it was given for are not the ones the server holds now: see below." : "Whether its limits are the ones the server holds now is not known: see below."}</p>
+        <p className="text-warn mt-1 text-sm">
+          {v.figuresMatch === false
+            ? "The limits it was given for are not the ones the server holds now: see below."
+            : v.notChecked
+              ? "The server has not checked its limits yet: see below."
+              : "Whether its limits are the ones the server holds now is not known: see below."}
+        </p>
       ) : null}
       {given !== null || reported !== null ? (
         <p className="text-muted-foreground mt-2 text-xs">
@@ -58,11 +64,13 @@ const asRecord = (f: StandingFigures): ArmRecord => ({ ...f, account_ref: "", is
 
 /**
  * The limits the standing yes was given for, listed as the Live page lists an arming's, and whether the api says they
- * are the ones the server holds now. No figure is drawn that could not be read in full.
+ * are the ones the server holds now. When it is off there is nothing to match, so that is left out. No figure is
+ * drawn that could not be read in full.
  */
 export function SwitchLimitsCard({ read }: { read: StandingRead }) {
   const v = read.view;
   const m = matchWords(v);
+  const checked = bothTimes(v.checkedAt);
   const none = !read.ok
     ? "The limits could not be read, so none are drawn."
     : v.granted === false
@@ -79,10 +87,13 @@ export function SwitchLimitsCard({ read }: { read: StandingRead }) {
       ) : (
         <p className="text-muted-foreground mt-2 text-sm">{none}</p>
       )}
-      <p className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="switch-match" data-match={m.word.replace(" ", "-")}>
-        <Badge tone={m.tone} unknown={m.word === "not known"}>Matches the server: {m.word}</Badge>
-        {m.detail ? <span>{m.detail}</span> : null}
-      </p>
+      {v.state !== "off" ? (
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="switch-match" data-match={m.word.replaceAll(" ", "-")}>
+          <Badge tone={m.tone} unknown={m.word === "not known" || m.word === "not checked yet"}>Matches the server: {m.word}</Badge>
+          {m.detail ? <span>{m.detail}</span> : null}
+          {checked !== null ? <span className="text-muted-foreground text-xs">{`Last checked ${checked}.`}</span> : null}
+        </p>
+      ) : null}
     </Card>
   );
 }

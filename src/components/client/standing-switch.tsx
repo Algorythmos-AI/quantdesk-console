@@ -10,7 +10,6 @@ import { KNOWN_ENGINES } from "@/lib/engines";
 import { envWords } from "@/lib/env";
 import { usd } from "@/lib/format";
 import {
-  ACCOUNT_LABEL,
   afterAttempt,
   beginStanding,
   CROSSED_WORDS,
@@ -100,15 +99,7 @@ export function WithdrawConfirm({ accounts, named, onName }: { accounts: readonl
           </select>
         </label>
       ) : null}
-      {accounts.length === 0 ? (
-        <>
-          <p className="text-warn">The account list is not in, so this names no account unless you type its label. It can be sent either way; the api may refuse one that names none.</p>
-          <label className="block">
-            Account label, if you know it (never an account number)
-            <input className={field} value={named} onChange={(e) => onName(e.target.value)} pattern={ACCOUNT_LABEL} title="A label such as paper-main: small letters, digits and dashes" autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} />
-          </label>
-        </>
-      ) : null}
+      {accounts.length === 0 ? <p>No account is known here, so this names none: it ends every standing yes.</p> : null}
     </div>
   );
 }

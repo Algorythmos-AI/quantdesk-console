@@ -31,6 +31,13 @@ export interface StandingFigures {
   max_gross_usd: number;
 }
 
+/** What ended the last standing yes. A part that was not reported is null; a reason that is no code is "". */
+export interface StandingEnd {
+  action: string | null;
+  reason: string | null;
+  ts: string | null;
+}
+
 export interface StandingView {
   state: SwitchState;
   why: NotKnownWhy | null;
@@ -44,6 +51,11 @@ export interface StandingView {
   figures: StandingFigures | null;
   /** True or false only as the api said it; null for anything else. */
   figuresMatch: boolean | null;
+  /** The api says the server has not checked the figures yet (`figures_match` is null, not missing). */
+  notChecked: boolean;
+  checkedAt: string | null;
+  /** Null when the api does not say that anything ended a yes. */
+  endedBy: StandingEnd | null;
 }
 
 /** What the page's read of the control state came to. A failed read still has a view: not known. */
@@ -56,13 +68,15 @@ const isUsd = (v: unknown): v is number => typeof v === "number" && Number.isFin
 /** A code a page may print: capitals, digits and underscores, starting with a letter. A run of digits is not one. */
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const isCode = (v: unknown): v is string => isStr(v) && CODE.test(v);
+/** An action of the audit log, as the api spells one: small letters and underscores. */
+const ACTION = /^[a-z][a-z_]{1,39}$/;
 const ENGINE = /^[a-z][a-z0-9_]{1,23}$/;
 /** An instant with its offset. `Date.parse` alone is lenient, and a day with no time is not an instant. */
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const isInstant = (v: unknown): v is string => isStr(v) && INSTANT.test(v) && Number.isFinite(Date.parse(v));
 const STATES: readonly string[] = ["on", "off", "suspended", "not_known"];
 
-const NOTHING = { reasonCode: null, since: null, reportedAt: null, granted: null, grantedAt: null, figures: null, figuresMatch: null } as const;
+const NOTHING = { reasonCode: null, since: null, reportedAt: null, granted: null, grantedAt: null, figures: null, figuresMatch: null, notChecked: false, checkedAt: null, endedBy: null } as const;
 
 /** The view of a read that failed: not known, and nothing else is known either. */
 export const READ_FAILED: StandingView = { state: "not_known", why: "read_failed", ...NOTHING };
@@ -78,6 +92,12 @@ function figuresOf(v: unknown): StandingFigures | null {
   if (!isUsd(v.per_trade_max_loss_usd) || !isUsd(v.per_day_max_loss_usd) || !isUsd(v.per_week_max_loss_usd) || !isUsd(v.max_gross_usd)) return null;
   if (typeof v.max_positions !== "number" || !Number.isInteger(v.max_positions) || v.max_positions < 0) return null;
   return { budgets, per_trade_max_loss_usd: v.per_trade_max_loss_usd, per_day_max_loss_usd: v.per_day_max_loss_usd, per_week_max_loss_usd: v.per_week_max_loss_usd, max_positions: v.max_positions, max_gross_usd: v.max_gross_usd };
+}
+
+function endOf(v: unknown): StandingEnd | null {
+  if (!isObj(v)) return null;
+  const reason = v.reason === null || v.reason === undefined ? null : isCode(v.reason) ? v.reason : "";
+  return { action: isStr(v.action) && ACTION.test(v.action) ? v.action : null, reason, ts: isInstant(v.ts) ? v.ts : null };
 }
 
 /**
@@ -104,6 +124,9 @@ export function standingView(body: unknown): StandingView {
     grantedAt: isInstant(auto.granted_at) ? auto.granted_at : null,
     figures: figuresOf(auto.grant_figures),
     figuresMatch: auto.figures_match === true ? true : auto.figures_match === false ? false : null,
+    notChecked: auto.figures_match === null,
+    checkedAt: isInstant(auto.figures_checked_at) ? auto.figures_checked_at : null,
+    endedBy: endOf(auto.ended_by),
   };
 }
 
@@ -147,6 +170,28 @@ export function reasonWords(code: string | null): string {
   return known(REASON_WORDS, code) ?? notListed(code);
 }
 
+/** What ended a standing yes, in plain words that follow "because". */
+const END_WORDS: Readonly<Record<string, string>> = {
+  disarm: "trading was disarmed",
+  kill: "a kill was set",
+  kill_clear: "a kill was cleared",
+  standing_revoke: "your standing yes was withdrawn",
+};
+
+function endWords(e: StandingEnd): string {
+  const listed = e.action === null ? null : known(END_WORDS, e.action);
+  const what = listed ?? (e.action === null ? "of an action that could not be read" : `of the action ${e.action}, which is not in the list yet`);
+  // A withdrawal is its own reason.
+  if (e.reason === null) return e.action === "standing_revoke" ? what : `${what} (no reason was reported)`;
+  if (e.reason === "") return `${what} (the reason could not be read)`;
+  if (e.reason === "OWNER") return `${what} by the owner`;
+  const why = known(REASON_WORDS, e.reason);
+  if (why === what) return what;
+  // The reason of a kill is the code its sender typed: one that is not in the table is not a gap in it.
+  if (why === null && (e.action === "kill" || e.action === "kill_clear")) return `${what}, with the reason code ${e.reason}`;
+  return `${what}: ${reasonWords(e.reason)}`;
+}
+
 const sydneyFmt = new Intl.DateTimeFormat("en-US", { timeZone: "Australia/Sydney", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** An instant in Sydney, the owner's time, and in New York, the desk's; null when it is not an instant that can be read. */
@@ -168,6 +213,7 @@ export interface SwitchHead {
   sentence: string;
 }
 
+const NO_TIME = "a time that was not reported";
 const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
   no_report: "the order service has not reported",
   not_said: "the api's answer does not say",
@@ -185,9 +231,12 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
   }
   const aged = (word: string, tone: SwitchTone, unknown = false): Pick<SwitchHead, "word" | "tone" | "unknown"> =>
     age === "current" ? { word, tone, unknown } : age === "late" ? { word: `${word}, but late`, tone: tone === "bad" ? "bad" : "warn", unknown } : { word: `${word}, age unknown`, tone: tone === "bad" ? "bad" : "warn", unknown: true };
-  if (v.state === "off") return { ...aged("Off", "neutral"), sentence: "Automatic arming is off." };
+  if (v.state === "off") {
+    const sentence = v.endedBy === null ? "Automatic arming is off." : `Off since ${bothTimes(v.endedBy.ts) ?? NO_TIME} because ${endWords(v.endedBy)}. It stays off until you switch it on again.`;
+    return { ...aged("Off", "neutral"), sentence };
+  }
   if (v.state === "suspended") {
-    const since = bothTimes(v.since) ?? "a time that was not reported";
+    const since = bothTimes(v.since) ?? NO_TIME;
     return { ...aged("Suspended", "bad"), sentence: `Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays off until the cause is fixed and you switch it on again.` };
   }
   const sentence = "Automatic arming is on.";
@@ -196,10 +245,11 @@ export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
   return v.figuresMatch === false ? { word: "On, limits differ", tone: "warn", unknown: false, sentence } : { word: "On, limits not checked", tone: "warn", unknown: true, sentence };
 }
 
-/** "Matches the server": yes, no or not known, and for no what that means in words. */
-export function matchWords(v: StandingView): { word: "yes" | "no" | "not known"; tone: SwitchTone; detail: string | null } {
+/** "Matches the server": yes, no, not checked yet or not known, and for no what that means in words. */
+export function matchWords(v: StandingView): { word: "yes" | "no" | "not checked yet" | "not known"; tone: SwitchTone; detail: string | null } {
   if (v.figuresMatch === true) return { word: "yes", tone: "good", detail: null };
   if (v.figuresMatch === false) return { word: "no", tone: "bad", detail: "Your yes was given for other limits than the server holds now. It must be given again." };
+  if (v.notChecked) return { word: "not checked yet", tone: "neutral", detail: null };
   return { word: "not known", tone: "warn", detail: "The api does not say whether these limits are the ones the server holds now." };
 }
 
@@ -251,10 +301,6 @@ export function grantHeaders(code: string): Record<string, string> {
   return { ...CONTROL_CALL_HEADERS, "x-qd-step-up": code.trim() };
 }
 
-/** An account's label as core's contract spells one (`$defs/account_ref`): never a number, no run of four digits. */
-export const ACCOUNT_LABEL = "(?!.*[0-9]{4})[a-z][a-z0-9\\-]{1,31}";
-const isLabel = (v: string): boolean => new RegExp(`^${ACCOUNT_LABEL}$`).test(v);
-
 /**
  * The accounts a withdrawal may name: the ones the control state lists now; after a read that failed, the ones this
  * browser last knew (`before`); before any, the ones the engines' snapshots name.
@@ -264,14 +310,12 @@ export function withdrawNames(listed: readonly string[], before: readonly string
 }
 
 /**
- * The body of a withdrawal. The one account known is named. Among several, only the one the owner picked (`named`);
- * with none known, the label the owner typed, when it is one. Otherwise it names none: it is sent all the same, and
- * the api says whether it takes it.
+ * The body of a withdrawal. The one account known is named; among several, only the one the owner picked (`named`).
+ * Otherwise it names none, and the api then ends every standing yes.
  */
 export function revokeBody(accounts: readonly string[], named = ""): Record<string, unknown> {
   if (accounts.length === 1) return { account_ref: accounts[0] };
-  const own = named.trim();
-  return (accounts.length === 0 ? isLabel(own) : accounts.includes(own)) ? { account_ref: own } : {};
+  return accounts.includes(named) ? { account_ref: named } : {};
 }
 
 /** The headers of a withdrawal: no code. */
@@ -320,7 +364,7 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
 };
 
 const READ_AGAIN = "The state on this page is read again now: it says what is so.";
-const NAME_IT = "Name the account and send it again. Until it is taken, a kill (Stop, at the top of this page) needs no account and stops new entries.";
+const SEND_AGAIN = "Load this page again and send it again. Until it is taken, a kill (Stop, at the top of this page) needs no account and stops new entries.";
 const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
 
 /**
@@ -352,7 +396,7 @@ export function standingOutcome(action: StandingAction, status: number, body: un
       const w = known(REFUSAL_WORDS, c);
       return w === null ? notListed(c) : `${w} (${c})`;
     });
-    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.${action === REVOKE && has("INVALID") ? ` ${NAME_IT}` : ""}` };
+    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.${action === REVOKE && has("INVALID") ? ` ${SEND_AGAIN}` : ""}` };
   }
   return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${CHECK}` };
 }
