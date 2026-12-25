@@ -495,7 +495,8 @@ function latchesOf(r: MorningReads, night: Night): { night: string[]; now: NowIt
 /**
  * Whether the reads still say that no engine reached its own loss limit on the session's day (`latchesOf` says when one
  * did). Every engine's rows, all made on that day after the close, do. Once that day is over only the trades can: an
- * engine that sold nothing lost nothing. A limit is not worked out from a trade's result here: execution counts part
+ * engine that sold nothing lost nothing. The api dates a trade by its last fill and past its limit leaves out the oldest,
+ * so one closed after that day may hide a part sold on it: then it is not known either. A limit is not worked out from a trade's result here: execution counts part
  * sales too, by the limits of the arming it had.
  */
 function engineLimitSeenOf(r: MorningReads, night: Night, window: { open: number; close: number } | null, trades: MorningInput["trades"]): boolean {
@@ -506,7 +507,8 @@ function engineLimitSeenOf(r: MorningReads, night: Night, window: { open: number
     const read = r.snapshots[e];
     return read?.ok === true && read.data.skipped === 0 && read.data.rows.length > 0 && read.data.rows.every(ofTheDay);
   });
-  return rowsTell || (trades.read === "yes" && trades.count === 0 && r.trades.ok && r.trades.data.open === 0);
+  const dayStart = nyInstant(night.day, 0, 0);
+  return rowsTell || (trades.read === "yes" && r.trades.ok && r.trades.data.open === 0 && r.trades.data.trades.every((x) => (ms(x.closedAt) ?? Infinity) < dayStart));
 }
 
 /** The pure step: the reads of one draw as the closed input of the rules. Nothing is read here and no clock is looked at. */

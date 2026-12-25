@@ -696,6 +696,14 @@ describe("stops, kills and latches", () => {
         expect(at9(ok<TradesView>(none))).toBe(true);
         for (const bad of [{ ...none, open: 1 }, { ...none, unpriced: 1 }, { ...none, skipped: 1 }]) expect(at9(ok<TradesView>(bad)), JSON.stringify(bad)).toBe(false);
         expect(at9(FAILED)).toBe(false);
+        // The api dates a trade by its last fill, and past its limit leaves out the oldest. So one closed after that day may
+        // have been sold in part on it, and a cut list that holds only later ones does not reach it.
+        const closed = (...times: number[]) => ok(parseTrades({ trades: times.map((t, i) => ({ intent_id: `qd-gap_hunter-20270208-${String(i).padStart(16, "0")}`, engine: "gap_hunter", realised_usd: -1, r: null, closed_at: iso(t) })), open: 0, unpriced: 0 })!);
+        expect(at9(closed(D(10, "08:00")))).toBe(false);
+        expect(at9(closed(...Array.from({ length: 500 }, (_, i) => D(10, "08:30") - i * 1000)))).toBe(false);
+        expect(at9(closed(D(8, "15:00")))).toBe(true);
+        // One of the day before that was sold in part on that day and is still held is open.
+        expect(at9(ok<TradesView>({ trades: [], open: 1, unpriced: 0, skipped: 0 }))).toBe(false);
         expect(at9(reads().trades)).toBe(false);
       });
     });
