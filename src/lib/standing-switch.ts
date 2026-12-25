@@ -1,0 +1,434 @@
+import { armProblems, browserOffline, CONTROL_CALL_HEADERS, CONTROL_CALL_TIMEOUT_MS, notSentOffline, unknownOutcome, UNREACHED_HEADLINE, type Outcome } from "./control-form";
+import type { Env } from "./env";
+import { nyStamp } from "./ny";
+
+// The switch: the owner's standing yes for automatic arming. What the api says of it (`auto` of `GET /control/state`),
+// the words the page says it in, and the two calls that give it and withdraw it.
+//
+// Nothing here guesses. A missing object, a word that is not one of the four states, an answer that disagrees with
+// itself or a read that failed is "not known", and not known is treated as off: nothing but the api's own explicit
+// `on` is ever drawn as on. This file imports nothing that only the server has, so the browser's part can use it.
+
+export const GRANT = "standing_grant";
+export const REVOKE = "standing_revoke";
+export type StandingAction = typeof GRANT | typeof REVOKE;
+
+export type SwitchState = "on" | "off" | "suspended" | "not_known";
+/**
+ * Why the state is not known: the api says the order service has not reported (`no_report`), the answer carries no
+ * state or a word that is not one (`not_said`), it says on without saying granted (`disagrees`), or it could not be
+ * read at all (`read_failed`).
+ */
+export type NotKnownWhy = "no_report" | "not_said" | "disagrees" | "read_failed";
+
+/** The limits a standing yes was given for: the six figures of an arming, with no time and no account. */
+export interface StandingFigures {
+  budgets: { engine: string; usd: number }[];
+  per_trade_max_loss_usd: number;
+  per_day_max_loss_usd: number;
+  per_week_max_loss_usd: number;
+  max_positions: number;
+  max_gross_usd: number;
+}
+
+export interface StandingView {
+  state: SwitchState;
+  why: NotKnownWhy | null;
+  /** The order service's own code for a suspension, when it is one a page may print. */
+  reasonCode: string | null;
+  since: string | null;
+  reportedAt: string | null;
+  /** Whether a standing yes is in force, as the api says it; null when it does not say. */
+  granted: boolean | null;
+  grantedAt: string | null;
+  figures: StandingFigures | null;
+  /** True or false only as the api said it; null for anything else. */
+  figuresMatch: boolean | null;
+}
+
+/** What the page's read of the control state came to. A failed read still has a view: not known. */
+export type StandingRead = { ok: true; view: StandingView; asOf: string | null } | { ok: false; reason: string; view: StandingView };
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isUsd = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+/** A code a page may print: capitals, digits and underscores, starting with a letter. A run of digits is not one. */
+const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const isCode = (v: unknown): v is string => isStr(v) && CODE.test(v);
+const ENGINE = /^[a-z][a-z0-9_]{1,23}$/;
+/** An instant with its offset. `Date.parse` alone is lenient, and a day with no time is not an instant. */
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const isInstant = (v: unknown): v is string => isStr(v) && INSTANT.test(v) && Number.isFinite(Date.parse(v));
+const STATES: readonly string[] = ["on", "off", "suspended", "not_known"];
+
+const NOTHING = { reasonCode: null, since: null, reportedAt: null, granted: null, grantedAt: null, figures: null, figuresMatch: null } as const;
+
+/** The view of a read that failed: not known, and nothing else is known either. */
+export const READ_FAILED: StandingView = { state: "not_known", why: "read_failed", ...NOTHING };
+
+/** The figures, only when every one of them is there and fits: a list of limits is never drawn in part. */
+function figuresOf(v: unknown): StandingFigures | null {
+  if (!isObj(v) || !Array.isArray(v.budgets)) return null;
+  const budgets: StandingFigures["budgets"] = [];
+  for (const b of v.budgets) {
+    if (!isObj(b) || !isStr(b.engine) || !ENGINE.test(b.engine) || !isUsd(b.usd)) return null;
+    budgets.push({ engine: b.engine, usd: b.usd });
+  }
+  if (!isUsd(v.per_trade_max_loss_usd) || !isUsd(v.per_day_max_loss_usd) || !isUsd(v.per_week_max_loss_usd) || !isUsd(v.max_gross_usd)) return null;
+  if (typeof v.max_positions !== "number" || !Number.isInteger(v.max_positions) || v.max_positions < 0) return null;
+  return { budgets, per_trade_max_loss_usd: v.per_trade_max_loss_usd, per_day_max_loss_usd: v.per_day_max_loss_usd, per_week_max_loss_usd: v.per_week_max_loss_usd, max_positions: v.max_positions, max_gross_usd: v.max_gross_usd };
+}
+
+/**
+ * The standing yes as the body of `GET /control/state` says it. It never throws and never fails: what the answer
+ * does not say, or says in a way that does not fit, is not known.
+ */
+export function standingView(body: unknown): StandingView {
+  const auto = isObj(body) && isObj(body.auto) ? body.auto : null;
+  if (auto === null) return { state: "not_known", why: "not_said", ...NOTHING };
+  const sw = isObj(auto.switch) ? auto.switch : null;
+  const granted = typeof auto.granted === "boolean" ? auto.granted : null;
+  const said = sw !== null && isStr(sw.state) && STATES.includes(sw.state) ? (sw.state as SwitchState) : null;
+  // "On" is a standing yes in force with the order service reporting. An answer that says on and does not say the
+  // yes is in force disagrees with itself: not known, never on.
+  const state: SwitchState = said === null || (said === "on" && granted !== true) ? "not_known" : said;
+  const why: NotKnownWhy | null = state !== "not_known" ? null : said === null ? "not_said" : said === "on" ? "disagrees" : "no_report";
+  return {
+    state,
+    why,
+    reasonCode: sw !== null && isCode(sw.reason_code) ? sw.reason_code : null,
+    since: sw !== null && isInstant(sw.since) ? sw.since : null,
+    reportedAt: sw !== null && isInstant(sw.reported_at) ? sw.reported_at : null,
+    granted,
+    grantedAt: isInstant(auto.granted_at) ? auto.granted_at : null,
+    figures: figuresOf(auto.grant_figures),
+    figuresMatch: auto.figures_match === true ? true : auto.figures_match === false ? false : null,
+  };
+}
+
+// ---- words ---------------------------------------------------------------------------------------------------------
+
+/**
+ * Why the order service suspended automatic arming, in plain words that follow "because". One table: the control
+ * contract's disarm reasons, the standing latches by their kind, a kill and a restart. A code that is not here is said
+ * by its name (`reasonWords`), never as one of these.
+ */
+export const REASON_WORDS: Readonly<Record<string, string>> = {
+  OWNER: "the owner disarmed the desk",
+  LATCH: "a safety latch stopped trading",
+  JOURNAL_FAILURE: "the order service could not write its journal",
+  RECONCILE_MISMATCH: "the broker and the order service's records did not agree",
+  CLOCK_SKEW: "the order service's clock was off",
+  ENTITLEMENT_LOST: "the market data permission was lost",
+  CONTRACT_MISMATCH: "the services did not agree on their contract version",
+  KILL: "a kill was set",
+  AUTO_RESTART: "the order service restarted while an automatic arming was in force",
+  AUTO_NIGHT_UNREADABLE: "the order service could not read its own record of the night",
+  LATCH_ENGINE_SILENT: "the trading engine went silent",
+  LATCH_EXIT_NOT_FLAT: "an exit did not leave the account flat in time",
+  LATCH_SELL_REFUSED: "the broker refused a sell three times",
+  LATCH_HELD_PAST_CLOSE: "a position was held past the close",
+  LATCH_BLIND_EXITS: "two blind exits happened in one day",
+  LATCH_DAY: "the day's loss limit was reached",
+  LATCH_WEEK: "the week's loss limit was reached",
+  LATCH_UNPROTECTED: "a position had no stop at the broker",
+  LATCH_STOP_SLIPPAGE: "a stop filled too far from its price",
+  LATCH_UNREADABLE: "a latch file could not be read",
+};
+
+const known = (table: Readonly<Record<string, string>>, code: string): string | null => (Object.hasOwn(table, code) ? table[code]! : null);
+const notListed = (code: string): string => `code ${code}: not in the list yet`;
+
+/** A reason code in plain words. One that is not in the table is named, and text that is not a code is never printed. */
+export function reasonWords(code: string | null): string {
+  if (code === null) return "no reason was reported";
+  if (!isCode(code)) return "the reason code could not be read";
+  return known(REASON_WORDS, code) ?? notListed(code);
+}
+
+const sydneyFmt = new Intl.DateTimeFormat("en-US", { timeZone: "Australia/Sydney", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** An instant in Sydney, the owner's time, and in New York, the desk's; null when it is not an instant that can be read. */
+export function bothTimes(iso: string | null): string | null {
+  if (!isInstant(iso)) return null;
+  return `${sydneyFmt.format(new Date(Date.parse(iso)))} Sydney (${nyStamp(iso)})`;
+}
+
+export type SwitchTone = "good" | "warn" | "bad" | "neutral";
+/** How old the answer behind the state is: current, past its limit, or of an age that cannot be told. */
+export type AnswerAge = "current" | "late" | "unknown";
+
+export interface SwitchHead {
+  /** The word on the badge. */
+  word: string;
+  tone: SwitchTone;
+  /** Drawn with the question-mark icon: not a state, but that the state is not known. */
+  unknown: boolean;
+  sentence: string;
+}
+
+const NOT_KNOWN_WORDS: Record<NotKnownWhy, string> = {
+  no_report: "the order service has not reported",
+  not_said: "the api's answer does not say",
+  disagrees: "the api's answer disagrees with itself",
+  read_failed: "the state could not be read",
+};
+
+/**
+ * The state as the owner reads it: a word, a tone and one sentence. Green is for one case only: on, with figures the
+ * api says match the server, from an answer that is current. An old answer keeps its word and says it is late.
+ */
+export function switchHead(v: StandingView, age: AnswerAge): SwitchHead {
+  if (v.state === "not_known") {
+    return { word: "Not known", tone: "warn", unknown: true, sentence: `Not known: ${NOT_KNOWN_WORDS[v.why ?? "not_said"]}. Treated as off.` };
+  }
+  const aged = (word: string, tone: SwitchTone, unknown = false): Pick<SwitchHead, "word" | "tone" | "unknown"> =>
+    age === "current" ? { word, tone, unknown } : age === "late" ? { word: `${word}, but late`, tone: tone === "bad" ? "bad" : "warn", unknown } : { word: `${word}, age unknown`, tone: tone === "bad" ? "bad" : "warn", unknown: true };
+  if (v.state === "off") return { ...aged("Off", "neutral"), sentence: "Automatic arming is off." };
+  if (v.state === "suspended") {
+    const since = bothTimes(v.since) ?? "a time that was not reported";
+    return { ...aged("Suspended", "bad"), sentence: `Suspended since ${since} because ${reasonWords(v.reasonCode)}. It stays off until the cause is fixed and you switch it on again.` };
+  }
+  const sentence = "Automatic arming is on.";
+  if (age !== "current") return { ...aged("On", "warn"), sentence };
+  if (v.figuresMatch === true) return { word: "On", tone: "good", unknown: false, sentence };
+  return v.figuresMatch === false ? { word: "On, limits differ", tone: "warn", unknown: false, sentence } : { word: "On, limits not checked", tone: "warn", unknown: true, sentence };
+}
+
+/** "Matches the server": yes, no or not known, and for no what that means in words. */
+export function matchWords(v: StandingView): { word: "yes" | "no" | "not known"; tone: SwitchTone; detail: string | null } {
+  if (v.figuresMatch === true) return { word: "yes", tone: "good", detail: null };
+  if (v.figuresMatch === false) return { word: "no", tone: "bad", detail: "Your yes was given for other limits than the server holds now. It must be given again." };
+  return { word: "not known", tone: "warn", detail: "The api does not say whether these limits are the ones the server holds now." };
+}
+
+// ---- giving and withdrawing ------------------------------------------------------------------------------------------
+
+/** What the form to give the yes holds, as typed. Every field starts empty: no account, no figure and no code is a default. */
+export interface GrantForm {
+  account: string;
+  budgets: Record<string, string>;
+  trade: string;
+  day: string;
+  week: string;
+  positions: string;
+  gross: string;
+  code: string;
+}
+export const EMPTY_GRANT: GrantForm = { account: "", budgets: {}, trade: "", day: "", week: "", positions: "", gross: "", code: "" };
+
+const num = (s: string | undefined): number => (s === undefined || s.trim() === "" ? Number.NaN : Number(s));
+
+/** The six figures as numbers (NaN for a field left empty); a budget only for an engine given one. */
+export function grantFigures(form: GrantForm, engines: readonly string[]): StandingFigures {
+  return {
+    budgets: engines.filter((e) => (form.budgets[e] ?? "").trim() !== "").map((e) => ({ engine: e, usd: num(form.budgets[e]) })),
+    per_trade_max_loss_usd: num(form.trade),
+    per_day_max_loss_usd: num(form.day),
+    per_week_max_loss_usd: num(form.week),
+    max_positions: num(form.positions),
+    max_gross_usd: num(form.gross),
+  };
+}
+
+/**
+ * Why the form may not go on to its review, in words; none when it may. The rules are the arm form's own
+ * (`armProblems`), so a figure the api would refuse is said before a code is typed. A standing yes has no length:
+ * the hour passed here only satisfies that rule.
+ */
+export function grantProblems(figures: StandingFigures, account: string): string[] {
+  return armProblems({ ...figures, account, hours: 1 });
+}
+
+/** The body of a grant: the account, the environment the dialog showed, and the six figures. Never the code. */
+export function grantBody(account: string, env: Env, figures: StandingFigures): Record<string, unknown> {
+  return { account_ref: account, env, ...figures };
+}
+
+/** The headers of a grant: the one-time code rides in its own header and nowhere else. */
+export function grantHeaders(code: string): Record<string, string> {
+  return { ...CONTROL_CALL_HEADERS, "x-qd-step-up": code.trim() };
+}
+
+/** An account's label as core's contract spells one (`$defs/account_ref`): never a number, no run of four digits. */
+export const ACCOUNT_LABEL = "(?!.*[0-9]{4})[a-z][a-z0-9\\-]{1,31}";
+const isLabel = (v: string): boolean => new RegExp(`^${ACCOUNT_LABEL}$`).test(v);
+
+/**
+ * The accounts a withdrawal may name: the ones the control state lists now; after a read that failed, the ones this
+ * browser last knew (`before`); before any, the ones the engines' snapshots name.
+ */
+export function withdrawNames(listed: readonly string[], before: readonly string[], envs: Readonly<Record<string, unknown>>): readonly string[] {
+  return listed.length > 0 ? listed : before.length > 0 ? before : Object.keys(envs).sort();
+}
+
+/**
+ * The body of a withdrawal. The one account known is named. Among several, only the one the owner picked (`named`);
+ * with none known, the label the owner typed, when it is one. Otherwise it names none: it is sent all the same, and
+ * the api says whether it takes it.
+ */
+export function revokeBody(accounts: readonly string[], named = ""): Record<string, unknown> {
+  if (accounts.length === 1) return { account_ref: accounts[0] };
+  const own = named.trim();
+  return (accounts.length === 0 ? isLabel(own) : accounts.includes(own)) ? { account_ref: own } : {};
+}
+
+/** The headers of a withdrawal: no code. */
+export function revokeHeaders(): Record<string, string> {
+  return { ...CONTROL_CALL_HEADERS };
+}
+
+/** The form after an attempt, sent or not: the one-time code and the account are not kept for the next one. */
+export function afterAttempt(form: GrantForm): GrantForm {
+  return { ...form, code: "", account: "" };
+}
+
+// ---- the api's answer ------------------------------------------------------------------------------------------------
+
+/** Why the api (or the console's own route) refused, in plain words. A code that is not here is named. */
+const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  STEP_UP_MISSING: "no one-time code was sent",
+  STEP_UP_INVALID: "the one-time code was not right",
+  STEP_UP_REUSED: "that one-time code was used before; wait for the next one",
+  STEP_UP_REFUSED: "the api did not take the one-time code",
+  GRANT_REFUSED: "the api refused the standing yes",
+  AUTO_NOT_PAPER: "the api's account is not a PAPER account",
+  AUTO_ENV_NOT_ALLOWED: "the api's account is not a PAPER account",
+  ENV_MISMATCH: "the environment this page showed is not the api's own",
+  KILL_IN_FORCE: "a kill is on; it must be cleared first",
+  ARM_ZERO_LIMIT: "a limit was zero or under US$1",
+  UNKNOWN_ACCOUNT_REF: "the api does not know this account",
+  STEP_UP_LOCKED: "too many wrong one-time codes; the api takes none for a while",
+  UNKNOWN_ENGINE: "the api does not know an engine that was given a budget",
+  DUPLICATE_ENGINE: "an engine was given two budgets",
+  BUDGET_ABOVE_CEILING: "an engine's budget is above the api's ceiling",
+  TOTAL_BUDGET_ABOVE_CEILING: "the budgets together are above the api's ceiling",
+  PER_TRADE_LOSS_ABOVE_CEILING: "the limit for one trade is above the api's ceiling",
+  PER_DAY_LOSS_ABOVE_CEILING: "the limit for a day is above the api's ceiling",
+  PER_WEEK_LOSS_ABOVE_CEILING: "the limit for a week is above the api's ceiling",
+  GROSS_ABOVE_CEILING: "the gross limit is above the api's ceiling",
+  POSITIONS_ABOVE_CEILING: "the most positions is above the api's ceiling",
+  INVALID: "the api could not read the request",
+  NOT_FOUND: "the api does not have this control yet",
+  HTTP_404: "the api does not have this control yet",
+  NO_ACCESS_TOKEN: "you are not signed in to the console",
+  BAD_ORIGIN: "the request did not come from the console's own page",
+  NOT_CONFIGURED: "the console is not configured to reach the api",
+  MACHINE_KEY_REFUSED: "the api takes this from the signed-in owner only",
+  AUDIT_UNAVAILABLE: "the api could not write its audit log",
+};
+
+const READ_AGAIN = "The state on this page is read again now: it says what is so.";
+const NAME_IT = "Name the account and send it again. Until it is taken, a kill (Stop, at the top of this page) needs no account and stops new entries.";
+const CHECK = "Read the state on this page and the audit log on the Operations page before sending it again.";
+
+/**
+ * What the api answered to a grant or a withdrawal, worded by what can be known from it, as every control's answer is
+ * (lib/control-form.ts `describeOutcome`): accepted only with the api's own record, refused only for a 4xx, and
+ * anything else as not confirmed or not known. Only codes are taken from the answer, so no other text of it is shown.
+ */
+export function standingOutcome(action: StandingAction, status: number, body: unknown): Outcome {
+  const b = isObj(body) ? body : {};
+  const listed = Array.isArray(b.codes) ? b.codes.filter(isCode) : [];
+  const codes = listed.length > 0 ? listed : [isCode(b.error) ? b.error : `HTTP_${status}`];
+  const has = (code: string) => codes.includes(code);
+  if (status >= 200 && status < 300) {
+    if (!isObj(b.record)) return { tone: "warn", headline: "Outcome unknown", detail: `The answer (HTTP ${status}) was not the api's own, so it says nothing about the call, which may have taken effect. ${CHECK}` };
+    const seq = isObj(b.audit) && typeof b.audit.seq === "number" && Number.isFinite(b.audit.seq) ? b.audit.seq : null;
+    const what = action === GRANT ? "your standing yes" : "the withdrawal";
+    const none = action === REVOKE && b.was_granted === false ? "No standing yes was in force. " : "";
+    return seq !== null
+      ? { tone: "good", headline: "Accepted and audited", detail: `The api took ${what} and recorded it in the audit log as entry ${seq}. ${none}${READ_AGAIN}` }
+      : { tone: "warn", headline: "Accepted, not audited", detail: `The api took ${what} and returned no audit entry. Check the audit log on the Operations page. ${none}${READ_AGAIN}` };
+  }
+  if (has("EFFECT_APPLIED")) return { tone: "warn", headline: "Took effect, not audited", detail: `The change was made, but the audit row was not written. ${READ_AGAIN}` };
+  if (has("API_NO_ANSWER")) return { tone: "bad", headline: "Not confirmed", detail: `No answer from the api in time. The call was handed to it and may have taken effect. ${CHECK}` };
+  if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: `The api could not be reached. The call may or may not have taken effect. ${CHECK}` };
+  if (status >= 400 && status < 500) {
+    // The umbrella words ("refused") say nothing beside a code that says why.
+    const why = codes.length > 1 ? codes.filter((c) => c !== "GRANT_REFUSED" && c !== "STEP_UP_REFUSED") : codes;
+    const words = (why.length > 0 ? why : codes).map((c) => {
+      const w = known(REFUSAL_WORDS, c);
+      return w === null ? notListed(c) : `${w} (${c})`;
+    });
+    return { tone: "bad", headline: "Refused", detail: `Nothing changed. Why: ${words.join("; ")}.${action === REVOKE && has("INVALID") ? ` ${NAME_IT}` : ""}` };
+  }
+  return { tone: "warn", headline: "Outcome unknown", detail: `The call ended in an error and may have taken effect. ${CHECK}` };
+}
+
+/**
+ * Sends a grant or a withdrawal to the console's own control route (`/api/control/<action>`, which forwards a fixed
+ * list of actions) and says what came back, always. It writes no log, puts nothing in the address and keeps nothing:
+ * the code is in `headers` only. It never throws and never waits without end. A withdrawal is not cancelled by a
+ * reload or a closed tab while it is out.
+ */
+export async function postStanding(action: StandingAction, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number = CONTROL_CALL_TIMEOUT_MS): Promise<Outcome> {
+  if (browserOffline()) return notSentOffline();
+  const gaveUp = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = new Promise<Outcome>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(unknownOutcome(timeoutMs));
+      gaveUp.abort();
+    }, timeoutMs);
+  });
+  const call = (async (): Promise<Outcome> => {
+    try {
+      const res = await fetch(`/api/control/${action}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        credentials: "same-origin",
+        // A redirect is not followed: whatever page it leads to is not the api's answer.
+        redirect: "error",
+        keepalive: action === REVOKE,
+        signal: gaveUp.signal,
+      });
+      const parsed: unknown = await res.json().catch(() => null);
+      return standingOutcome(action, res.status, parsed);
+    } catch {
+      return { tone: "bad", headline: UNREACHED_HEADLINE, detail: `The console could not be reached: no answer came back, and this browser cannot tell whether the call left it. It may not have been sent, or it may have reached the api and taken effect. ${CHECK}` };
+    }
+  })();
+  try {
+    return await Promise.race([call, wait]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- calls on their way ----------------------------------------------------------------------------------------------
+
+export interface StandingCall {
+  /** Sent, and its answer is not in. */
+  sending: boolean;
+  /** The answer to the last one sent, once in. */
+  outcome: Outcome | null;
+  /** On a withdrawal: a grant was on its way when it was sent, and which of the two the api took second is not known. */
+  crossed: boolean;
+}
+export type StandingCalls = Record<StandingAction, StandingCall>;
+
+const IDLE: StandingCall = { sending: false, outcome: null, crossed: false };
+export const NO_CALLS: StandingCalls = { [GRANT]: IDLE, [REVOKE]: IDLE };
+
+/**
+ * The calls after `action` is begun, or null when it may not be sent now. A withdrawal waits for nothing but itself:
+ * it is sent while a grant is still on its way, and is then marked, since the api takes the two in an order that is
+ * not known here. A grant waits for a withdrawal that is out: off is never overtaken by an on sent after it.
+ */
+export function beginStanding(calls: StandingCalls, action: StandingAction): StandingCalls | null {
+  if (calls[action].sending) return null;
+  if (action === GRANT && calls[REVOKE].sending) return null;
+  return { ...calls, [action]: { sending: true, outcome: null, crossed: action === REVOKE && calls[GRANT].sending } };
+}
+
+/** The calls after the answer to `action` is in. An answer to a call that was not out changes nothing. */
+export function endStanding(calls: StandingCalls, action: StandingAction, outcome: Outcome): StandingCalls {
+  if (!calls[action].sending) return calls;
+  return { ...calls, [action]: { ...calls[action], sending: false, outcome } };
+}
+
+/** What a withdrawal marked `crossed` says beside its answer. */
+export const CROSSED_WORDS = "A grant was on its way when this withdrawal was sent. If the api took the grant second, the standing yes is on: read the state on this page, and withdraw again if it says on.";

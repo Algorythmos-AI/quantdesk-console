@@ -79,7 +79,7 @@ describe("the limits it covers", () => {
   it("lists the figures as the Live page lists an arming's", () => {
     const html = limits(read("on"));
     expect(html).toContain('data-testid="dollar-limits"');
-    for (const s of ["Most lost on one trade", "US$5.00", "Most lost in a day", "US$15.00", "Most lost in a week", "US$40.00", "Most gross exposure", "US$90.00", "Options clone US$70.00", "most positions at once 2"]) expect(html).toContain(s);
+    for (const s of ["Most lost on one trade", "US$5.00", "Most lost in a day", "US$15.00", "Most lost in a week", "US$40.00", "Most gross exposure", "US$90.00", "Options Clone US$70.00", "most positions at once 2"]) expect(html).toContain(s);
     expect(html).toContain("Matches the server: yes");
     expect(html).toContain('data-match="yes"');
   });
@@ -117,7 +117,7 @@ describe("the two controls", () => {
       const html = controls(over);
       const withdraw = /<button[^>]*data-testid="withdraw-open"[^>]*>/.exec(html);
       expect(withdraw, JSON.stringify(over)).not.toBeNull();
-      expect(withdraw![0]).not.toContain("disabled");
+      expect(withdraw![0]).not.toMatch(/\sdisabled(=|\s|>)/);
       expect(withdraw![0]).toContain("min-h-11");
     }
     // The controls take nothing of the state: no state, and no failed read, can take the withdrawal away.
@@ -161,7 +161,7 @@ describe("the two controls", () => {
   it("says that a desk already armed stays armed after a withdrawal, and where to stop it", () => {
     const html = renderToStaticMarkup(h(WithdrawConfirm, { accounts: ["paper-main"], named: "", onName: () => undefined }));
     expect(html).toContain("A desk that is armed now stays armed");
-    expect(html).toContain("Disarm or a kill on the Live page");
+    expect(html).toContain("use Stop at the top of this page, or Disarm on the Live page");
   });
 });
 
@@ -182,8 +182,8 @@ describe("the form to give it", () => {
     const inputs = html.match(/<input[^>]*>/g) ?? [];
     const code = inputs.filter((i) => i.includes(CODE));
     expect(code).toHaveLength(1);
-    expect(code[0]).toContain('autoComplete="one-time-code"'.toLowerCase());
-    expect(code[0]).toContain('inputMode="numeric"'.toLowerCase());
+    expect(code[0]).toMatch(/autocomplete="one-time-code"/i);
+    expect(code[0]).toMatch(/inputmode="numeric"/i);
     expect(code[0]).not.toMatch(/\sname=/);
     expect(html.replace(/<input[^>]*>/g, "")).not.toContain(CODE);
     expect(html).not.toMatch(/<a\b|href=|action=/);

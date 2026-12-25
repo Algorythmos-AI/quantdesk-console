@@ -314,7 +314,7 @@ describe("the api's answer in plain words", () => {
     const o = standingOutcome("standing_revoke", 422, { error: "INVALID", codes: ["INVALID"] });
     expect(o).toMatchObject({ tone: "bad", headline: "Refused" });
     expect(o.detail).toContain("Name the account and send it again");
-    expect(o.detail).toContain("a kill on the Live page needs no account");
+    expect(o.detail).toContain("a kill (Stop, at the top of this page) needs no account");
     expect(standingOutcome("standing_grant", 422, { error: "INVALID" }).detail).not.toContain("Name the account");
   });
 
