@@ -1,11 +1,14 @@
 import { MACHINE_HEADERS } from "./sign";
 
-export const CONTROL_ACTIONS = ["arm", "disarm", "kill", "kill_clear", "close_delivery"] as const;
+export const CONTROL_ACTIONS = ["arm", "disarm", "kill", "kill_clear", "close_delivery", "standing_grant", "standing_revoke"] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 export const CONTROL_MARK_HEADER = "x-qd-console";
 export const MAX_CONTROL_BODY = 16_384;
-/** The calls that open risk: the api wants the owner's one-time code with each. */
-export const STEP_UP_ACTIONS: readonly ControlAction[] = ["arm", "kill_clear"];
+/**
+ * The calls that open risk: the api wants the owner's one-time code with each. Giving the standing yes for automatic
+ * arming is one; withdrawing it is not, so a code is never sent on with a withdrawal.
+ */
+export const STEP_UP_ACTIONS: readonly ControlAction[] = ["arm", "kill_clear", "standing_grant"];
 
 /**
  * The owner's control calls go through the console's own origin: the browser carries the Cloudflare Access cookie, the

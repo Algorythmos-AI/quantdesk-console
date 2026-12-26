@@ -6,6 +6,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, todayMs, type Fixtures } from "../fixtures/data.ts";
+import { autoAnswer } from "./auto.ts";
 import { nyInstant } from "../../src/lib/ny.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
@@ -32,6 +33,11 @@ type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
+/**
+ * The `auto` object of the control state (the standing yes for automatic arming), as a test set it or as a grant or a
+ * withdrawal left it. Undefined: the answer carries none, as an api without the routes answers.
+ */
+let auto: Record<string, unknown> | undefined;
 const sseClients = new Set<ServerResponse>();
 /**
  * The stream's cursor, as the api counts it: the last order event id and the last snapshot id. An order event's id is
@@ -104,11 +110,19 @@ function reset(): void {
   scenario = "default";
   fx = buildFixtures(Date.now());
   auditSeq = 1;
+  auto = undefined;
   log.length = 0;
   cursor.o = FIRST_STREAM_ORDER;
   cursor.s = 0;
   frames.length = 0;
   quiet = false;
+}
+
+/** As the api does: a disarm, a kill or a kill clear ends a standing yes, and `ended_by` names the first that did. */
+function endYes(action: string, reason: unknown): void {
+  if (auto?.granted !== true) return;
+  const ts = iso(Date.now());
+  auto = autoAnswer({}, { reported_at: ts, ended_by: { action, reason: typeof reason === "string" ? reason : "OWNER", ts } });
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -493,12 +507,14 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const record = { schema: "quantdesk/control@1", type: "disarm", account_ref: doc.account_ref, reason_code: "OWNER", actor: "owner", ts: iso(Date.now()) };
     ctl.arms[0]!.armed = false;
     ctl.arms[0]!.record = record;
+    endYes("disarm", "OWNER");
     return send(res, 200, { record, audit: entry() });
   }
   if (action === "kill") {
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     target.state = doc.state;
+    endYes("kill", doc.reason_code);
     emit("snapshot");
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
@@ -511,12 +527,35 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     const lowered = doc.lower_to === 1 || doc.lower_to === 2 ? doc.lower_to : null;
     target.state = lowered;
+    endYes("kill_clear", doc.reason_code);
     return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
   }
   if (action === "close_delivery") {
     if (doc.engine !== "execution" && !ctl.kill.engines[String(doc.engine)]) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     if (typeof doc.symbol_ref !== "string" || !(typeof doc.qty === "number" && doc.qty > 0)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     return send(res, 200, { record: { type: "close_delivery", engine: doc.engine }, audit: entry() });
+  }
+  if (action === "standing_grant") {
+    // As the api does: the owner's one-time code, the one environment it takes, then the yes with its figures.
+    const code = String(h["x-qd-step-up"] ?? "");
+    if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
+    if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
+    if (doc.env !== "paper") return send(res, 422, { error: "GRANT_REFUSED", codes: ["AUTO_NOT_PAPER"] });
+    const { account_ref, env, ...figures } = doc;
+    const at = iso(Date.now());
+    // The server's last night decision is older than a yes given now, as it is on the real desk.
+    // So is the order service's last report: it has not answered this yes yet.
+    auto = autoAnswer({ granted: true, granted_at: at, grant_figures: figures, grant_figures_sha256: "0".repeat(64), figures_match: true, figures_checked_at: iso(Date.now() - 3_600_000) }, { state: "on", reported_at: iso(Date.now() - 20_000) });
+    return send(res, 200, { record: { type: "standing_grant", account_ref, env }, audit: entry() });
+  }
+  if (action === "standing_revoke") {
+    // No code is asked for, and it is accepted whatever stands, also when nothing does. With no account named
+    // it ends every standing yes, and the answer names the api's own account. No other key is taken.
+    if ((doc.account_ref ?? null) !== null && typeof doc.account_ref !== "string") return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    if (Object.keys(doc).some((k) => k !== "account_ref")) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
+    const was_granted = auto?.granted === true;
+    auto = autoAnswer({}, { reported_at: iso(Date.now()) });
+    return send(res, 200, { record: { type: "standing_revoke", account_ref: doc.account_ref ?? ACCOUNT }, audit: entry(), was_granted });
   }
   return send(res, 404, { error: "NOT_FOUND", codes: ["NOT_FOUND"] });
 }
@@ -534,6 +573,17 @@ const server = createServer((req, res) => {
       return send(res, 200, { ok: true });
     }
     if (path === "/__log") return send(res, 200, log);
+    if (path === "/__auto" && req.method === "POST") {
+      // `{ "auto": {...} }` sets the control state's `auto`; `{ "auto": null }` serves a state with none.
+      auto = ((JSON.parse(await readBody(req)) as { auto?: Record<string, unknown> | null }).auto ?? undefined) as Record<string, unknown> | undefined;
+      return send(res, 200, { auto: auto ?? null });
+    }
+    if (path === "/__auto_report" && req.method === "POST") {
+      // The order service's next report comes in: what it said last, received now. Only the time of its last report moves.
+      // To the millisecond: a yes is dated to the second it was given in, and a report of that same second is not after it.
+      if (auto !== undefined && typeof auto.switch === "object" && auto.switch !== null) auto = { ...auto, switch: { ...(auto.switch as Record<string, unknown>), reported_at: new Date().toISOString() } };
+      return send(res, 200, { auto: auto ?? null });
+    }
     if (path === "/__emit") {
       return send(res, 200, { clients: emit(url.searchParams.get("kind") ?? "snapshot") });
     }
@@ -588,7 +638,7 @@ const server = createServer((req, res) => {
       });
       return;
     }
-    if (path === "/control/state") return send(res, 200, f.control);
+    if (path === "/control/state") return send(res, 200, auto === undefined ? f.control : { ...f.control, auto });
     if (path === "/health") return send(res, 200, f.health);
     if (path === "/audit") return send(res, 200, f.audit);
     if (path.startsWith("/snapshot/")) {

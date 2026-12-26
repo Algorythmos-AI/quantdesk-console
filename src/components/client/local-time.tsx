@@ -14,11 +14,12 @@ export function LocalTime({ iso }: { iso: string }) {
   const t = Date.parse(iso);
   if (!inBrowser || !Number.isFinite(t)) return null;
   const words = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(t);
-  // The space stays outside the span, so a narrow screen may break the line before the bracket and nowhere inside it.
+  // The space stays outside the span, so a narrow screen breaks the line before the bracket, and inside it only
+  // when the whole of it is wider than the line.
   return (
     <>
       {" "}
-      <span data-testid="local-time" className="whitespace-nowrap">
+      <span data-testid="local-time" className="inline-block">
         ({words} your time)
       </span>
     </>

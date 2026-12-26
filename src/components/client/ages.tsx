@@ -94,6 +94,16 @@ export function Sourced({ f, stamp, lateAfterS, children }: { f: Freshness | nul
 }
 
 /**
+ * Sentences that rest on a source: `children` while it is within its limit, and `late` once it passes the limit in the
+ * browser with no new draw. A badge can carry a mark beside it (`Sourced`); a sentence says it itself, so the server
+ * draws both and the browser picks. One already late at the draw is worded so by the server, and is left as it is.
+ */
+export function AgedWords({ f, stamp, lateAfterS, late, children }: { f: Freshness | null; stamp: number; lateAfterS?: number; late: ReactNode; children: ReactNode }) {
+  const more = useAgeS(stamp);
+  return <>{f !== null && !isStale(f) && isStale(agedBy(f, more, lateAfterS)) ? late : children}</>;
+}
+
+/**
  * A block of figures from one source (a tile, a row of tiles). Unlike `Sourced`, which marks a word that already says
  * its own age, a figure cannot say it is late: so this marks the block whenever its source is late, already at the
  * draw or later in the browser, and when the source's age is not known at all. The figures stay at full contrast, with
