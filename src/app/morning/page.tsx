@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { CalendarClock, CircleCheck, CircleHelp, ClipboardList, Hand, ListChecks, Moon, OctagonAlert, Search, TriangleAlert, type LucideIcon } from "lucide-react";
+import { AgedWords, Sourced } from "@/components/client/ages";
+import { ArmedNowLine } from "@/components/client/armed-now";
 import { LocalTime } from "@/components/client/local-time";
 import { PendingMark } from "@/components/client/pending-mark";
 import { NyTime } from "@/components/ny-time";
@@ -7,11 +9,15 @@ import { headStart, Pane, When } from "@/components/pane";
 import { PageTitle, ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
-import { morningView, nightWords, tonightOf, type Chip, type MorningLine, type Tonight, type VerdictKind } from "@/lib/morning";
+import { armedNowOf } from "@/lib/armed-now";
+import { isStale } from "@/lib/freshness";
+import { lateSentence, morningView, nightWords, tonightOf, type Chip, type MorningLine, type Tonight, type VerdictKind } from "@/lib/morning";
+import { autoOf } from "@/lib/morning-auto";
 import { calendarDays, morningInput, readMorning, type MorningReads } from "@/lib/morning-input";
 import { nyStamp } from "@/lib/ny";
-import { label } from "@/lib/safety";
+import { CONTROL_LATE_AFTER_S, label } from "@/lib/safety";
 import { snapshotSource } from "@/lib/sources";
+import { stampNow } from "@/lib/stamp";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +34,8 @@ const LOOK: Record<VerdictKind, { Icon: LucideIcon; edge: string; mark: string; 
   owner_off: { Icon: Hand, edge: "border-l-info", mark: "border-info bg-info-bg text-info", word: "text-info" },
   closed: { Icon: Moon, edge: "border-l-muted-foreground", mark: "border-border bg-muted text-muted-foreground", word: "text-muted-foreground" },
   amber: { Icon: TriangleAlert, edge: "border-l-warn", mark: "border-warn bg-warn-bg text-warn", word: "text-warn" },
+  unseen: { Icon: CircleHelp, edge: "border-l-muted-foreground", mark: "border-border bg-muted text-muted-foreground", word: "text-muted-foreground" },
+  own_stop: { Icon: Hand, edge: "border-l-muted-foreground", mark: "border-border bg-muted text-muted-foreground", word: "text-muted-foreground" },
   green: { Icon: CircleCheck, edge: "border-l-good", mark: "border-good bg-good-bg text-good", word: "text-good" },
 };
 
@@ -51,7 +59,7 @@ export default async function MorningPage() {
 
 function Chipped({ chip }: { chip: Chip }) {
   return (
-    <Badge tone={chip.tone} unknown={chip.unknown} size="md" className="shrink-0">
+    <Badge tone={chip.tone} unknown={chip.unknown} size="md" className="max-w-full shrink-0">
       {chip.word}
     </Badge>
   );
@@ -61,8 +69,9 @@ function Chipped({ chip }: { chip: Chip }) {
 function Line({ line, testId }: { line: MorningLine; testId: string }) {
   return (
     <li data-testid={testId} className="py-3 first:pt-0 last:pb-0">
-      <div className="flex items-start justify-between gap-3">
-        <span data-testid="morning-label" className="pt-1 font-semibold">{line.label}</span>
+      {/* The state stands beside its name, and under it when the text is so large that both do not fit. */}
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <span data-testid="morning-label" className="min-w-0 flex-1 basis-28 pt-1 font-semibold">{line.label}</span>
         <Chipped chip={line.chip} />
       </div>
       <p className="text-muted-foreground mt-1 text-sm">{line.note}</p>
@@ -92,6 +101,9 @@ function Night({ r }: { r: MorningReads }) {
   const tonight = tonightOf(calendarDays(r), r.atMs);
   const asAt = new Date(r.atMs).toISOString();
   const look = LOOK[view.verdict.kind];
+  const { chip: auto, f: autoAge } = autoOf(r.standing, r.atMs);
+  // The page is as old as its answer on automatic arming, or, where that was late or undated already, as its own draw.
+  const pageAge = autoAge !== null && autoAge.state !== "unknown" && !isStale(autoAge) ? autoAge : ({ state: "fresh", ageS: 0 } as const);
   const calendarFailed = !r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null;
   return (
     <div className="space-y-4">
@@ -120,10 +132,12 @@ function Night({ r }: { r: MorningReads }) {
             </h2>
           </div>
         </div>
-        <p className="mt-3">{view.verdict.sentence}</p>
+        <p className="mt-3" data-testid="verdict-sentence">
+          <AgedWords f={pageAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S} late={lateSentence(view.verdict)}>{view.verdict.sentence}</AgedWords>
+        </p>
         <p data-testid="morning-as-at" className="text-muted-foreground mt-2 text-sm">
           As at{" "}
-          <span className="whitespace-nowrap">
+          <span className="inline-block">
             <NyTime iso={asAt} />
           </span>
           <LocalTime iso={asAt} />
@@ -171,8 +185,12 @@ function Night({ r }: { r: MorningReads }) {
           {calendarFailed ? <ReadFailed what="Session calendar" r={calendarFailed} /> : null}
           <p data-testid="morning-auto" className="flex flex-wrap items-center gap-2">
             <span>Automatic arming:</span>
-            <Badge tone="neutral" unknown>not visible here</Badge>
+            <Sourced f={autoAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S}>
+              <Badge tone={auto.tone} unknown={auto.unknown}>{auto.word}</Badge>
+            </Sourced>
+            <Link href="/switch" className="underline underline-offset-2">Open Switch</Link>
           </p>
+          <ArmedNowLine read={armedNowOf(r.control, new Date(), stampNow())} stamp={stampNow()} />
         </div>
       </Card>
     </div>
@@ -219,7 +237,7 @@ function Next({ tonight }: { tonight: Tonight }) {
 /** A session's open and close, each on its own line so neither breaks on a phone. */
 function Hours({ open, close }: { open: string; close: string }) {
   return (
-    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+    <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
       <dt className="text-muted-foreground">Opens</dt>
       <dd><NyTime iso={open} /><LocalTime iso={open} /></dd>
       <dt className="text-muted-foreground">Closes</dt>
