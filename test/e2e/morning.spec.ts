@@ -30,7 +30,8 @@ test("on a 390 px phone: one heading, the night named, the verdict as an icon an
   await expect(page.getByTestId("morning-as-at").getByTestId("local-time")).toContainText(/\d{2}:\d{2} your time/);
   await expect(page.locator("main h2")).toHaveCount(5);
   await expect(page.locator("main h2").nth(1)).toHaveText("Needs you");
-  await expect(page.locator("main h2").nth(2)).toHaveText("What happened");
+  // On a closed day (a weekend, a holiday) the heading names the last session; when it does is pinned in the unit tests.
+  await expect(page.locator("main h2").nth(2)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
   await expect(page.locator("main h2").nth(3)).toHaveText("Tonight");
   await expect(page.locator("main h2").nth(4)).toHaveText("Look closer");
   await expect(page.locator("[data-testid^='morning-row-']").getByTestId("morning-label")).toHaveText(ROWS);
