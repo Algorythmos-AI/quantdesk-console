@@ -230,7 +230,7 @@ export type OrdersList = Counted<OrderEvent & { id: number }> & { older: boolean
  */
 export async function pageOrders(
   page: (beforeId: number | undefined) => Promise<ApiResult<OrdersPage>>,
-  opts: { pageSize: number; maxPages: number; since?: string; dayOf?: (e: OrderEvent) => string | null },
+  opts: { pageSize: number; maxPages: number; since?: string; dayOf?: (e: OrderEvent) => string | null; wholePage?: boolean },
 ): Promise<ApiResult<OrdersList>> {
   const rows: OrdersList["rows"] = [];
   let skipped = 0;

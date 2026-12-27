@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { NightStoryCard } from "@/components/night-story";
 import type { ApiResult } from "@/lib/api";
 import { engineStory, summaryOf } from "@/lib/night-story";
-import type { OrdersList } from "@/lib/reads";
+import { pageOrders, type OrdersList } from "@/lib/reads";
 import type { BookedTrade, OrderEvent, TradesView } from "@/lib/types";
 
 const DAY = "2026-12-23";
@@ -204,8 +204,37 @@ describe("what the order service really writes on ordinary nights", () => {
     });
     it("one found at the broker after its answer was lost is placed", () => {
       const lost = [mine("sent", "15:20:04", { client_order_id: p(3).client_order_id }), mine("broker_response", "15:20:05", { client_order_id: p(3).client_order_id, reason_code: "TRANSPORT_UNKNOWN" })];
-      expect(stop([...refusedRaise(), ...lost])).toBe("gap");
+      expect(stop([...refusedRaise(), ...lost])).toBe("no_answer");
       expect(stop([...refusedRaise(), ...lost, mine("resolved", "15:21:00", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("placed_after_gap");
+    });
+    describe("one sent with no answer on file is never the calm line", () => {
+      const p2 = { client_order_id: p(2).client_order_id };
+      const moved = () => [...bought(1), mine("cancel_requested", "15:20:00", p(1)), mine("cancel_confirmed", "15:20:01", p(1)), mine("sent", "15:20:02", p2)];
+      const unknown = () => [mine("broker_response", "15:20:05", { ...p2, reason_code: "TRANSPORT_UNKNOWN" }), mine("pending_unresolved", "15:20:09", { ...p2, reason_code: "NOT_FOUND_AFTER_TIMEOUT" })];
+      it("a stop that was moved up", () => {
+        for (const rows of [moved(), [...moved(), ...unknown()]]) {
+          expect(stop(rows)).toBe("no_answer");
+          for (const t of [trades([], { open: 1 }), trades([trade(id(1), 5)])]) {
+            const text = draw(list(rows), t);
+            expect(text).toContain("Sent, and no answer on file");
+            expect(text).not.toMatch(/placed at the broker/i);
+          }
+        }
+      });
+      it("the first stop of a trade", () => {
+        const first = [...bought(1).slice(0, 3), mine("sent", "15:05:04", p(1))];
+        expect(stop(first)).toBe("no_answer");
+        expect(draw(list(first))).not.toContain("No word of it on file");
+      });
+      it("a late word on the stop before it does not answer for it", () => {
+        expect(stop([...moved(), mine("broker_response", "15:20:06", p(1))])).toBe("no_answer");
+      });
+      it.each<[string, () => ReturnType<typeof bought>, string]>([
+        ["the broker answered", () => [mine("broker_response", "15:20:03", p(2))], "placed"],
+        ["it was found withdrawn", () => [...unknown(), mine("cancel_confirmed", "15:21:00", p(2)), mine("resolved", "15:21:01", { ...p(2), reason_code: "FOUND_POLL" })], "placed"],
+        ["it had run out", () => [...unknown(), mine("rejected", "21:00:00", { ...p(2), reason_code: "BROKER_EXPIRED" })], "placed"],
+        ["it never arrived", () => [...unknown(), mine("resolved", "15:22:00", { ...p2, reason_code: "ABSENT_AFTER_WINDOW" })], "gap"],
+      ])("until %s", (_, more, word) => expect(stop([...moved(), ...more()])).toBe(word));
     });
     it("one the broker answered and then refused is refused, though it was found there", () => {
       expect(stop([...refusedRaise(), ...next(), mine("rejected", "15:20:06", { ...p(3), reason_code: "BROKER_REJECTED" }), mine("resolved", "15:20:07", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("gap");
@@ -255,8 +284,42 @@ describe("what the order service really writes on ordinary nights", () => {
     expect(s.unfilled).toBe(0);
     expect(s.bought[0]).toMatchObject({ qty: 1, price: null });
   });
-  it("a stop already as high as asked is not called a fault", () => {
-    expect(story(list([ev(id(1), "rejected", "15:00:00", { reason_code: "STOP_NOT_RAISED" })])).refused[0]!.fault).toBe(false);
+  it.each([
+    ["STOP_NOT_RAISED", "The stop was already at or above the asked level, so it stands."],
+    ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once. The order service keeps the new level and tries again."],
+    ["NOT_OPEN", "The trade was already sold, or was being closed, so there was no stop left to move."],
+  ])("%s refused nothing: it is no fault, no refusal, and is said in a plain sentence", (code, words) => {
+    const rows = list([ev(id(1), "rejected", "15:00:00", { reason_code: code })]);
+    const s = story(rows);
+    expect(s.refused).toEqual([]);
+    expect(s).toMatchObject({ notDone: [{ words, n: 1 }] });
+    expect(summaryOf(s)).toBe("1 request changed nothing when it was made.");
+    const text = draw(rows);
+    expect(text).toContain(words);
+    expect(text).toContain("Not refused, but nothing changed at that moment");
+    expect(text).not.toMatch(/Fault in the desk|A limit did its job|Refused, and why|no plain sentence/);
+  });
+  it("one that carries a real fault beside it stays a refusal", () => {
+    expect(story(list([ev(id(1), "rejected", "15:00:00", { reason_code: "STOP_MOVE_DEFERRED", reason_codes: ["STOP_MOVE_DEFERRED", "ACCOUNT_UNREADABLE"] })])).refused[0]).toMatchObject({ n: 1, fault: true });
+  });
+  it("what was not read, or may be missing, is not known: never said not to be on file", () => {
+    const t = trades([trade(id(1), 5)]);
+    for (const o of [down as ApiResult<OrdersList>, list([], { older: true })]) {
+      const text = draw(o, t);
+      expect(text).toContain("When Not known");
+      expect(text).toContain("Stop order Not known");
+      expect(text).not.toMatch(/When Not on file|No word of it on file/);
+    }
+    expect(draw(list([]), t)).toContain("Stop order No word of it on file");
+  });
+  it("reading back stops only at a page of which every row is from before the night: one old row that came late does not end it", async () => {
+    const old = (n: number) => ev(id(n, MON), "sent", "15:00:00", { ts: "2026-12-22T15:00:00Z" });
+    const pages = [[ev(id(1), "sent", "15:00:00"), old(8)], [ev(id(2), "sent", "14:59:00"), old(9)], [old(5), old(6)], [old(3), old(4)]];
+    let n = 0;
+    const page = async () => ({ ok: true as const, status: 200, data: { rows: pages[n]!, skipped: 0, next_before_id: 100 - n++ } });
+    const r = await pageOrders(page as unknown as Parameters<typeof pageOrders>[0], { pageSize: 2, maxPages: 9, since: DAY, dayOf: (e) => e.ts.slice(0, 10), wholePage: true });
+    expect(n).toBe(3);
+    expect(r).toMatchObject({ ok: true, data: { older: false, rows: { length: 6 } } });
   });
   it("a count from a list that may not be whole is a least count, and no promise is made of a refused sale", () => {
     expect(summaryOf(story(list(bought(1), { older: true })))).toBe("Bought at least once.");
