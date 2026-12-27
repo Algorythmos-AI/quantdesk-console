@@ -181,6 +181,8 @@ export interface MorningInput {
   stops: { read: Fact; events: Stop[]; unplaced?: UnplacedStop[]; told?: ToldStop[] };
   /** Every latch code a snapshot row lists, but for a loss limit of a later day. Any one is red. */
   latches: string[];
+  /** Those of them that only a late row lists: on when last heard. */
+  latchesLate?: string[];
   /** What is so now and belongs to a day after the night. */
   now?: NowItem[];
   /**

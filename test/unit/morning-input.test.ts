@@ -1026,6 +1026,8 @@ describe("stops, kills and latches", () => {
     };
     const input = morningInput(reads(AFTER_CLOSE, { snapshots }));
     expect(input.latches).toEqual(["LATCH_SELL_REFUSED", "DAY_LOSS"]);
+    // One that a current row lists too is known now; the other only from the old row.
+    expect(input.latchesLate).toEqual(["DAY_LOSS"]);
     expect(morningView(input).verdict.kind).toBe("red");
   });
 });
