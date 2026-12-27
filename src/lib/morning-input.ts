@@ -325,7 +325,7 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
           if (!opensJournal(x)) unplaced.push({ what: "disarm", by: by(x), engine: null, day: dated(t)! });
         } else if (x.actor === DESK) {
           const since = dated(t);
-          if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since)) events.push({ what: "disarm", by: "system", code: null, since, ...(since !== null && ended !== null ? { ended: true } : {}) });
+          if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since && (!e.ended || ended !== null))) events.push({ what: "disarm", by: "system", code: null, since, ...(ended !== null ? { ended: true } : {}) });
         } else if (t <= window.close || (ended === null && !rows.some((y) => y.seq > x.seq && y.action === "disarm" && y.account_ref === x.account_ref && !isLater(ms(y.ts))))) {
           // One made after the close still counts while it holds, as it does when the control state tells of it: here
           // one of a later day is on top of it.

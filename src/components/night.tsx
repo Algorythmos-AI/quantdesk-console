@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { armedNowOf } from "@/lib/armed-now";
 import { isStale } from "@/lib/freshness";
-import { lateSentence, morningView, nightWords, tonightOf, type Chip, type MorningInput, type MorningLine, type MorningView, type Tonight, type VerdictKind } from "@/lib/morning";
+import { lateHeadline, lateSentence, morningView, nightWords, tonightOf, type Chip, type MorningInput, type MorningLine, type MorningView, type Tonight, type VerdictKind } from "@/lib/morning";
 import { autoOf } from "@/lib/morning-auto";
 import { calendarDays, morningInput, type MorningReads } from "@/lib/morning-input";
 import { nyStamp } from "@/lib/ny";
@@ -121,7 +121,7 @@ export function Verdict({ n: { r, view }, children }: { n: NightDraw; children?:
             {view.verdict.word}
           </p>
           <h2 id="verdict-h" className="text-xl leading-snug font-bold">
-            {view.verdict.headline}
+            <AgedWords f={pageAge} stamp={stampNow()} lateAfterS={CONTROL_LATE_AFTER_S} late={lateHeadline(view.verdict)}>{view.verdict.headline}</AgedWords>
           </h2>
         </div>
       </div>
