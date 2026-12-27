@@ -15,7 +15,7 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
 | `/calendar` | Today's session (open, close, half day) and the next 14 days from the api's `GET /calendar` (market-data's calendar, relayed), market-data's calendar check, the expiry of each contract held, and the expiry-day and close times for full and half days. When the calendar cannot be read, no session day is guessed. |
 | `/readiness` | The live-readiness checklist and phase status, each item with its owner and next action: the api's `GET /readiness` when it serves one; the committed `src/data/readiness.json` (which the owner updates by pull request) stands in only when the api answers its own `404 NO_READINESS`, never on a bare 404. The one source that is not the api. |
 | `/gap-hunter` | Labelled next phase. While the api holds no kill file, snapshot or order event for it, a calm "not deployed in this phase" page; otherwise the full engine page (now-state, timeline, R ladder, protection record). |
-| `/trades` | Booked trades as an R curve with drawdown shading and R bars. Nothing under 2 trades, no symbol. |
+| `/trades` | The scorecard: for each trader a verdict with its count (none under 30 closed trades, none over a list that may not be whole), its figures and its running result in dollars. Then every booked trade, the R curve with drawdown shading and the R bars. No curve under 2 trades, no symbol in a chart. |
 | `/tca`, `/drift`, `/research` | The api's research reports. |
 | `/operations` | Health and deployed version per app, the control audit log and its chain. |
 | `/host` | Data entitlement, streams, rate budget and the other checks market-data and execution report. |

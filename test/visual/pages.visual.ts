@@ -68,6 +68,13 @@ test("Home with the night's dollars known", async ({ page, scenario }) => {
   await shot(page, "home-money");
 });
 
+test("the scorecard with enough trades to start judging", async ({ page, scenario }) => {
+  await scenario("scorecard");
+  await open(page, "/trades");
+  await expect(page.getByTestId("score-verdict")).toHaveText("Making money so far, not proven");
+  await shot(page, "trades-scorecard");
+});
+
 test("the clocks stand at the frozen instant", async ({ page }) => {
   await open(page, "/calendar");
   await expect(page.getByTestId("ny-clock").first()).toHaveText(/^11:00 New York$/);

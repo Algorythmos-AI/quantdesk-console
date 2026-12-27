@@ -1,3 +1,4 @@
+import { usd, usdSigned } from "@/lib/format";
 import type { RCurve } from "@/lib/r-curve";
 import { cn } from "@/lib/utils";
 
@@ -104,8 +105,8 @@ function ChartFrame({ testId, summary, ticks, y, unit, first, last, children, ov
   );
 }
 
-/** The running R total, with the drawdown from the earlier high shaded. */
-export function RCurveChart({ curve }: { curve: RCurve }) {
+/** A running total, with the fall from the earlier high shaded. */
+function RunningChart({ curve, testId, summary, unit }: { curve: RCurve; testId: string; summary: string; unit?: string }) {
   const pts = curve.points;
   const peaks: number[] = [];
   let peak = 0;
@@ -119,13 +120,24 @@ export function RCurveChart({ curve }: { curve: RCurve }) {
   const x = scale(1, Math.max(2, pts.length), 0, 100);
   const line = pts.map((p) => `${x(p.i).toFixed(2)},${y(p.cum).toFixed(2)}`).join(" ");
   const shade = `${pts.map((p, i) => `${x(p.i).toFixed(2)},${y(peaks[i]!).toFixed(2)}`).join(" ")} ${[...pts].reverse().map((p) => `${x(p.i).toFixed(2)},${y(p.cum).toFixed(2)}`).join(" ")}`;
-  const summary = `Running R after ${pts.length} booked trades: total ${curve.total.toFixed(2)}R, deepest drawdown ${curve.maxDd.toFixed(2)}R, ${curve.wins} wins, ${curve.losses} losses.`;
   return (
-    <ChartFrame testId="r-curve" summary={summary} ticks={ticks} y={y} unit="R" first="trade 1" last={`trade ${pts.length}`}>
+    <ChartFrame testId={testId} summary={summary} ticks={ticks} y={y} unit={unit} first="trade 1" last={`trade ${pts.length}`}>
       <polygon points={shade} fill="var(--bad)" opacity={0.25} />
       <polyline points={line} fill="none" stroke="var(--primary)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
     </ChartFrame>
   );
+}
+
+const countsOf = (c: RCurve): string => `${c.wins} wins, ${c.losses} losses`;
+
+/** The running R total, with the drawdown from the earlier high shaded. */
+export function RCurveChart({ curve }: { curve: RCurve }) {
+  return <RunningChart curve={curve} testId="r-curve" unit="R" summary={`Running R after ${curve.points.length} booked trades: total ${curve.total.toFixed(2)}R, deepest drawdown ${curve.maxDd.toFixed(2)}R, ${countsOf(curve)}.`} />;
+}
+
+/** The running total of a curve added up in dollars. The words above it name the unit; the axis carries none. */
+export function UsdCurveChart({ curve }: { curve: RCurve }) {
+  return <RunningChart curve={curve} testId="usd-curve" summary={`Running result after ${curve.points.length} closed trades: ${usdSigned(curve.total)}, deepest fall ${usd(Math.abs(curve.maxDd))}, ${countsOf(curve)}.`} />;
 }
 
 interface Bar {

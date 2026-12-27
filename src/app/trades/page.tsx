@@ -1,4 +1,5 @@
 import { RBars, RCurveChart } from "@/components/charts";
+import { Scorecard } from "@/components/scorecard";
 import { TradeBlotter } from "@/components/trade-blotter";
 import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -9,11 +10,12 @@ import type { RTrade } from "@/lib/r-curve";
 import { rMult } from "@/lib/format";
 import { drawableCurve, MIN_TRADES } from "@/lib/r-curve";
 import { readTrades } from "@/lib/reads";
+import { scorecards } from "@/lib/scorecard";
 import { SOURCES } from "@/lib/sources";
 import { tradesFromApi } from "@/lib/trades";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Trades" };
+export const metadata = { title: "Scorecard" };
 
 const DAYS_BACK = 90;
 const PERIODS = [7, 30, DAYS_BACK] as const;
@@ -46,9 +48,9 @@ export default async function TradesPage() {
   const priced = trades.filter((x) => x.r !== null).length;
   return (
     <>
-      <PageTitle title="Trades" />
+      <PageTitle title="Scorecard" />
       <p className="text-muted-foreground text-sm">
-        Booked trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the most its entry said it could lose: +1.00R made that much.
+        Is this trader any good, and is there enough to say so? Below that, the closed trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the most its entry said it could lose: +1.00R made that much.
       </p>
       {!t.ok ? <ReadFailed what="Trades" r={t} source={SOURCES.trades} /> : null}
       {t.ok ? (
@@ -56,6 +58,7 @@ export default async function TradesPage() {
           {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R){t.data.skipped > 0 ? ` · ${t.data.skipped} ${t.data.skipped === 1 ? "row" : "rows"} of the answer could not be read and ${t.data.skipped === 1 ? "is" : "are"} not listed` : ""}
         </p>
       ) : null}
+      {t.ok ? scorecards(t.data).map((s) => <Scorecard key={s.engine} score={s} daysBack={DAYS_BACK} />) : null}
       {t.ok && trades.length > 0 ? (
         <div className="grid gap-2 sm:grid-cols-3" data-testid="periods" role="group" aria-label="R by period, New York days">
           {PERIODS.map((p) => <Period key={p} days={p} trades={trades} nowMs={nowMs} />)}

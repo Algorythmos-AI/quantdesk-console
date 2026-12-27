@@ -17,11 +17,36 @@ test.describe("review and system pages at a glance", () => {
     expect(await scan(page)).toEqual([]);
   });
 
+  test("Scorecard: with enough trades, a verdict that never says proven, and every figure with its count", async ({ page, scenario }) => {
+    await scenario("scorecard");
+    await page.goto("/trades");
+    const card = page.getByTestId("score-options_clone");
+    await expect(card.getByTestId("score-verdict")).toHaveText("Making money so far, not proven");
+    await expect(card.getByTestId("score-total")).toHaveText("Made US$46.00");
+    await expect(card.getByTestId("score-because")).toHaveText("Without its best trade it would still be: Made US$25.00.");
+    await expect(card.getByTestId("score-evidence").getByRole("meter")).toHaveAttribute("aria-valuetext", /^32 of the 30 trades needed/);
+    await expect(card.getByTestId("score-figures")).toContainText("12 of 32");
+    await expect(card.getByTestId("usd-curve")).toBeVisible();
+    expect(await card.getByTestId("usd-curve").evaluate((n) => n.outerHTML)).not.toMatch(/\bSPY\b/);
+    expect(await scan(page)).toEqual([]);
+  });
+
+  test("Scorecard: too few trades is too early, and a list that may not be whole is not judged", async ({ page, scenario }) => {
+    await scenario("trades_priced");
+    await page.goto("/trades");
+    await expect(page.getByTestId("score-verdict").first()).toHaveText("Too early to judge");
+    await scenario("default");
+    await page.goto("/trades");
+    await expect(page.getByTestId("score-verdict").first()).toHaveText("Not known");
+    await expect(page.getByTestId("score-because").first()).toContainText("may not hold every closed trade");
+  });
+
   test("Trades: a failed read draws no period tiles from a guess", async ({ page, scenario }) => {
     await scenario("down");
     await page.goto("/trades");
-    await expect(page.getByRole("heading", { name: "Trades" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Scorecard" })).toBeVisible();
     await expect(page.getByTestId("periods")).toHaveCount(0);
+    await expect(page.getByTestId("score-verdict")).toHaveCount(0);
   });
 
   test("Operations: one tile per app, its state in word and icon first", async ({ page }) => {

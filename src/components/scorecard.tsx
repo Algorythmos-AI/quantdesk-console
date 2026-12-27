@@ -1,0 +1,87 @@
+import { UsdCurveChart } from "@/components/charts";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Stat } from "@/components/ui/stat";
+import { usd } from "@/lib/format";
+import { nyStamp } from "@/lib/ny";
+import { MIN_TRADES } from "@/lib/r-curve";
+import { label, type Tone } from "@/lib/safety";
+import { TRADES_TO_JUDGE, type Score, type ScoreVerdict } from "@/lib/scorecard";
+
+const plural = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
+/** "Made US$1.20", "Lost US$0.50" or "Flat US$0.00": the sign is a word, never colour or a dash alone. */
+const madeLost = (v: number): string => `${Math.round(v * 100) > 0 ? "Made" : Math.round(v * 100) < 0 ? "Lost" : "Flat"} ${usd(Math.abs(v))}`;
+
+// No verdict here is green: this many trades may start a judgement, and never proves one.
+const CHIP: Record<ScoreVerdict, [string, Tone]> = {
+  incomplete: ["Not known", "warn"],
+  early: ["Too early to judge", "neutral"],
+  losing: ["Losing money so far", "warn"],
+  even: ["Breaking even so far", "neutral"],
+  one_trade: ["Carried by one trade", "warn"],
+  making: ["Making money so far, not proven", "info"],
+};
+
+function because(s: Score): string {
+  switch (s.verdict) {
+    case "incomplete":
+      return "The list may not hold every closed trade, so it is not judged. The figures below count only the trades listed.";
+    case "early":
+      return `${plural(s.n, "trade")} cannot tell luck from skill. One more trade can still swing every figure below.`;
+    case "losing":
+      return `It lost money over ${s.n} trades.`;
+    case "even":
+      return `Its wins and losses over ${s.n} trades cancel out.`;
+    case "one_trade":
+      return `Without its best trade it would be: ${madeLost(s.withoutBest)}.`;
+    case "making":
+      return `Without its best trade it would still be: ${madeLost(s.withoutBest)}.`;
+  }
+}
+
+/** Is this trader any good, and is there enough to say so? Its closed trades in dollars, each figure with its count. */
+export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: number }) {
+  const [word, tone] = CHIP[s.verdict];
+  const id = `score-${s.engine}`;
+  return (
+    <Card aria-labelledby={id} data-testid={id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div>
+        <h2 id={id} className="text-lg font-semibold">{label(s.engine)}</h2>
+        <p className="text-muted-foreground text-sm">
+          {plural(s.n, "closed trade")}, {s.first === s.last ? nyStamp(s.first) : `${nyStamp(s.first)} to ${nyStamp(s.last)}`}. This page reads the last {daysBack} days. Dollars are before fees.
+        </p>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+        <div>
+          <p data-testid="score-verdict"><Badge tone={tone} unknown={s.verdict === "incomplete"} size="md">{word}</Badge></p>
+          <p data-testid="score-total" className="mt-2 text-3xl leading-tight font-bold break-words tabular-nums">{madeLost(s.usd)}</p>
+          <p data-testid="score-because" className="mt-1">{because(s)}</p>
+        </div>
+        <Stat
+          testId="score-evidence"
+          label="Evidence so far"
+          value={plural(s.n, "trade")}
+          sub={`Closed on ${plural(s.days, "different day")}.`}
+          meter={{ value: s.n, max: TRADES_TO_JUDGE, text: `${s.n} of the ${TRADES_TO_JUDGE} trades needed to start judging. Trusting it with more money needs far more.`, tone: "info" }}
+        />
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2 lg:grid-cols-3" data-testid="score-figures">
+        <Stat label="Wins" value={`${s.won} of ${s.n}`} sub={`${plural(s.lost, "loss", "losses")}${s.flat > 0 ? `, ${s.flat} flat` : ""}. Under half can still be fine if wins are bigger than losses.`} />
+        <Stat label="Average trade" value={madeLost(s.avg)} sub={`Over ${plural(s.n, "trade")}.`} />
+        <Stat label="Average win" value={s.avgWin === null ? "No win yet" : usd(s.avgWin)} sub={s.avgWin === null ? undefined : `Over ${plural(s.won, "win")}.`} />
+        <Stat label="Average loss" value={s.avgLoss === null ? "No loss yet" : usd(-s.avgLoss)} sub={s.avgLoss === null ? undefined : `Over ${plural(s.lost, "loss", "losses")}. Best kept smaller than the average win.`} />
+        <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : s.profitFactor.toFixed(2)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
+        <Stat label="Worst fall" value={usd(s.worstFall)} sub={`The deepest drop from a high point, adding ${plural(s.n, "trade")} one by one.`} />
+      </div>
+      {s.running.points.length >= MIN_TRADES ? (
+        <div>
+          <h3 className="font-semibold">Running result, in dollars</h3>
+          <p className="text-muted-foreground text-sm">Each closed trade added to the ones before it. Shaded: how far below its high point.</p>
+          <UsdCurveChart curve={s.running} />
+        </div>
+      ) : (
+        <p className="text-muted-foreground text-sm">A line of the running result needs at least {MIN_TRADES} trades.</p>
+      )}
+    </Card>
+  );
+}
