@@ -96,12 +96,13 @@ function filled(fills: readonly OrderEvent[]): { qty: number; price: number | nu
 }
 
 function stopOf(events: readonly OrderEvent[]): Bought["stop"] {
-  let stop: Bought["stop"] = "not_on_file";
-  for (const e of events) {
-    if (e.event === "protect_missing" || (turnedDown(e) && legOf(e.client_order_id) === "protect")) stop = "gap";
-    else if (e.event === "protected" || e.event === "rerested") stop = stop === "gap" || stop === "placed_after_gap" ? "placed_after_gap" : "placed";
-  }
-  return stop;
+  const words = events.flatMap((e): ("placed" | "gap")[] => {
+    if (e.event === "protect_missing" || (turnedDown(e) && legOf(e.client_order_id) === "protect")) return ["gap"];
+    return e.event === "protected" || e.event === "rerested" ? ["placed"] : [];
+  });
+  const last = words.at(-1);
+  if (last === undefined) return "not_on_file";
+  return last === "placed" && words.includes("gap") ? "placed_after_gap" : last;
 }
 
 function boughtOf(id: string, events: readonly OrderEvent[], trade: BookedTrade | undefined, trades: ReadState): Bought {
