@@ -536,6 +536,42 @@ describe("what must not be taken for something else", () => {
       // With no session running the order stays: all of it is of the night reported.
       expect(morningView(night({ latches: ["DAY"], stops: { read: "yes", events: [kill] } })).verdict.headline).toBe("A safety latch is on: the loss limit for the day is on");
     });
+    describe("what a later day's rows say holds now has the headline over any fault of the last session", () => {
+      const AT = "2027-02-10T15:00:00Z";
+      const disarmed = { what: "disarm", by: "system", engine: null, code: "JOURNAL_FAILURE", at: AT } as const;
+      const last: [string, Partial<MorningInput>][] = [["a loss limit of that day", { latches: ["DAY"] }], ["a disarm that ended", disarm({ ended: true })], ["the books", { books: { state: "read", day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 } }]];
+      const view = (over: Partial<MorningInput>) => morningView(night({ night: running.night, ...over }));
+      it.each(last)("over %s", (_, over) => {
+        const alone = view(over).verdict.headline.replace(/^In the last session: /, "");
+        for (const [now, headline, todo] of [
+          [disarmed, "The desk switched trading off by itself because its journal failed, and nothing has armed it since", "Open Today and find out why the desk switched trading off."],
+          [{ what: "kill", by: "system", engine: null, code: null, at: AT }, "A kill switch was set, and it is still on", "Open Today and look at the kill switches."],
+          [{ what: "kill", by: null, engine: null, code: null, at: AT }, "A kill switch was set, and it is still on", "Open Today and look at the kill switches."],
+          [{ what: "latch", code: "DAY", at: AT }, "A safety latch is on: the loss limit for the day is on", "Open Today to see the latch and what it holds off."],
+        ] as const) {
+          const v = view({ ...over, now: [now] });
+          expect(v.verdict).toMatchObject({ kind: "red", headline });
+          expect(v.needsYou[0]).toBe(todo);
+          // The fault of the last session is still told, as that, and so is when the one of now was made.
+          expect(v.verdict.sentence).toMatch(new RegExp(`^In the last session: ${alone.replace(/[()]/g, ".")}`, "i"));
+          expect(v.verdict.sentence).toContain("Now, and no part of this night: ");
+        }
+      });
+      it("but the owner's own stop does not, and neither does it go before a fault that holds", () => {
+        const own = { what: "disarm", by: "owner", engine: null, code: null, at: AT } as const;
+        expect(view({ latches: ["DAY"], now: [own] }).verdict.headline).toMatch(/^In the last session: /);
+        expect(view({ latches: ["DAY"], now: [own, disarmed] }).verdict.headline).toMatch(/^The desk switched trading off by itself/);
+        expect(view({ latches: ["UNPROTECTED"], now: [disarmed] }).verdict.headline).toBe("A safety latch is on: a position was left without a stop");
+      });
+    });
+    it("a latch that only an old row lists is told as of when it was last heard", () => {
+      const old = (code: string, runningNow: boolean) => morningView(night({ night: { ...SESSION, runningNow }, latches: [code], latchesLate: [code] })).verdict.headline;
+      expect(old("WEEK", true)).toBe("A safety latch was on when last heard: the loss limit for the week was on");
+      expect(old("UNPROTECTED", false)).toBe("A safety latch was on when last heard: a position was left without a stop");
+      expect(old("ODD_CODE", true)).toBe("A latch tripped (ODD_CODE), when last heard");
+      // A day's limit is over whichever row lists it.
+      expect(old("DAY", true)).toBe("In the last session: a safety latch was on: the loss limit for the day was on");
+    });
     it("a loss limit that ended with its day asks to look at that session, not at a latch that is on", () => {
       const v = morningView(night({ night: running.night, latches: ["DAY"] }));
       expect(v.needsYou).toContain("Open Trades to see that session's losses: its loss limit ended with the day.");
