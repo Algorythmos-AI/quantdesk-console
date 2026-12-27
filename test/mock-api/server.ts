@@ -363,10 +363,11 @@ function view(): Fixtures {
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
   if (scenario === "scorecard") {
-    // Enough closed trades of one trader to start judging it: 32, one a day, 12 won and 20 lost, US$46.00 made in all.
+    // Enough closed trades of one trader to start judging it: 32, eight a day, 12 won and 20 lost, US$46.00 made in all.
+    const at = (i: number) => now - Math.floor(i / 8) * 86_400_000 - (i % 8) * 60_000;
     const rows = Array.from({ length: 32 }, (_, i) => {
       const usd = [18, -9, -9.5, 21, -8, 16.5, -10, -7.5][i % 8]!;
-      return { intent_id: intentId("options_clone", now - i * 86_400_000, 0x80 + i), engine: "options_clone", asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.8, exit_avg: Math.round((0.8 + usd / 100) * 100) / 100, realised_usd: usd, max_loss_usd: 20, r: Math.round((usd / 20) * 1e4) / 1e4, closed_at: iso(now - i * 86_400_000), ...(i % 8 === 7 ? { ended_by: null, exit_reason: null, entry_seen: null } : { ended_by: usd > 0 ? "bot" : "stop", exit_reason: usd > 0 ? "EXIT_INVENTED" : null, entry_seen: 0.79 }) };
+      return { intent_id: intentId("options_clone", at(i), 0x80 + i), engine: "options_clone", asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.8, exit_avg: Math.round((0.8 + usd / 100) * 100) / 100, realised_usd: usd, max_loss_usd: 20, r: Math.round((usd / 20) * 1e4) / 1e4, closed_at: iso(at(i)), ...(i % 8 === 7 ? { ended_by: null, exit_reason: null, entry_seen: null } : { ended_by: usd > 0 ? "bot" : "stop", exit_reason: usd > 0 ? "EXIT_INVENTED" : null, entry_seen: 0.79 }) };
     });
     Object.assign(f.trades as object, { trades: rows, open: 0, unpriced: 0, unfilled: 3 });
   }
