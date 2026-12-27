@@ -212,7 +212,7 @@ export function SafetyPanel({ view: drawn, stamp, earlier = false, compact = fal
       {compact ? (
         <p data-testid="safety-compact" className={cn("text-muted-foreground mt-3 text-sm", dim)}>
           {calm.length > 0 ? `${calm.length} other ${calm.length === 1 ? "switch" : "switches"} off, from fresh sources. ` : null}
-          <Link href="/" className="text-primary underline">All switches on Today</Link>
+          <Link href="/today" className="text-primary underline">All switches on Today</Link>
         </p>
       ) : calm.length > 0 ? (
         <ul aria-label="Switches that read off" className={cn("mt-3 flex flex-wrap gap-1.5", dim)}>

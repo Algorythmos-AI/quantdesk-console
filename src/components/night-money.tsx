@@ -1,0 +1,47 @@
+import { usd } from "@/lib/format";
+import type { NightMoney } from "@/lib/night-money";
+import { nyStamp } from "@/lib/ny";
+import { realisedWord, type RealisedSpan } from "@/lib/realised";
+
+const WHY: Record<Extract<NightMoney, { kind: "not_known" }>["why"], string> = {
+  night: "Which session this is could not be read, so its dollars cannot be counted.",
+  unread: "The trades could not be read.",
+  incomplete: "A closed trade has no price on file, or a row could not be read, so the sum would not be whole.",
+};
+
+/** "Made US$1.20", "Lost US$0.50", "Flat US$0.00" or "No trade closed": the sign is a word, never colour or a dash alone. */
+function figure(s: RealisedSpan): string {
+  const word = realisedWord(s);
+  return word === "No trade closed" ? word : `${word} ${usd(Math.abs(s.usd))}`;
+}
+const trades = (n: number) => (n === 1 ? "1 trade" : `${n} trades`);
+
+/**
+ * The dollars of the night's closed trades, inside the verdict card. In the page's own ink: a loss by the rules is no
+ * fault, and the verdict above says whether there was one.
+ */
+export function HomeMoney({ money }: { money: NightMoney }) {
+  return (
+    <div data-testid="home-money" className="border-border mt-4 border-t pt-3">
+      <p data-testid="home-money-figure" className="text-3xl leading-tight font-bold tabular-nums">
+        {money.kind === "known" ? figure(money.session) : "Not known"}
+      </p>
+      {money.kind === "known" ? (
+        <>
+          <p className="text-muted-foreground mt-1 text-sm">
+            {money.session.trades > 0 ? `${trades(money.session.trades)} closed on ` : "On "}
+            {nyStamp(money.day)}, before fees.
+          </p>
+          <p data-testid="home-money-week" className="mt-2">
+            That week so far: <strong className="font-semibold tabular-nums">{figure(money.week)}</strong>
+            {money.week.trades > 0 ? `, ${trades(money.week.trades)}` : ""}.
+          </p>
+          {money.open > 0 ? <p className="mt-1 text-sm">{money.open === 1 ? "1 trade is" : `${money.open} trades are`} not closed yet by the records, and not counted.</p> : null}
+          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here.</p>
+        </>
+      ) : (
+        <p className="text-muted-foreground mt-1 text-sm">{WHY[money.why]}</p>
+      )}
+    </div>
+  );
+}
