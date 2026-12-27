@@ -1,4 +1,7 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Scorecard } from "@/components/scorecard";
 import { scorecards, TRADES_TO_JUDGE, type Score } from "@/lib/scorecard";
 import { parseTrades, TRADES_LIMIT } from "@/lib/reads";
 import type { BookedTrade, TradesView } from "@/lib/types";
@@ -140,5 +143,35 @@ describe("the api's newer trade fields", () => {
       expect(v.trades[0]).toMatchObject({ endedBy: null, exitReason: null, entrySeen: null, entryReason: null });
       expect(v.unfilled).toBeNull();
     }
+  });
+});
+
+describe("the card's words", () => {
+  const draw = (s: Score) => renderToStaticMarkup(h(Scorecard, { score: s, daysBack: 90 })).replace(/&#x27;/g, "'");
+  const bought = (engine: string, entrySeen: number) => draw(scorecards(view([trade(1, 5, { engine, entryAvg: 0.98, entrySeen })]))[0]!);
+
+  it("name the price each trader wrote down, and never call paying less than it a saving", () => {
+    const options = bought("options_clone", 1);
+    expect(options).toContain("Paid when buying, against the asking price");
+    expect(options).toContain("US$2.00 under it");
+    expect(options).toContain("That is not a saving");
+    expect(options).not.toContain("middle price");
+    const stocks = bought("gap_hunter", 1);
+    expect(stocks).toContain("Paid when buying, against the middle price");
+    expect(stocks).not.toContain("asking price");
+    const other = bought("another", 1);
+    expect(other).toContain("against the price it wrote down");
+    expect(other).toContain("That is not a saving");
+    for (const html of [options, stocks, other]) expect(html).not.toMatch(/US\$2\.00 less/);
+    expect(bought("options_clone", 0.96)).toContain("US$2.00 over it");
+    expect(bought("options_clone", 0.98)).toContain("The same");
+  });
+
+  it("never draw a profit factor just off 1 as 1.00", () => {
+    const pf = (last: number) => draw(one([...many(20, () => 1000), ...many(19, () => -1000), last]));
+    expect(pf(-1040)).toContain("Just under 1");
+    expect(pf(-960)).toContain("Just over 1");
+    expect(pf(-1000)).toContain("1.00");
+    for (const html of [pf(-1040), pf(-960)]) expect(html).not.toContain(">1.00<");
   });
 });

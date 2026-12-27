@@ -43,6 +43,9 @@ describe("the browser tests in CI", () => {
   it("compare every page with its picture, never write one in the run that is checked, and offer the new ones", () => {
     const runner = read("test/e2e/run-projects.mjs");
     expect(runner).toContain('"playwright.visual.config.ts"');
+    // Alone, as CI runs it, a visual run that finds no test fails: the flag is only for arguments meant for the other two.
+    expect(runner.match(/--pass-with-no-tests/g)).toHaveLength(1);
+    expect(runner).toMatch(/only === undefined \? \["--pass-with-no-tests"\] : \[\]/);
     const visual = read("playwright.visual.config.ts");
     expect(visual).toMatch(/updateSnapshots: process\.env\.CI \? "none"/);
     expect(visual).toMatch(/retries: 0/);
