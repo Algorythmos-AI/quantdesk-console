@@ -246,9 +246,13 @@ export async function pageOrders(
     if (r.data.rows.length + r.data.skipped < opts.pageSize || next === null) return done(false);
     // A cursor that does not move back would be read for ever: the answer is not the api's contract.
     if (before !== undefined && next >= before) return invalid(r.status);
-    const oldest = r.data.rows.at(-1);
-    const day = oldest && opts.dayOf ? opts.dayOf(oldest) : null;
-    if (opts.since !== undefined && day !== null && day < opts.since) return done(false);
+    const { since, dayOf } = opts;
+    const isBefore = (e: OrderEvent | undefined) => {
+      const day = e && dayOf ? dayOf(e) : null;
+      return since !== undefined && day !== null && day < since;
+    };
+    const { rows: got } = r.data;
+    if (opts.wholePage ? got.length > 0 && got.every(isBefore) : isBefore(got.at(-1))) return done(false);
     before = next;
   }
   return { ok: true, status: 200, data: { rows, skipped, older: true } };
@@ -260,13 +264,15 @@ export const readOrdersAll = (engine: string, opts: { since?: string; signal?: A
 /**
  * An engine's order events back to the start of the New York day `day`, for the night of that day. The place to stop is
  * judged by when an event was written, not by its intent's day: a trade held since an earlier night still writes on this
- * one, and a page that ends on such a row has not reached back before `day`.
+ * one, and a page that ends on such a row has not reached back before `day`. Rows come in the order they arrived, so
+ * one old row that came late does not end the reading either: every row of a page must be from before `day`.
  */
 export const readOrdersBackTo = (engine: string, day: string) =>
   pageOrders((beforeId) => readOrders(engine, ORDER_PAGE, beforeId), {
     pageSize: ORDER_PAGE,
     maxPages: ORDER_MAX_PAGES,
     since: day,
+    wholePage: true,
     dayOf: (e) => {
       const t = Date.parse(e.ts);
       return Number.isFinite(t) ? nyDate(t) : null;

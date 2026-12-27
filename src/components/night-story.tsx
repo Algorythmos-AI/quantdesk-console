@@ -5,7 +5,7 @@ import { ReadFailed } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { usd } from "@/lib/format";
-import { summaryOf, type Bought, type EngineStory, type NightStory, type Refused } from "@/lib/night-story";
+import { summaryOf, type Bought, type EngineStory, type NightStory, type NotDone, type Refused } from "@/lib/night-story";
 import { nyDate, nyStamp, nyTime } from "@/lib/ny";
 import { label } from "@/lib/safety";
 
@@ -40,9 +40,10 @@ function result(b: Bought): string {
 
 const AFTER_GAP = ", after being refused or missing for a time";
 /** Of a trade not closed the order records say only that its stop was placed: it may have been withdrawn or run out since. */
-function stopWords({ stop, state }: Bought): string {
+function stopWords({ stop, state }: Bought, orders: EngineStory["orders"]): string {
+  if (stop === "no_answer") return "Sent, and no answer on file";
   if (stop === "gap") return "Refused or missing when last on file";
-  if (stop === "not_on_file") return "No word of it on file";
+  if (stop === "not_on_file") return orders === "whole" ? "No word of it on file" : "Not known";
   const after = stop === "placed_after_gap" ? AFTER_GAP : "";
   return state === "closed" ? `Placed at the broker${after}` : `Was placed at the broker${after}. Live says whether it still rests.`;
 }
@@ -56,7 +57,8 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   );
 }
 
-function BoughtRow({ b, day }: { b: Bought; day: string }) {
+function BoughtRow({ b, day, orders }: { b: Bought; day: string; orders: EngineStory["orders"] }) {
+  const words = stopWords(b, orders);
   return (
     <li data-testid="story-bought" className="py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -64,9 +66,9 @@ function BoughtRow({ b, day }: { b: Bought; day: string }) {
         <span className="font-semibold tabular-nums">{result(b)}</span>
       </div>
       <dl className="mt-1 space-y-1 text-sm">
-        <Fact name="When">{b.at === null ? "Not on file" : <At iso={b.at} day={day} />}</Fact>
+        <Fact name="When">{b.at === null ? (orders === "whole" ? "Not on file" : "Not known") : <At iso={b.at} day={day} />}</Fact>
         <Fact name="Why: its setup">{b.setup ?? (b.state === "open" ? "Not known until the trade is closed and booked" : "Not known")}</Fact>
-        <Fact name="Stop order">{b.stop === "gap" ? <Badge tone="bad">{stopWords(b)}</Badge> : stopWords(b)}</Fact>
+        <Fact name="Stop order">{b.stop === "gap" || b.stop === "no_answer" ? <Badge tone="bad">{words}</Badge> : words}</Fact>
         {b.salesRefused > 0 ? <Fact name="Selling">{b.salesRefused === 1 ? "1 sale order was refused" : `${b.salesRefused} sale orders were refused`}</Fact> : null}
         {b.closedAt === null ? null : <Fact name="How it ended">{b.ending}, <At iso={b.closedAt} day={day} /></Fact>}
       </dl>
@@ -86,6 +88,15 @@ function RefusedRow({ r, day }: { r: Refused; day: string }) {
   );
 }
 
+function NotDoneRow({ r, day }: { r: NotDone; day: string }) {
+  return (
+    <li data-testid="story-not-done" className="py-3">
+      <p>{r.words}</p>
+      <p className="text-muted-foreground text-sm">{r.n === 1 ? "Once, at " : `${r.n} times, from `}<At iso={r.first} day={day} />{r.n === 1 ? "" : <> to <At iso={r.last} day={day} /></>}.</p>
+    </li>
+  );
+}
+
 function Trader({ s, day }: { s: EngineStory; day: string }) {
   const id = `story-${s.engine}`;
   return (
@@ -97,13 +108,19 @@ function Trader({ s, day }: { s: EngineStory; day: string }) {
         {s.orders === "part" ? <p className="text-sm">This list may not be whole: some order messages could not be read, or there are more than this page reads.</p> : null}
         {s.trades === "unread" ? <p className="text-sm">The closed trades could not be read, so results are not known.</p> : null}
       </div>
-      {s.bought.length > 0 ? <ul className="divide-border divide-y">{s.bought.map((b) => <BoughtRow key={b.id} b={b} day={day} />)}</ul> : null}
+      {s.bought.length > 0 ? <ul className="divide-border divide-y">{s.bought.map((b) => <BoughtRow key={b.id} b={b} day={day} orders={s.orders} />)}</ul> : null}
       {s.unfilled > 0 ? <p className="mt-2 text-sm">A buy order that ends with nothing bought was withdrawn or ran out. Nothing was spent on it.</p> : null}
       {s.refused.length > 0 ? (
         <>
           <h4 className="mt-3 text-sm font-semibold">Refused, and why</h4>
           <ul className="divide-border divide-y">{s.refused.map((r) => <RefusedRow key={r.key} r={r} day={day} />)}</ul>
           <p className="text-muted-foreground text-sm">Every request passes the order service&apos;s checks first. The record does not always say whether a refused request was to buy or to sell.</p>
+        </>
+      ) : null}
+      {s.notDone.length > 0 ? (
+        <>
+          <h4 className="mt-3 text-sm font-semibold">Not refused, but nothing changed at that moment</h4>
+          <ul className="divide-border divide-y">{s.notDone.map((r) => <NotDoneRow key={r.key} r={r} day={day} />)}</ul>
         </>
       ) : null}
       {s.earlier > 0 ? <p data-testid="story-earlier" className="mt-2 text-sm">{s.earlier === 1 ? "1 trade" : `${s.earlier} trades`} bought on an earlier night closed on this day. The dollars on Home go by the day a trade closed; this list goes by the night it was bought.</p> : null}

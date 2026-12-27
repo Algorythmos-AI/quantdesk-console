@@ -64,6 +64,8 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   MAX_POSITIONS: "The most positions at once were already open.",
   CONCENTRATION: "Too much of the gross limit in one name.",
   STOP_NOT_RAISED: "The stop was already at or above the asked level, so it stands.",
+  STOP_MOVE_DEFERRED: "The stop could not be moved up at once. The order service keeps the new level and tries again.",
+  NOT_OPEN: "The trade was already sold, or was being closed, so there was no stop left to move.",
   DNE_REFUSED: "The broker refused the do-not-exercise instruction.",
   // Execution #48: a latch file it could not read. A fault in the desk, not a loss limit reached (that is LATCH_<name>).
   LATCH_UNREADABLE: "A latch file could not be read (fault, entries refused).",

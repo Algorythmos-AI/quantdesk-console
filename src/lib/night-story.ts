@@ -29,8 +29,11 @@ export interface Bought {
   ending: string | null;
   usd: number | null;
   closedAt: string | null;
-  /** The stop order that protects it, by its last word on file. `gap`: refused by the broker, never arrived there, or found missing. */
-  stop: "placed" | "placed_after_gap" | "gap" | "not_on_file";
+  /**
+   * The stop order that protects it, by its last word on file. `gap`: refused by the broker, never arrived there, or found
+   * missing. `no_answer`: the newest one was sent, and what became of it is not on file.
+   */
+  stop: "placed" | "placed_after_gap" | "gap" | "no_answer" | "not_on_file";
   /** Orders to sell it that were refused. */
   salesRefused: number;
 }
@@ -48,6 +51,9 @@ export interface Refused {
   last: string;
 }
 
+/** Requests that were neither refused nor done at once, for the same reason: a stop move that waits, or had nothing to do. */
+export type NotDone = Pick<Refused, "key" | "words" | "n" | "first" | "last">;
+
 export interface EngineStory {
   engine: string;
   orders: ReadState;
@@ -60,6 +66,7 @@ export interface EngineStory {
   /** Buy orders sent whose end is not on file. */
   unsettled: number;
   refused: Refused[];
+  notDone: NotDone[];
   /** Buy orders the broker turned out not to have: refused on arrival, or never arrived. The record does not say which. */
   absent: number;
   /** Requests on file with no order of their own. One to sell or to move a stop is worked under the trade it is for. */
@@ -83,6 +90,10 @@ const isBuy = (e: OrderEvent) => legOf(e.client_order_id) === "entry" && (isFill
 const turnedDown = (e: OrderEvent) => e.event === "rejected" && e.reason_code !== "BROKER_EXPIRED";
 /** The last word on an order whose answer was lost: the broker does not have it. A later row may say that it does. */
 const neverArrived = (e: OrderEvent) => e.event === "resolved" && e.reason_code?.startsWith("ABSENT") === true;
+/** The answer to an order was lost, or is still looked for. */
+const noAnswer = (e: OrderEvent) => e.event === "pending_unresolved" || (e.event === "broker_response" && e.reason_code === "TRANSPORT_UNKNOWN");
+/** The service writes these as refusals, but nothing was turned down: the stop stands, the move waits, or nothing is left to move. */
+const NOT_REFUSALS: ReadonlySet<string> = new Set(["STOP_NOT_RAISED", "STOP_MOVE_DEFERRED", "NOT_OPEN"]);
 /** A row that only a trade that bought something has: a fill, or an order to protect or to sell what it holds. */
 const ofTrade = (e: OrderEvent) => isFill(e) || (e.qty_filled ?? 0) > 0 || ["protected", "protect_missing", "rerested"].includes(e.event) || ["protect", "exit", "flatten"].includes(legOf(e.client_order_id) ?? "");
 
@@ -102,23 +113,43 @@ function filled(fills: readonly OrderEvent[]): { qty: number; price: number | nu
 /**
  * The stop's last word. `protected` is written once a trade, and `rerested` only after one was found missing: after a
  * refusal, a later stop is known only from its own rows, the broker's answer to it, or its fill. A stop that was
- * withdrawn or ran out was placed, and nothing here says whether another rests: that is Live's to say.
+ * withdrawn or ran out was placed, and nothing here says whether another rests: that is Live's to say. While the newest
+ * one sent has no answer, no late word on an older one speaks for it.
  */
 function stopOf(events: readonly OrderEvent[]): Bought["stop"] {
   const over = new Set<string>();
-  const words = events.flatMap((e): ("placed" | "gap")[] => {
+  const answeredFor = new Set<string>();
+  const seen = new Set<string>();
+  let newest: string | null = null;
+  let waits: string | null = null;
+  const words = events.flatMap((e): ("placed" | "gap" | "no_answer")[] => {
     const cid = e.client_order_id;
     if (e.event === "protect_missing") return ["gap"];
+    const mine = cid !== null && legOf(cid) === "protect";
+    const known = mine && seen.has(cid);
+    if (mine) seen.add(cid);
+    if (mine && (e.event === "sent" || noAnswer(e))) {
+      if (answeredFor.has(cid) || over.has(cid) || (e.event !== "sent" && known && cid !== newest)) return [];
+      waits = newest = cid;
+      return ["no_answer"];
+    }
+    if (mine && waits !== null && cid !== waits) return [];
+    const waited = mine && cid === waits;
+    if (mine && e.event !== "cancel_requested") {
+      answeredFor.add(cid);
+      if (waited) waits = null;
+    }
     if (e.event === "protected" || e.event === "rerested") return ["placed"];
     // A stop the broker made itself (sent with a stock's buy) carries no id of ours.
     if (cid === null) return isFill(e) ? ["placed"] : [];
-    if (legOf(cid) !== "protect") return [];
+    if (!mine) return [];
     if (e.event === "cancel_confirmed" || e.event === "rejected") {
       over.add(cid);
-      return turnedDown(e) ? ["gap"] : [];
+      // Withdrawn or run out: the broker had it, which is the answer it waited for.
+      return turnedDown(e) ? ["gap"] : waited ? ["placed"] : [];
     }
     if (neverArrived(e)) return ["gap"];
-    const answered = isFill(e) || e.event === "resolved" || (e.event === "broker_response" && e.reason_code !== "TRANSPORT_UNKNOWN");
+    const answered = isFill(e) || e.event === "resolved" || e.event === "broker_response";
     return answered && !over.has(cid) ? ["placed"] : [];
   });
   const last = words.at(-1);
@@ -177,8 +208,9 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   const byIntent = new Map<string, OrderEvent[]>([...booked.keys()].map((id) => [id, []]));
   for (const e of rows) if (intentDay(e.intent_id) === day) byIntent.set(e.intent_id, [...(byIntent.get(e.intent_id) ?? []), e]);
 
-  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], absent: 0, unanswered: 0, held: 0, earlier: 0 };
+  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], notDone: [], absent: 0, unanswered: 0, held: 0, earlier: 0 };
   const refused = new Map<string, Refused>();
+  const notDone = new Set<string>();
   for (const [id, events] of byIntent) {
     if (booked.has(id) || events.some(isBuy)) {
       s.bought.push(boughtOf(id, events, booked.get(id), tradesState));
@@ -191,13 +223,15 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
     }
     const codes = codesOf(o.by);
     const key = codes.join(" ");
+    if (codes.length > 0 && !o.buy && codes.every((c) => NOT_REFUSALS.has(c))) notDone.add(key);
     const g = refused.get(key);
-    if (!g) refused.set(key, { key, words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "), fault: codes.length === 0 || codes.some((c) => c !== "STOP_NOT_RAISED" && isFault(c)), n: 1, buys: Number(o.buy), first: o.by.ts, last: o.by.ts });
+    if (!g) refused.set(key, { key, words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "), fault: codes.length === 0 || codes.some((c) => !NOT_REFUSALS.has(c) && isFault(c)), n: 1, buys: Number(o.buy), first: o.by.ts, last: o.by.ts });
     else Object.assign(g, { n: g.n + 1, buys: g.buys + Number(o.buy), first: o.by.ts < g.first ? o.by.ts : g.first, last: o.by.ts > g.last ? o.by.ts : g.last });
   }
   s.bought.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~"));
   // A fault first: it is the one that says something about the desk.
-  s.refused = [...refused.values()].sort((a, b) => Number(b.fault) - Number(a.fault) || b.n - a.n);
+  s.notDone = [...refused.values()].filter((r) => notDone.has(r.key));
+  s.refused = [...refused.values()].filter((r) => !notDone.has(r.key)).sort((a, b) => Number(b.fault) - Number(a.fault) || b.n - a.n);
   const traded = new Set(rows.filter(ofTrade).map((e) => e.intent_id));
   s.held = new Set(
     rows.flatMap((e) => {
@@ -225,6 +259,7 @@ export function summaryOf(s: EngineStory): string {
     s.unsettled > 0 ? `${many(s.unsettled, "buy order")} went out and how it ended is not on file.` : null,
     s.absent > 0 ? `${many(s.absent, "buy order")} did not get through: the broker has no such order.` : null,
     s.refused.length > 0 ? `${many(s.refused.reduce((a, r) => a + r.n, 0), "request was", "requests were")} refused.` : null,
+    s.notDone.length > 0 ? `${many(s.notDone.reduce((a, r) => a + r.n, 0), "request")} changed nothing when ${s.notDone.length === 1 && s.notDone[0]!.n === 1 ? "it was" : "they were"} made.` : null,
   ].filter((x) => x !== null);
   const held = s.held > 0 ? `It worked on ${many(s.held, "trade")} bought on an earlier night.` : null;
   if (said.length > 0) return [...said, held].filter((x) => x !== null).join(" ");
@@ -242,6 +277,6 @@ export async function readNightStory(reads: Promise<MorningReads>): Promise<Nigh
   if (day === null) return { day: null, engines: [] };
   const engines = await Promise.all(r.engines.map(async (e) => engineStory(e, day, await readOrdersBackTo(e, day), r.trades)));
   // Who did something first: a trader with nothing on file never pushes the night's trades down a phone.
-  const quiet = (s: EngineStory) => Number(s.orders === "whole" && s.bought.length + s.unfilled + s.unsettled + s.absent + s.refused.length + s.held + s.unanswered === 0);
+  const quiet = (s: EngineStory) => Number(s.orders === "whole" && s.bought.length + s.unfilled + s.unsettled + s.absent + s.refused.length + s.notDone.length + s.held + s.unanswered === 0);
   return { day, engines: engines.sort((a, b) => quiet(a) - quiet(b)) };
 }
