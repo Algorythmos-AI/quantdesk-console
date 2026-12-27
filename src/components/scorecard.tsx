@@ -49,6 +49,12 @@ const PRICE_SEEN: Record<string, { name: string; note: string }> = {
 };
 const ANY_PRICE = { name: "the price it wrote down", note: "Which price this trader writes down is not known here." };
 
+/** Two decimals, but one just off 1 never reads as 1: the line between losing and making money runs there. */
+function factorWords(v: number): string {
+  const drawn = v.toFixed(2);
+  return drawn !== "1.00" || v === 1 ? drawn : v > 1 ? "Just over 1" : "Just under 1";
+}
+
 function costWords(c: EntryCost): string {
   const cents = Math.round(c.usd * 100);
   return cents === 0 ? "The same" : `${usd(Math.abs(c.usd))} ${cents > 0 ? "over" : "under"} it`;
@@ -101,7 +107,7 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
         <Stat label="Average trade" value={madeLost(s.avg)} sub={`Over ${plural(s.n, "trade")}.`} />
         <Stat label="Average win" value={s.avgWin === null ? "No win yet" : usd(s.avgWin)} sub={s.avgWin === null ? undefined : `Over ${plural(s.won, "win")}.`} />
         <Stat label="Average loss" value={s.avgLoss === null ? "No loss yet" : usd(-s.avgLoss)} sub={s.avgLoss === null ? undefined : `Over ${plural(s.lost, "loss", "losses")}.${s.avgWin === null ? "" : " Best kept smaller than the average win."}`} />
-        <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : s.profitFactor.toFixed(2)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
+        <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : factorWords(s.profitFactor)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
         <Stat label="Worst fall" value={usd(s.worstFall)} sub={`The deepest drop from a high point, adding ${plural(s.n, "trade")} one by one.`} />
       </div>
       {s.running.points.length >= MIN_TRADES ? (
