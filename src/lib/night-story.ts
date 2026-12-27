@@ -29,8 +29,10 @@ export interface Bought {
   ending: string | null;
   usd: number | null;
   closedAt: string | null;
-  /** The stop order that protects it: seen placed, once found missing by the order service's check, or no word of it. */
-  stop: "placed" | "was_missing" | "not_on_file";
+  /** The stop order that protects it, by its last word on file. `gap`: refused by the broker, or found missing. */
+  stop: "placed" | "placed_after_gap" | "gap" | "not_on_file";
+  /** Orders to sell it that were refused. */
+  salesRefused: number;
 }
 
 /** Requests the order service or the broker refused for the same reasons. */
@@ -58,8 +60,12 @@ export interface EngineStory {
   /** Buy orders sent whose end is not on file. */
   unsettled: number;
   refused: Refused[];
-  /** Requests on file with nothing of what became of them. */
+  /** Buy orders the broker turned out not to have: refused on arrival, or never arrived. The record does not say which. */
+  absent: number;
+  /** Requests on file with no order of their own. One to sell or to move a stop is worked under the trade it is for. */
   unanswered: number;
+  /** Trades of an earlier night with an order message written on this day. */
+  held: number;
   /** Trades bought on an earlier night that closed on this day. */
   earlier: number;
 }
@@ -71,6 +77,10 @@ export interface NightStory {
 }
 
 const isFill = (e: OrderEvent) => e.event === "fill" || e.event === "partial_fill";
+/** A row that says something was bought: a withdrawn order's last row may be the only one that does. */
+const isBuy = (e: OrderEvent) => legOf(e.client_order_id) === "entry" && (isFill(e) || (e.qty_filled ?? 0) > 0);
+/** An order turned down. One that ran out (a day's stop at the close) was not. */
+const turnedDown = (e: OrderEvent) => e.event === "rejected" && e.reason_code !== "BROKER_EXPIRED";
 
 /** What was bought over all buy orders of one request: a fill row carries its own order's running count and average. */
 function filled(fills: readonly OrderEvent[]): { qty: number; price: number | null } {
@@ -85,8 +95,17 @@ function filled(fills: readonly OrderEvent[]): { qty: number; price: number | nu
   return { qty, price: priced ? last.reduce((a, e) => a + (e.qty_filled ?? 0) * e.avg_price!, 0) / qty : null };
 }
 
+function stopOf(events: readonly OrderEvent[]): Bought["stop"] {
+  let stop: Bought["stop"] = "not_on_file";
+  for (const e of events) {
+    if (e.event === "protect_missing" || (turnedDown(e) && legOf(e.client_order_id) === "protect")) stop = "gap";
+    else if (e.event === "protected" || e.event === "rerested") stop = stop === "gap" || stop === "placed_after_gap" ? "placed_after_gap" : "placed";
+  }
+  return stop;
+}
+
 function boughtOf(id: string, events: readonly OrderEvent[], trade: BookedTrade | undefined, trades: ReadState): Bought {
-  const fills = events.filter((e) => isFill(e) && legOf(e.client_order_id) === "entry");
+  const fills = events.filter(isBuy);
   const got = fills.length > 0 ? filled(fills) : null;
   // A sale on file with no booked trade: closed in whole or in part, and which is not known here.
   const sold = events.some((e) => isFill(e) && legOf(e.client_order_id) !== "entry");
@@ -102,22 +121,27 @@ function boughtOf(id: string, events: readonly OrderEvent[], trade: BookedTrade 
     ending: trade ? endingName(trade) : null,
     usd: trade?.realisedUsd ?? null,
     closedAt: trade?.closedAt ?? null,
-    stop: events.some((e) => e.event === "protect_missing") ? "was_missing" : events.some((e) => e.event === "protected" || e.event === "rerested") ? "placed" : "not_on_file",
+    stop: stopOf(events),
+    salesRefused: events.filter((e) => turnedDown(e) && ["exit", "flatten"].includes(legOf(e.client_order_id) ?? "")).length,
   };
 }
 
-type Outcome = { kind: "unfilled" | "unsettled" | "unanswered" } | { kind: "refused"; by: OrderEvent; buy: boolean };
+type Outcome = { kind: "unfilled" | "unsettled" | "absent" | "unanswered" } | { kind: "refused"; by: OrderEvent; buy: boolean };
 
 /** What became of a request that bought nothing. */
 function outcomeOf(events: readonly OrderEvent[]): Outcome {
   const orders = events.filter((e) => legOf(e.client_order_id) === "entry");
   const ended = new Set(orders.filter((e) => e.event === "cancel_confirmed" || e.event === "rejected").map((e) => e.client_order_id));
-  if (orders.some((e) => e.event === "sent" && !ended.has(e.client_order_id))) return { kind: "unsettled" };
+  // The last word on an order whose answer was lost: found at the broker after all, or not there.
+  const settled = new Map(orders.filter((e) => e.event === "resolved").map((e) => [e.client_order_id, e.reason_code]));
+  const absent = (cid: string | null) => settled.get(cid)?.startsWith("ABSENT") === true;
+  if (orders.some((e) => e.event === "sent" && !ended.has(e.client_order_id) && !absent(e.client_order_id))) return { kind: "unsettled" };
   if (orders.some((e) => e.event === "cancel_confirmed" || (e.event === "rejected" && e.reason_code === "BROKER_EXPIRED"))) return { kind: "unfilled" };
   // The service's own answer to the request, where there is one, says every reason; an order's row says the last.
   const own = events.filter((e) => e.event === "rejected" && e.client_order_id === null).at(-1);
   const by = own ?? orders.filter((e) => e.event === "rejected").at(-1);
-  return by ? { kind: "refused", by, buy: orders.length > 0 } : { kind: "unanswered" };
+  if (by) return { kind: "refused", by, buy: orders.length > 0 };
+  return { kind: orders.some((e) => absent(e.client_order_id)) ? "absent" : "unanswered" };
 }
 
 export function engineStory(engine: string, day: string, orders: ApiResult<OrdersList>, trades: ApiResult<TradesView>): EngineStory {
@@ -131,10 +155,10 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   const byIntent = new Map<string, OrderEvent[]>([...booked.keys()].map((id) => [id, []]));
   for (const e of rows) if (intentDay(e.intent_id) === day) byIntent.set(e.intent_id, [...(byIntent.get(e.intent_id) ?? []), e]);
 
-  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], unanswered: 0, earlier: 0 };
+  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], absent: 0, unanswered: 0, held: 0, earlier: 0 };
   const refused = new Map<string, Refused>();
   for (const [id, events] of byIntent) {
-    if (booked.has(id) || events.some((e) => isFill(e) && legOf(e.client_order_id) === "entry")) {
+    if (booked.has(id) || events.some(isBuy)) {
       s.bought.push(boughtOf(id, events, booked.get(id), tradesState));
       continue;
     }
@@ -146,12 +170,19 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
     const codes = codesOf(o.by);
     const key = codes.join(" ");
     const g = refused.get(key);
-    if (!g) refused.set(key, { key, words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "), fault: codes.length === 0 || codes.some(isFault), n: 1, buys: Number(o.buy), first: o.by.ts, last: o.by.ts });
+    if (!g) refused.set(key, { key, words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "), fault: codes.length === 0 || codes.some((c) => c !== "STOP_NOT_RAISED" && isFault(c)), n: 1, buys: Number(o.buy), first: o.by.ts, last: o.by.ts });
     else Object.assign(g, { n: g.n + 1, buys: g.buys + Number(o.buy), first: o.by.ts < g.first ? o.by.ts : g.first, last: o.by.ts > g.last ? o.by.ts : g.last });
   }
   s.bought.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~"));
   // A fault first: it is the one that says something about the desk.
   s.refused = [...refused.values()].sort((a, b) => Number(b.fault) - Number(a.fault) || b.n - a.n);
+  s.held = new Set(
+    rows.flatMap((e) => {
+      const from = intentDay(e.intent_id);
+      const at = Date.parse(e.ts);
+      return from !== null && from < day && Number.isFinite(at) && nyDate(at) === day ? [e.intent_id] : [];
+    }),
+  ).size;
   s.earlier = own.filter((x) => {
     const closed = Date.parse(x.closedAt);
     const from = intentDay(x.intentId);
@@ -166,13 +197,17 @@ const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one
 /** The night in a sentence or two. That nothing happened is said only from a whole read, and never why. */
 export function summaryOf(s: EngineStory): string {
   const said = [
-    s.bought.length > 0 ? `Bought ${times(s.bought.length)}.` : null,
+    s.bought.length > 0 ? `Bought ${s.orders === "whole" ? "" : "at least "}${times(s.bought.length)}.` : null,
     s.unfilled > 0 ? `${many(s.unfilled, "buy order")} ended with nothing bought.` : null,
     s.unsettled > 0 ? `${many(s.unsettled, "buy order")} went out and how it ended is not on file.` : null,
+    s.absent > 0 ? `${many(s.absent, "buy order")} did not get through: the broker has no such order.` : null,
     s.refused.length > 0 ? `${many(s.refused.reduce((a, r) => a + r.n, 0), "request was", "requests were")} refused.` : null,
   ].filter((x) => x !== null);
-  if (said.length > 0) return said.join(" ");
-  if (s.unanswered > 0) return `${many(s.unanswered, "message")} from the trader ${s.unanswered === 1 ? "is" : "are"} on file, and nothing of what became of ${s.unanswered === 1 ? "it" : "them"}.`;
+  const held = s.held > 0 ? `It worked on ${many(s.held, "trade")} bought on an earlier night.` : null;
+  if (said.length > 0) return [...said, held].filter((x) => x !== null).join(" ");
+  const none = s.orders === "whole" ? "No buy order is on file. " : "";
+  if (held !== null) return `${none}${held}`;
+  if (s.unanswered > 0) return none === "" ? "What it did is not known." : `${none}${s.unanswered === 1 ? "1 request is, and this page cannot say what became of it" : `${s.unanswered} requests are, and this page cannot say what became of them`}.`;
   if (s.orders === "whole") return "No order from this night is on file. That alone does not say why: it may have found nothing to buy, or it may not have run.";
   return "What it did is not known.";
 }

@@ -38,7 +38,8 @@ function result(b: Bought): string {
 
 const STOP: Record<Bought["stop"], string> = {
   placed: "Placed at the broker",
-  was_missing: "A check found it missing at one point in the trade",
+  placed_after_gap: "Placed at the broker, after being refused or missing for a time",
+  gap: "Refused or missing when last on file",
   not_on_file: "No word of it on file",
 };
 
@@ -60,8 +61,9 @@ function BoughtRow({ b }: { b: Bought }) {
       </div>
       <dl className="mt-1 space-y-1 text-sm">
         <Fact name="When">{b.at === null ? "Not on file" : <At iso={b.at} />}</Fact>
-        <Fact name="Why: its setup">{b.setup ?? "Not known until the trade is closed and booked"}</Fact>
-        <Fact name="Stop order">{STOP[b.stop]}</Fact>
+        <Fact name="Why: its setup">{b.setup ?? (b.state === "open" ? "Not known until the trade is closed and booked" : "Not known")}</Fact>
+        <Fact name="Stop order">{b.stop === "gap" ? <Badge tone="bad">{STOP.gap}</Badge> : STOP[b.stop]}</Fact>
+        {b.salesRefused > 0 ? <Fact name="Selling">{b.salesRefused === 1 ? "1 sale order was refused" : `${b.salesRefused} sale orders were refused`}</Fact> : null}
         {b.closedAt === null ? null : <Fact name="How it ended">{b.ending}, <At iso={b.closedAt} /></Fact>}
       </dl>
     </li>
@@ -93,15 +95,15 @@ function Trader({ s }: { s: EngineStory }) {
         {s.trades === "unread" ? <p className="text-sm">The closed trades could not be read, so results are not known.</p> : null}
       </div>
       {s.bought.length > 0 ? <ul className="divide-border divide-y">{s.bought.map((b) => <BoughtRow key={b.id} b={b} />)}</ul> : null}
-      {s.unfilled > 0 ? <p className="mt-2 text-sm">A buy order never pays more than its price cap. One that is not filled in time is withdrawn, and nothing is spent.</p> : null}
+      {s.unfilled > 0 ? <p className="mt-2 text-sm">A buy order that ends with nothing bought was withdrawn or ran out. Nothing was spent on it.</p> : null}
       {s.refused.length > 0 ? (
         <>
           <h4 className="mt-3 text-sm font-semibold">Refused, and why</h4>
           <ul className="divide-border divide-y">{s.refused.map((r) => <RefusedRow key={r.key} r={r} />)}</ul>
-          <p className="text-muted-foreground text-sm">Every request passes the order service&apos;s checks first. The record does not always say whether a refused request was to buy or to sell. The trader sends a refused sale again until it goes through.</p>
+          <p className="text-muted-foreground text-sm">Every request passes the order service&apos;s checks first. The record does not always say whether a refused request was to buy or to sell.</p>
         </>
       ) : null}
-      {s.earlier > 0 ? <p data-testid="story-earlier" className="mt-2 text-sm">{s.earlier === 1 ? "1 trade" : `${s.earlier} trades`} bought on an earlier night closed on this day. The day&apos;s dollars count {s.earlier === 1 ? "it" : "them"}; this list does not.</p> : null}
+      {s.earlier > 0 ? <p data-testid="story-earlier" className="mt-2 text-sm">{s.earlier === 1 ? "1 trade" : `${s.earlier} trades`} bought on an earlier night closed on this day. The dollars on Home go by the day a trade closed; this list goes by the night it was bought.</p> : null}
     </section>
   );
 }
