@@ -38,6 +38,8 @@ export interface Score {
   withoutBest: number;
   /** The running total. The curve's own code adds whatever unit it is given: these are dollars, not R. */
   running: RCurve;
+  /** The api's answer was as long as it may be, so older trades may be missing from it. */
+  full: boolean;
   /** How the trades ended, the most frequent first and "Not known" last. */
   endings: Group[];
   /** The same by the setup each was bought for, as the bot names it. */
@@ -73,9 +75,9 @@ function endingName(t: BookedTrade): string {
 }
 /** The setup's name is only ever the bot's own code, read from the data: no name or explanation of one stands in this code. */
 function setupName(t: BookedTrade): string {
-  const m = /^ENTRY_(.+)$/.exec(t.entryReason ?? "");
-  if (!m) return NOT_KNOWN;
-  const w = words(m[1]!).trim();
+  // One trader writes ENTRY_ before the setup, another the setup alone; ENTRY by itself names none.
+  const code = (t.entryReason ?? "").replace(/^ENTRY(_|$)/, "");
+  const w = words(code).trim();
   return w ? w[0]!.toUpperCase() + w.slice(1) : NOT_KNOWN;
 }
 function groupsOf(trades: readonly BookedTrade[], nameOf: (t: BookedTrade) => string): Group[] {
@@ -98,7 +100,7 @@ function entryCostOf(trades: readonly BookedTrade[]): EntryCost | null {
   return cents.length > 0 ? { usd: sum(cents) / cents.length / 100, n: cents.length } : null;
 }
 
-function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean): Score {
+function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean, full: boolean): Score {
   const ordered = [...trades].sort((a, b) => Date.parse(a.closedAt) - Date.parse(b.closedAt) || (a.intentId < b.intentId ? -1 : 1));
   const days = ordered.map((t) => nyDate(Date.parse(t.closedAt)));
   const cents = ordered.map((t) => Math.round(t.realisedUsd * 100));
@@ -111,6 +113,7 @@ function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean)
   const verdict: ScoreVerdict = !whole ? "incomplete" : n < TRADES_TO_JUDGE ? "early" : total < 0 ? "losing" : total === 0 ? "even" : withoutBest <= 0 ? "one_trade" : "making";
   return {
     engine,
+    full,
     n,
     days: new Set(days).size,
     first: days[0]!,
@@ -139,8 +142,9 @@ function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean)
  * records: an option that expired worthless has no sale on record and stays there, and it is a whole loss.
  */
 export function scorecards(view: TradesView): Score[] {
-  const whole = view.open === 0 && view.unpriced === 0 && view.skipped === 0 && view.trades.length + view.skipped < TRADES_LIMIT;
+  const full = view.trades.length + view.skipped >= TRADES_LIMIT;
+  const whole = view.open === 0 && view.unpriced === 0 && view.skipped === 0 && !full;
   const by = new Map<string, BookedTrade[]>();
   for (const t of view.trades) by.set(t.engine, [...(by.get(t.engine) ?? []), t]);
-  return [...by.keys()].sort().map((e) => scoreOf(e, by.get(e)!, whole));
+  return [...by.keys()].sort().map((e) => scoreOf(e, by.get(e)!, whole, full));
 }

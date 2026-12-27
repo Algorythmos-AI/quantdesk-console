@@ -25,7 +25,7 @@ const CHIP: Record<ScoreVerdict, [string, Tone]> = {
 function because(s: Score): string {
   switch (s.verdict) {
     case "incomplete":
-      return `A trade is still open by the records, has no price, or could not be read, so this trader is not judged: a loss may be missing. The ${plural(s.n, "trade")} listed: ${madeLost(s.usd)}. The figures below count only those.`;
+      return `${s.full ? "There may be more trades than this page can read" : "A trade is still open by the records, has no price, or could not be read"}, so this trader is not judged: a loss may be missing. The ${plural(s.n, "trade")} listed: ${madeLost(s.usd)}. The figures below count only those.`;
     case "early":
       return `${plural(s.n, "trade")} cannot tell luck from skill. One more trade can still swing every figure below.`;
     case "losing":
