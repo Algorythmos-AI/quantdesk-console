@@ -194,7 +194,7 @@ test("Last night carries what the verdict points to, and says itself that the ca
 
 test("Home leads to the safety switches, and the Stop dialog names the place where Live is", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("home-more").getByRole("link", { name: "Safety switches" })).toHaveAttribute("href", "/today");
+  await expect(page.getByTestId("home-more").getByRole("link", { name: "Disarm and safety switches" })).toHaveAttribute("href", "/today");
   await page.getByTestId("rail-stop").click();
   await expect(page.getByRole("dialog")).toContainText("on the Live page (Controls, Live)");
 });

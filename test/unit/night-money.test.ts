@@ -1,4 +1,7 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { HomeMoney } from "@/components/night-money";
 import type { ApiResult } from "@/lib/api";
 import { nightMoney as moneyOf } from "@/lib/night-money";
 import type { Night } from "@/lib/morning";
@@ -56,5 +59,22 @@ describe("the dollars of the night reported", () => {
   });
   it("is not known when the answer is as long as the api gives: older trades may be cut off", () => {
     expect(nightMoney(read(Array.from({ length: 500 }, (_, i) => ({ ...trade("2026-12-23T15:00:00Z", 1), intentId: `t${i}` }))), WED)).toEqual({ kind: "not_known", why: "incomplete" });
+  });
+});
+
+describe("the words beside the dollars", () => {
+  const draw = (over: Partial<TradesView>) => renderToStaticMarkup(h(HomeMoney, { money: nightMoney(read(TRADES, over), WED), daysBack: 8 }));
+  const missing = "If its option expired unsold, that is a loss missing here.";
+  it("say right under the figure that a trade without a sale is not counted and may be a loss", () => {
+    const html = draw({ open: 1 });
+    expect(html).toContain(`1 trade has no sale on record and is not counted. ${missing}`);
+    expect(html.indexOf(missing)).toBeGreaterThan(html.indexOf("home-money-figure"));
+    expect(html.indexOf(missing)).toBeLessThan(html.indexOf("home-money-week"));
+    expect(draw({ open: 2 })).toContain("2 trades have no sale on record and are not counted. If an option expired unsold, that is a loss missing here.");
+  });
+  it("say with none open too that a trade bought before the days read is not seen", () => {
+    const html = draw({ open: 0 });
+    expect(html).not.toContain("no sale on record and");
+    expect(html).toContain("A trade bought more than 8 days ago that has no sale on record is not seen here either.");
   });
 });

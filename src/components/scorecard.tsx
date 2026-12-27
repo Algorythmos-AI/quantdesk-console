@@ -39,9 +39,25 @@ function because(s: Score): string {
   }
 }
 
+/**
+ * The price a trader writes down when it decides is not the same thing for each: the asking price (or its own limit) for
+ * one, the middle price (or its trigger) for the other. The record does not say which, so the page says what is usual.
+ */
+const PRICE_SEEN: Record<string, { name: string; note: string }> = {
+  options_clone: { name: "the asking price", note: "The asking price is what sellers want, above the middle of the market, and that gap is a cost not counted here. Where it had no asking price, its own limit stands in." },
+  gap_hunter: { name: "the middle price", note: "The middle price lies halfway between what buyers offer and sellers want. Where it had none, its trigger price stands in." },
+};
+const ANY_PRICE = { name: "the price it wrote down", note: "Which price this trader writes down is not known here." };
+
+/** Two decimals, but one just off 1 never reads as 1: the line between losing and making money runs there. */
+function factorWords(v: number): string {
+  const drawn = v.toFixed(2);
+  return drawn !== "1.00" || v === 1 ? drawn : v > 1 ? "Just over 1" : "Just under 1";
+}
+
 function costWords(c: EntryCost): string {
   const cents = Math.round(c.usd * 100);
-  return cents === 0 ? "The price seen" : `${usd(Math.abs(c.usd))} ${cents > 0 ? "more" : "less"}`;
+  return cents === 0 ? "The same" : `${usd(Math.abs(c.usd))} ${cents > 0 ? "over" : "under"} it`;
 }
 
 /** Each group with its count, what it made or lost, and the average trade; under the least number to judge on, it says so. */
@@ -63,6 +79,7 @@ function Groups({ groups, average }: { groups: readonly Group[]; average?: boole
 export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: number }) {
   const [word, tone] = CHIP[s.verdict];
   const id = `score-${s.engine}`;
+  const seen = PRICE_SEEN[s.engine] ?? ANY_PRICE;
   return (
     <Card aria-labelledby={id} data-testid={id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div>
@@ -90,7 +107,7 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
         <Stat label="Average trade" value={madeLost(s.avg)} sub={`Over ${plural(s.n, "trade")}.`} />
         <Stat label="Average win" value={s.avgWin === null ? "No win yet" : usd(s.avgWin)} sub={s.avgWin === null ? undefined : `Over ${plural(s.won, "win")}.`} />
         <Stat label="Average loss" value={s.avgLoss === null ? "No loss yet" : usd(-s.avgLoss)} sub={s.avgLoss === null ? undefined : `Over ${plural(s.lost, "loss", "losses")}.${s.avgWin === null ? "" : " Best kept smaller than the average win."}`} />
-        <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : s.profitFactor.toFixed(2)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
+        <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : factorWords(s.profitFactor)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
         <Stat label="Worst fall" value={usd(s.worstFall)} sub={`The deepest drop from a high point, adding ${plural(s.n, "trade")} one by one.`} />
       </div>
       {s.running.points.length >= MIN_TRADES ? (
@@ -117,9 +134,9 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
           <h3 className="font-semibold">What trading costs it</h3>
           <Stat
             className="mt-2"
-            label="Paid when buying, against the price seen"
+            label={`Paid when buying, against ${seen.name}`}
             value={s.entryCost === null ? "Not known" : costWords(s.entryCost)}
-            sub={s.entryCost === null ? "No trade here says which price the trader saw when it decided." : `Average for each trade, known for ${s.entryCost.n} of ${plural(s.n, "trade")}. Already in the results above.`}
+            sub={s.entryCost === null ? "No trade here says which price the trader wrote down when it decided." : `Average for each trade, known for ${s.entryCost.n} of ${plural(s.n, "trade")}.${Math.round(s.entryCost.usd * 100) < 0 ? " That is not a saving." : ""} ${seen.note} Already in the results above.`}
           />
           <p className="mt-2 text-sm">When selling: not known. The price seen at a sale is not kept reliably.</p>
           {(s.verdict === "making" || s.verdict === "one_trade") && Math.round(s.avg * 100) > 0 ? <p className="mt-1 text-sm">It makes {usd(s.avg)} a trade before fees. Fees and worse prices of that much a trade would wipe it out.</p> : null}

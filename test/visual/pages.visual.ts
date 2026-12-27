@@ -82,6 +82,14 @@ test("the night's story with trades, an order that bought nothing and refusals",
   await shot(page, "last-night-story");
 });
 
+test("Home while a session runs and a held position has no stop", async ({ page, scenario }) => {
+  await scenario("unprotected");
+  await open(page, "/");
+  await expect(page.getByTestId("morning-verdict")).toHaveAttribute("data-verdict", "red");
+  await expect(page.getByTestId("morning-verdict")).toContainText("1 position without a stop at the broker");
+  await shot(page, "home-unprotected");
+});
+
 test("the clocks stand at the frozen instant", async ({ page }) => {
   await open(page, "/calendar");
   await expect(page.getByTestId("ny-clock").first()).toHaveText(/^11:00 New York$/);

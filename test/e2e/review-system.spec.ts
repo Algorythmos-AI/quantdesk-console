@@ -28,7 +28,7 @@ test.describe("review and system pages at a glance", () => {
     await expect(card.getByTestId("score-figures")).toContainText("12 of 32");
     await expect(card.getByTestId("score-setups").getByRole("listitem")).toHaveText([/^Invented \(16 trades\)Made US\$82\.00Average trade: Made US\$5\.13\. Too few to judge\.$/, /^Made up \(12 trades\)Lost US\$6\.00/, /^Not known \(4 trades\)Lost US\$30\.00/]);
     await expect(card.getByTestId("score-endings").getByRole("listitem")).toHaveText([/^The stop order sold it \(16 trades\)Lost/, /^The bot sold it, in its words: exit invented \(12 trades\)Made/, /^Not known \(4 trades\)Lost/]);
-    await expect(card.getByTestId("score-costs")).toContainText("US$1.00 more");
+    await expect(card.getByTestId("score-costs")).toContainText("US$1.00 over it");
     await expect(card.getByTestId("score-costs")).toContainText("known for 28 of 32 trades");
     await expect(page.getByTestId("trade-counts")).toContainText("buys withdrawn or run out with nothing bought: 3");
     await expect(card.getByTestId("usd-curve")).toBeVisible();
