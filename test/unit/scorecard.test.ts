@@ -107,19 +107,33 @@ describe("what buying cost over the price seen", () => {
   });
 });
 
+describe("results by setup", () => {
+  it("groups by the bot's own code, the most frequent first, and what is not known last", () => {
+    const s = scorecards(view([
+      trade(1, 5, { entryReason: "ENTRY_INVENTED" }), trade(2, -2, { entryReason: "ENTRY_INVENTED" }), trade(3, 9, { entryReason: "ENTRY_MADE_UP" }),
+      trade(4, 1), trade(5, 1, { entryReason: "ENTRY" }), trade(6, 1, { entryReason: "OTHER_CODE" }),
+    ]))[0]!;
+    expect(s.setups).toEqual([
+      { name: "Invented", n: 2, usd: 3 },
+      { name: "Made up", n: 1, usd: 9 },
+      { name: "Not known", n: 3, usd: 3 },
+    ]);
+  });
+});
+
 describe("the api's newer trade fields", () => {
   const row = { intent_id: "t", engine: "options_clone", realised_usd: 1, r: null, closed_at: "2026-10-01T15:00:00Z" };
   const parse = (over: object, top: object = {}) => parseTrades({ trades: [{ ...row, ...over }], open: 0, unpriced: 0, ...top })!;
   it("are read when they are sent", () => {
-    const v = parse({ ended_by: "bot", exit_reason: "EXIT_INVENTED", entry_seen: 0.9 }, { unfilled: 3 });
-    expect(v.trades[0]).toMatchObject({ endedBy: "bot", exitReason: "EXIT_INVENTED", entrySeen: 0.9 });
+    const v = parse({ ended_by: "bot", exit_reason: "EXIT_INVENTED", entry_seen: 0.9, entry_reason: "ENTRY_INVENTED" }, { unfilled: 3 });
+    expect(v.trades[0]).toMatchObject({ endedBy: "bot", exitReason: "EXIT_INVENTED", entrySeen: 0.9, entryReason: "ENTRY_INVENTED" });
     expect(v.unfilled).toBe(3);
   });
   it("are not known from an api that does not send them, or sends what cannot be read, and the trade still counts", () => {
-    for (const v of [parse({}), parse({ ended_by: "luck", exit_reason: "<b>", entry_seen: -1 }, { unfilled: "3" })]) {
+    for (const v of [parse({}), parse({ ended_by: "luck", exit_reason: "<b>", entry_seen: -1, entry_reason: "<b>" }, { unfilled: "3" })]) {
       expect(v.trades).toHaveLength(1);
       expect(v.skipped).toBe(0);
-      expect(v.trades[0]).toMatchObject({ endedBy: null, exitReason: null, entrySeen: null });
+      expect(v.trades[0]).toMatchObject({ endedBy: null, exitReason: null, entrySeen: null, entryReason: null });
       expect(v.unfilled).toBeNull();
     }
   });
