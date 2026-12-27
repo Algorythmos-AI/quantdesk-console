@@ -303,11 +303,12 @@ function disarmWords(code: string | null): string {
   const words = wordsFor(DISARM_WORDS, code);
   return words ? `because ${words}` : `(code ${code})`;
 }
-/** `over`: its day has ended, and the latch with it. */
-function latchHeadline(code: string, over = false): string {
+/** `over`: its day has ended, and the latch with it. `late`: only an old row lists it, so it was on when last heard. */
+function latchHeadline(code: string, is: "on" | "late" | "over" = "on"): string {
   const words = wordsFor(LATCH_WORDS, latchName(code));
-  if (words === null) return `A latch tripped (${code})`;
-  return over ? `A safety latch was on: ${words.replace(/ is on$/, " was on")}` : `A safety latch is on: ${words}`;
+  const heard = is === "late" ? " when last heard" : "";
+  if (words === null) return `A latch tripped (${code})${heard && `,${heard}`}`;
+  return is === "on" ? `A safety latch is on: ${words}` : `A safety latch was on${heard}: ${words.replace(/ is on$/, " was on")}`;
 }
 
 const SEE_LATCH = "Open Today to see the latch and what it holds off.";
@@ -322,6 +323,14 @@ function nowWords(n: NowItem): { sentence: string; todo: string | null } {
   const why = n.by === "system" && n.code !== null ? ` ${disarmWords(n.code)}` : "";
   if (n.what === "disarm") return { sentence: say(`${stopWords(n)}${why} ${on}, and nothing has armed it since`), todo: n.by === "owner" ? null : SEE_DISARM };
   return { sentence: say(`${stopWords(n)} ${on}, and it is still on`), todo: n.by === "owner" ? null : SEE_KILL };
+}
+
+/** What a later day's rows say holds now and the owner did not do himself: it goes before any fault of the last session. */
+function nowFault(n: NowItem): Finding | null {
+  if (n.what === "latch") return { headline: latchHeadline(n.code), todo: SEE_LATCH };
+  if (n.by === "owner") return null;
+  if (n.what === "kill") return { headline: `${stopWords(n)}, and it is still on`, todo: SEE_KILL };
+  return { headline: `${stopWords(n)}${n.code === null ? "" : ` ${disarmWords(n.code)}`}, and nothing has armed it since`, todo: SEE_DISARM };
 }
 
 /** A record's answer for the night reported: one made for another session, or for no session, is not known. */
@@ -450,7 +459,9 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
   const ofNight = running ? ({ ofNight: true } as const) : {};
-  for (const [headline, over] of new Map(input.latches.map((code) => [latchHeadline(code, running && lastsOneDay(code)), lastsOneDay(code)]))) out.push({ ...(over ? ofNight : {}), headline, todo: running && over ? SEE_LOSSES : SEE_LATCH });
+  // Under two names it is one latch: late only when no current row lists it by either.
+  const late = (code: string) => input.latches.every((x) => latchName(x) !== latchName(code) || (input.latchesLate ?? []).includes(x));
+  for (const [headline, over] of new Map(input.latches.map((code) => [latchHeadline(code, running && lastsOneDay(code) ? "over" : late(code) ? "late" : "on"), lastsOneDay(code)]))) out.push({ ...(over ? ofNight : {}), headline, todo: running && over ? SEE_LOSSES : SEE_LATCH });
   // Over only when every one with these words is: one that still holds is never told as past.
   const disarms = new Map<string, boolean>();
   for (const s of input.stops.events) {
@@ -592,16 +603,18 @@ export function morningView(input: MorningInput): MorningView {
         : `The last session was ${nyStamp(night.lastSession)}.${arming.record === "no" ? " No arming is on record for it." : ""}${unseen.length > 0 ? ` This page could not see ${list(unseen)}, so do not count that session as checked.` : ""}${said(notTakenUp, didNotFinish, stillWorking)}`;
   if (lastOne !== "" && unseen.length > 0) needsNote = "Nothing seen here needs you, but this page could not check the whole of the last session.";
   if (faults.length > 0) {
-    const others = faults.slice(1);
+    // With no fault of the night that still holds, one of a later day that does has the headline. When it was made is said below.
+    const lead = (faults[0]!.ofNight ? (input.now ?? []).map(nowFault).find((x) => x !== null) : undefined) ?? faults[0]!;
+    const others = faults.filter((f) => f !== lead);
     // While a session runs, what was true of the last one is told as that: "it did not arm" must not read as now.
     const running = night.kind !== "not_known" && night.runningNow;
     const ofNow = others.filter((f) => !f.ofNight).map((f) => f.headline);
     const ofNight = [...others.filter((f) => f.ofNight).map((f) => f.headline), ...[armed === "no" ? "It did not arm" : null, didNotFinish, stillWorking].filter((x): x is string => x !== null)];
     const line = (lead: string, words: string[]) => (words.length > 0 ? [`${lead}: ${words.map(lowerFirst).join("; ")}.`] : []);
     const rest = running ? [...line("Also", ofNow), ...line("In the last session", ofNight)] : line("Also", [...ofNow, ...ofNight]);
-    verdict = { kind: "red", word: "Problem", headline: faults[0]!.ofNight ? `In the last session: ${lowerFirst(faults[0]!.headline)}` : faults[0]!.headline, sentence: rest.length > 0 ? rest.join(" ") : "This is a fault. What to do is under Needs you." };
+    verdict = { kind: "red", word: "Problem", headline: lead.ofNight ? `In the last session: ${lowerFirst(lead.headline)}` : lead.headline, sentence: rest.length > 0 ? rest.join(" ") : "This is a fault. What to do is under Needs you." };
     verdict.sentence += stray;
-    needsYou = [...new Set(faults.map((f) => f.todo)), ...askBot];
+    needsYou = [...new Set([lead, ...others].map((f) => f.todo)), ...askBot];
   } else if (missing.length > 0) {
     verdict = { kind: "not_known", word: "Not known", headline: "Do not assume it worked", sentence: `${ownStops.length > 0 ? `${ownNow} ` : ""}${arming.record === "no" ? "No arming is on record for the session. " : ""}${said(notTakenUp, didNotFinish, stillWorking).trimStart()}${notTakenUp ?? didNotFinish ?? stillWorking ? " " : ""}This page could not see ${list(missing.map((m) => m.what))}.${stray}` };
     // What this console cannot show at all is said once, above: there is nothing the reader can press for it.
