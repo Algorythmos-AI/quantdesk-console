@@ -1032,6 +1032,12 @@ describe("everything closed is read from the snapshots, fresh, with execution's 
     expect(account(withGap((r) => (holding(r), (r.state.positions = [{ ...HELD, protected_at_broker: false, stop_order_ids: [] }])), brokerHolds(1)))).toMatchObject({ positionsOpen: 1, withoutStop: 1 });
     expect(kindOf(reads(AFTER_CLOSE, withGap(holding, brokerHolds(1))))).toBe("red");
   });
+  it("a stop flagged with no order id is not confirmed: the count is not known, unless another is known to have none", () => {
+    const unconfirmed = { ...HELD, protected_at_broker: true, stop_order_ids: [] };
+    expect(account(withGap((r) => (holding(r), (r.state.positions = [unconfirmed])), brokerHolds(1)))).toMatchObject({ positionsOpen: 1, withoutStop: null });
+    const bare = { ...HELD, symbol: "BBB", protected_at_broker: false, stop_order_ids: [] };
+    expect(account(withGap((r) => (holding(r), (r.state.positions = [unconfirmed, bare])))).withoutStop).toBe(1);
+  });
   it("a position the broker holds that no engine lists is open too", () => {
     // The engines list nothing, the broker holds one: it is open, and whether it has a stop is not known.
     const delivered = withGap(brokerHolds(1), brokerHolds(1));
