@@ -1,7 +1,10 @@
+import { words } from "./format";
 import { nyDate } from "./ny";
 import { rCurve, type RCurve } from "./r-curve";
 import { TRADES_LIMIT } from "./reads";
 import type { BookedTrade, TradesView } from "./types";
+
+const sum = (xs: readonly number[]): number => xs.reduce((a, x) => a + x, 0);
 
 /** The least number of closed trades to start judging a trader on. Under it, luck and skill cannot be told apart. */
 export const TRADES_TO_JUDGE = 30;
@@ -35,10 +38,56 @@ export interface Score {
   withoutBest: number;
   /** The running total. The curve's own code adds whatever unit it is given: these are dollars, not R. */
   running: RCurve;
+  /** How the trades ended, the most frequent first and "Not known" last. */
+  endings: Ending[];
+  entryCost: EntryCost | null;
   verdict: ScoreVerdict;
 }
+export interface Ending {
+  name: string;
+  n: number;
+  usd: number;
+}
+/** What buying cost over the quote it was decided on, in dollars a trade (below zero: it paid less), over the `n` trades that say both. */
+export interface EntryCost {
+  usd: number;
+  n: number;
+}
 
-const sum = (xs: readonly number[]): number => xs.reduce((a, x) => a + x, 0);
+const NOT_KNOWN = "Not known";
+function endingName(t: BookedTrade): string {
+  switch (t.endedBy) {
+    case "stop":
+      return "The stop sold it";
+    case "bot":
+      return `The bot sold it: ${t.exitReason ? words(t.exitReason) : "no reason on file"}`;
+    case "order_service":
+      return "Closed by the order service";
+    case "mixed":
+      return "More than one way";
+    default:
+      return NOT_KNOWN;
+  }
+}
+function endingsOf(trades: readonly BookedTrade[]): Ending[] {
+  const by = new Map<string, { n: number; cents: number }>();
+  for (const t of trades) {
+    const e = by.get(endingName(t)) ?? { n: 0, cents: 0 };
+    by.set(endingName(t), { n: e.n + 1, cents: e.cents + Math.round(t.realisedUsd * 100) });
+  }
+  return [...by]
+    .map(([name, e]) => ({ name, n: e.n, usd: e.cents / 100 }))
+    .sort((a, b) => Number(a.name === NOT_KNOWN) - Number(b.name === NOT_KNOWN) || b.n - a.n || (a.name < b.name ? -1 : 1));
+}
+function entryCostOf(trades: readonly BookedTrade[]): EntryCost | null {
+  const cents: number[] = [];
+  for (const t of trades) {
+    if (t.entrySeen == null || t.entryAvg === null || t.qty === null || t.side === null || t.assetClass === null) continue;
+    const over = (t.entryAvg - t.entrySeen) * (t.side === "buy" ? 1 : -1);
+    cents.push(Math.round(over * t.qty * (t.assetClass === "option" ? 100 : 1) * 100));
+  }
+  return cents.length > 0 ? { usd: sum(cents) / cents.length / 100, n: cents.length } : null;
+}
 
 function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean): Score {
   const ordered = [...trades].sort((a, b) => Date.parse(a.closedAt) - Date.parse(b.closedAt) || (a.intentId < b.intentId ? -1 : 1));
@@ -68,6 +117,8 @@ function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean)
     worstFall: Math.abs(running.maxDd),
     withoutBest: withoutBest / 100,
     running,
+    endings: endingsOf(ordered),
+    entryCost: entryCostOf(ordered),
     verdict,
   };
 }

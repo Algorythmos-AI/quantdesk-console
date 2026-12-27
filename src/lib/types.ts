@@ -175,11 +175,19 @@ export interface BookedTrade {
   /** Per unit (a share, or one contract's quoted price): `realisedUsd` already carries an option's hundred. */
   entryAvg: number | null;
   exitAvg: number | null;
+  /** How it ended. Null or absent when the records do not say, or the api is one that does not send it yet. */
+  endedBy?: "stop" | "bot" | "order_service" | "mixed" | null;
+  /** The bot's own code for its exit, only with `endedBy` "bot". */
+  exitReason?: string | null;
+  /** The quote the entry was decided on, per unit like `entryAvg`. */
+  entrySeen?: number | null;
 }
 export interface TradesView {
   trades: BookedTrade[];
   open: number;
   unpriced: number;
+  /** Entries withdrawn or run out with nothing bought; null or absent when the api does not say. */
+  unfilled?: number | null;
   /** Rows of the answer that could not be read as a trade: said wherever a total is drawn, never left out unseen. */
   skipped: number;
 }

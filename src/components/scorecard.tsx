@@ -6,7 +6,7 @@ import { usd } from "@/lib/format";
 import { nyStamp } from "@/lib/ny";
 import { MIN_TRADES } from "@/lib/r-curve";
 import { label, type Tone } from "@/lib/safety";
-import { TRADES_TO_JUDGE, type Score, type ScoreVerdict } from "@/lib/scorecard";
+import { TRADES_TO_JUDGE, type EntryCost, type Score, type ScoreVerdict } from "@/lib/scorecard";
 
 const plural = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 /** "Made US$1.20", "Lost US$0.50" or "Flat US$0.00": the sign is a word, never colour or a dash alone. */
@@ -37,6 +37,11 @@ function because(s: Score): string {
     case "making":
       return `Without its best trade it would still be: ${madeLost(s.withoutBest)}.`;
   }
+}
+
+function costWords(c: EntryCost): string {
+  const cents = Math.round(c.usd * 100);
+  return cents === 0 ? "The price seen" : `${usd(Math.abs(c.usd))} ${cents > 0 ? "more" : "less"}`;
 }
 
 /** Is this trader any good, and is there enough to say so? Its closed trades in dollars, each figure with its count. */
@@ -82,6 +87,31 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
       ) : (
         <p className="text-muted-foreground text-sm">A line of the running result needs at least {MIN_TRADES} trades.</p>
       )}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+        <div data-testid="score-endings">
+          <h3 className="font-semibold">How trades ended</h3>
+          <ul className="mt-1">
+            {s.endings.map((e) => (
+              <li key={e.name} className="border-border flex flex-wrap items-baseline justify-between gap-x-4 border-t py-2 first:border-t-0">
+                <span className="min-w-0 break-words">{e.name} <span className="text-muted-foreground text-sm">({plural(e.n, "trade")})</span></span>
+                <span className="tabular-nums">{madeLost(e.usd)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground text-sm">A stop is the order that sells by itself when the price falls too far.</p>
+        </div>
+        <div data-testid="score-costs">
+          <h3 className="font-semibold">What trading costs it</h3>
+          <Stat
+            className="mt-2"
+            label="Paid when buying, against the price seen"
+            value={s.entryCost === null ? "Not known" : costWords(s.entryCost)}
+            sub={s.entryCost === null ? "No trade here says which price the trader saw when it decided." : `Average for each trade, known for ${s.entryCost.n} of ${plural(s.n, "trade")}. Already in the results above.`}
+          />
+          <p className="mt-2 text-sm">When selling: not known. The price seen at a sale is not kept reliably.</p>
+          {Math.round(s.avg * 100) > 0 ? <p className="mt-1 text-sm">It makes {usd(s.avg)} a trade before fees. Fees and worse prices of that much a trade would wipe it out.</p> : null}
+        </div>
+      </div>
     </Card>
   );
 }
