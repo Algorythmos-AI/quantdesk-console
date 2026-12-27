@@ -19,7 +19,7 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     # Playwright's own image, at the Playwright version of package.json and pinned by digest: the browsers and the OS
     # packages they need are in it, so the run fetches neither from a package mirror (test/unit/ci.test.ts holds the
     # version to package.json).
