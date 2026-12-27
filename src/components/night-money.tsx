@@ -6,7 +6,7 @@ import { realisedWord, type RealisedSpan } from "@/lib/realised";
 const WHY: Record<Extract<NightMoney, { kind: "not_known" }>["why"], string> = {
   night: "Which session this is could not be read, so its dollars cannot be counted.",
   unread: "The trades could not be read.",
-  incomplete: "A closed trade has no price on file, or a row could not be read, so the sum would not be whole.",
+  incomplete: "A closed trade has no price on file, or part of the list could not be read, so the sum would not be whole.",
 };
 
 /** "Made US$1.20", "Lost US$0.50", "Flat US$0.00" or "No trade closed": the sign is a word, never colour or a dash alone. */
@@ -34,11 +34,11 @@ export function HomeMoney({ money }: { money: NightMoney }) {
             {nyStamp(money.day)}, before fees.
           </p>
           <p data-testid="home-money-week" className="mt-2">
-            That week so far: <strong className="font-semibold tabular-nums">{figure(money.week)}</strong>
-            {money.week.trades > 0 ? `, ${trades(money.week.trades)}` : ""}.
+            That week so far: <strong className="font-semibold tabular-nums">{money.week ? figure(money.week) : "Not known"}</strong>
+            {money.week === null ? ". This page does not read back to its first day" : money.week.trades > 0 ? `, ${trades(money.week.trades)}` : ""}.
           </p>
           {money.open > 0 ? <p className="mt-1 text-sm">{money.open === 1 ? "1 trade is" : `${money.open} trades are`} not closed yet by the records, and not counted.</p> : null}
-          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here.</p>
+          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here. This is not the figure the loss limits use: that one also counts open positions and fees.</p>
         </>
       ) : (
         <p className="text-muted-foreground mt-1 text-sm">{WHY[money.why]}</p>

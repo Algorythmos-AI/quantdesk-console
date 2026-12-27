@@ -2,7 +2,7 @@ import { FailedReads, MoreLinks, NeedsYou, NightLine, nightOf, TonightCard, Verd
 import { HomeMoney } from "@/components/night-money";
 import { headStart, Pane, When } from "@/components/pane";
 import { PageTitle } from "@/components/panels";
-import { readMorning } from "@/lib/morning-input";
+import { readMorning, TRADES_DAYS_BACK } from "@/lib/morning-input";
 import { nightMoney } from "@/lib/night-money";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export default async function HomePage() {
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
                   <div className="space-y-4">
                     <Verdict n={n}>
-                      <HomeMoney money={nightMoney(r.trades, n.input.night)} />
+                      <HomeMoney money={nightMoney(r.trades, n.input.night, { atMs: r.atMs, daysBack: TRADES_DAYS_BACK })} />
                     </Verdict>
                     <NeedsYou n={n} />
                     <div className="space-y-2 empty:hidden">

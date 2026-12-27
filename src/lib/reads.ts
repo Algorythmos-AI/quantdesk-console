@@ -395,7 +395,9 @@ export function parseTrades(b: unknown): TradesView | null {
   return { trades, open: b.open, unpriced: b.unpriced, skipped };
 }
 /** `since` is whole days back, taken at the call: the api needs a time with a zone. */
-export const readTrades = (daysBack: number) => read("/trades", { since: new Date(Date.now() - daysBack * 86_400_000).toISOString(), limit: 500 }, parseTrades);
+/** The most trades one answer holds: one that long may have left older ones out. */
+export const TRADES_LIMIT = 500;
+export const readTrades = (daysBack: number) => read("/trades", { since: new Date(Date.now() - daysBack * 86_400_000).toISOString(), limit: TRADES_LIMIT }, parseTrades);
 
 export function parseFocus(b: unknown): Focus | null {
   if (!isObj(b) || !isStr(b.session) || !isStr(b.as_of) || !Array.isArray(b.items)) return null;
