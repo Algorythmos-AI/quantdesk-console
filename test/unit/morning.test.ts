@@ -564,11 +564,11 @@ describe("what must not be taken for something else", () => {
         expect(view({ latches: ["UNPROTECTED"], now: [disarmed] }).verdict.headline).toBe("A safety latch is on: a position was left without a stop");
       });
     });
-    it("a latch that only an old row lists is told as of when it was last heard", () => {
+    it("a latch that only an old row lists says that it is from an old report, and not that it is over", () => {
       const old = (code: string, runningNow: boolean) => morningView(night({ night: { ...SESSION, runningNow }, latches: [code], latchesLate: [code] })).verdict.headline;
-      expect(old("WEEK", true)).toBe("A safety latch was on when last heard: the loss limit for the week was on");
-      expect(old("UNPROTECTED", false)).toBe("A safety latch was on when last heard: a position was left without a stop");
-      expect(old("ODD_CODE", true)).toBe("A latch tripped (ODD_CODE), when last heard");
+      expect(old("WEEK", true)).toBe("By an old report, a safety latch is on: the loss limit for the week is on");
+      expect(old("UNPROTECTED", false)).toBe("By an old report, a safety latch is on: a position was left without a stop");
+      expect(old("ODD_CODE", true)).toBe("By an old report, a latch tripped (ODD_CODE)");
       // A day's limit is over whichever row lists it.
       expect(old("DAY", true)).toBe("In the last session: a safety latch was on: the loss limit for the day was on");
     });
