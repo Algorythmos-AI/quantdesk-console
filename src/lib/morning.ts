@@ -722,3 +722,6 @@ export function nightWords(night: Night): string {
   if (night.kind === "closed") return `${nyStamp(night.day)}: no New York session`;
   return "Which night this is could not be read";
 }
+
+/** The verdict's headline on the same page: "now" is of the moment it was read. */
+export const lateHeadline = (v: MorningView["verdict"]): string => v.headline;
