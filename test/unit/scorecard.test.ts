@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { scorecards, TRADES_TO_JUDGE, type Score } from "@/lib/scorecard";
-import { TRADES_LIMIT } from "@/lib/reads";
+import { parseTrades, TRADES_LIMIT } from "@/lib/reads";
 import type { BookedTrade, TradesView } from "@/lib/types";
 
 const DAY = 86_400_000;
@@ -68,5 +68,57 @@ describe("the scorecard's verdict", () => {
     expect(one(good, { open: 1 }).verdict).toBe("making");
     expect(one(many(TRADES_LIMIT, () => 5)).verdict).toBe("incomplete");
     expect(one(many(TRADES_LIMIT - 1, () => 5)).verdict).toBe("making");
+  });
+});
+
+describe("how the trades ended", () => {
+  it("groups by ending and reason, the most frequent first, and what is not known last", () => {
+    const s = scorecards(view([
+      trade(1, -5, { endedBy: "stop" }), trade(2, -7, { endedBy: "stop" }), trade(3, 9, { endedBy: "bot", exitReason: "EXIT_INVENTED" }),
+      trade(4, 1, { endedBy: "order_service" }), trade(5, 2, { endedBy: "mixed" }), trade(6, 3), trade(7, 3), trade(8, 3, { endedBy: null }),
+    ]))[0]!;
+    expect(s.endings.map((e) => [e.name, e.n, e.usd])).toEqual([
+      ["The stop sold it", 2, -12],
+      ["Closed by the order service", 1, 1],
+      ["More than one way", 1, 2],
+      ["The bot sold it: exit invented", 1, 9],
+      ["Not known", 3, 9],
+    ]);
+  });
+  it("does not make up a reason the bot did not leave", () => {
+    expect(scorecards(view([trade(1, 1, { endedBy: "bot" })]))[0]!.endings[0]!.name).toBe("The bot sold it: no reason on file");
+  });
+});
+
+describe("what buying cost over the price seen", () => {
+  it("is dollars a trade, an option's hundred in it, over the trades that say both prices", () => {
+    const s = scorecards(view([trade(1, 5, { entrySeen: 0.95 }), trade(2, 5, { entrySeen: 1.01, qty: 2 }), trade(3, 5), trade(4, 5, { entrySeen: null })]))[0]!;
+    expect(s.entryCost).toEqual({ usd: 1.5, n: 2 });
+  });
+  it("counts a stock at one, and a short the other way", () => {
+    expect(scorecards(view([trade(1, 5, { entrySeen: 0.95, assetClass: "stock", qty: 100 })]))[0]!.entryCost).toEqual({ usd: 5, n: 1 });
+    expect(scorecards(view([trade(1, 5, { entrySeen: 1.05, side: "sell" })]))[0]!.entryCost).toEqual({ usd: 5, n: 1 });
+  });
+  it("is not known where a price, the side, the kind or the quantity is missing", () => {
+    for (const over of [{}, { entryAvg: null }, { side: null }, { assetClass: null }, { qty: null }] as Partial<BookedTrade>[])
+      expect(scorecards(view([trade(1, 5, { entrySeen: "entryAvg" in over || Object.keys(over).length > 0 ? 0.9 : null, ...over })]))[0]!.entryCost).toBeNull();
+  });
+});
+
+describe("the api's newer trade fields", () => {
+  const row = { intent_id: "t", engine: "options_clone", realised_usd: 1, r: null, closed_at: "2026-10-01T15:00:00Z" };
+  const parse = (over: object, top: object = {}) => parseTrades({ trades: [{ ...row, ...over }], open: 0, unpriced: 0, ...top })!;
+  it("are read when they are sent", () => {
+    const v = parse({ ended_by: "bot", exit_reason: "EXIT_INVENTED", entry_seen: 0.9 }, { unfilled: 3 });
+    expect(v.trades[0]).toMatchObject({ endedBy: "bot", exitReason: "EXIT_INVENTED", entrySeen: 0.9 });
+    expect(v.unfilled).toBe(3);
+  });
+  it("are not known from an api that does not send them, or sends what cannot be read, and the trade still counts", () => {
+    for (const v of [parse({}), parse({ ended_by: "luck", exit_reason: "<b>", entry_seen: -1 }, { unfilled: "3" })]) {
+      expect(v.trades).toHaveLength(1);
+      expect(v.skipped).toBe(0);
+      expect(v.trades[0]).toMatchObject({ endedBy: null, exitReason: null, entrySeen: null });
+      expect(v.unfilled).toBeNull();
+    }
   });
 });
