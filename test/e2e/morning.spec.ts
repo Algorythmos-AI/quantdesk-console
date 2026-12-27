@@ -169,6 +169,17 @@ test("the old Morning address leads to Home, and Today is still there under Cont
   await expect(nav.getByTestId("nav-pages").getByRole("link", { name: "Today", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
+test("every closed trade priced: the dollars are a word and a figure, for the session and for its week", async ({ page, scenario }) => {
+  await scenario("trades_priced");
+  await page.goto("/");
+  const money = page.getByTestId("home-money");
+  await expect(money).toContainText("Made or lost on closed trades");
+  await expect(page.getByTestId("home-money-figure")).toHaveText(/^(No trade closed|(Made|Lost|Flat) US\$[\d,]+\.\d{2})$/);
+  await expect(page.getByTestId("home-money-week")).toHaveText(/^That week so far: (No trade closed|(Made|Lost|Flat) US\$[\d,]+\.\d{2}, \d+ trades?)\.$/);
+  await expect(money).toContainText("before fees");
+  expect(await scan(page)).toEqual([]);
+});
+
 test("an unpriced trade: the dollars are not known, never a part of the sum", async ({ page, scenario }) => {
   await scenario("trades_unlisted");
   await page.goto("/");
@@ -203,7 +214,8 @@ test("automatic arming is said in the Switch page's own word, and leads there", 
   }
 });
 
-test("at twice the text size on a 375 px phone, nothing of Morning or of Switch runs past the screen", async ({ page, request }) => {
+test("at twice the text size on a 375 px phone, nothing of Morning or of Switch runs past the screen", async ({ page, request, scenario }) => {
+  await scenario("trades_priced");
   await page.setViewportSize({ width: 375, height: 667 });
   const at = new Date(Date.now() - 60_000).toISOString();
   await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: new Date(Date.now() - 600_000).toISOString(), figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });

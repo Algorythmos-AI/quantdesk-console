@@ -59,6 +59,15 @@ test.describe("every page on the seeded desk", () => {
   }
 });
 
+test("Home with the night's dollars known", async ({ page, scenario }) => {
+  await scenario("trades_priced");
+  await open(page, "/");
+  // One trade closed on the Tuesday, one on the Monday of that week.
+  await expect(page.getByTestId("home-money-figure")).toHaveText("Made US$0.20");
+  await expect(page.getByTestId("home-money-week")).toHaveText("That week so far: Made US$1.25, 2 trades.");
+  await shot(page, "home-money");
+});
+
 test("the clocks stand at the frozen instant", async ({ page }) => {
   await open(page, "/calendar");
   await expect(page.getByTestId("ny-clock").first()).toHaveText(/^11:00 New York$/);

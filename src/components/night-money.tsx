@@ -23,6 +23,7 @@ const trades = (n: number) => (n === 1 ? "1 trade" : `${n} trades`);
 export function HomeMoney({ money }: { money: NightMoney }) {
   return (
     <div data-testid="home-money" className="border-border mt-4 border-t pt-3">
+      <p className="text-muted-foreground text-sm font-semibold">Made or lost on closed trades</p>
       <p data-testid="home-money-figure" className="text-3xl leading-tight font-bold break-words tabular-nums">
         {money.kind === "known" ? figure(money.session) : "Not known"}
       </p>
