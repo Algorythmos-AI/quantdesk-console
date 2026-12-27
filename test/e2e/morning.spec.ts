@@ -177,6 +177,7 @@ test("every closed trade priced: the dollars are a word and a figure, for the se
   await expect(page.getByTestId("home-money-figure")).toHaveText(/^(No trade closed|(Made|Lost|Flat) US\$[\d,]+\.\d{2})$/);
   await expect(page.getByTestId("home-money-week")).toHaveText(/^That week so far: (No trade closed|(Made|Lost|Flat) US\$[\d,]+\.\d{2}, \d+ trades?)\.$/);
   await expect(money).toContainText("before fees");
+  await expect(money).toContainText("not the figure the loss limits use");
   expect(await scan(page)).toEqual([]);
 });
 
