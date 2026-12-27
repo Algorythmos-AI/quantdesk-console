@@ -11,17 +11,18 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { prepareStandalone } from "./prepare-standalone.mjs";
 
+// `--only=<project>` runs one of the three (CI gives each its own machine, .github/workflows/ci.yml). A name that is none
+// of them stops the run, and so does a run alone that finds no test: it never passes with nothing run.
+const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
+
 const ALL = [
   { project: "phone", port: 3100, api: 8100 },
   { project: "desktop", port: 3101, api: 8101 },
   // Both viewports in one run: it has its own frozen mock api and console. Arguments meant for the other two (a spec
   // file, a -g) may match none of its tests, which is not a failure.
-  { project: "visual", port: 3102, api: 8102, args: ["-c", "playwright.visual.config.ts", "--pass-with-no-tests"] },
+  { project: "visual", port: 3102, api: 8102, args: ["-c", "playwright.visual.config.ts", ...(only === undefined ? ["--pass-with-no-tests"] : [])] },
 ];
 
-// `--only=<project>` runs one of the three (CI gives each its own machine, .github/workflows/ci.yml). A name that is none
-// of them stops the run: it never passes with nothing run.
-const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 const RUNS = only === undefined ? ALL : ALL.filter((r) => r.project === only);
 if (RUNS.length === 0) {
   console.error(`--only=${only}: no such run (${ALL.map((r) => r.project).join(", ")})`);
