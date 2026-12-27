@@ -323,7 +323,13 @@ describe("stops, kills and latches", () => {
   const T9 = (time: string) => at(`2027-02-09T${time}:00-05:00`);
   it("a kill or a disarm during the session is one, though it has ended since", () => {
     const during = audit([auditRow(1, T9("09:00"), "arm"), auditRow(2, T9("11:00"), "kill", ROOT), auditRow(3, T9("11:10"), "kill_clear", ROOT), auditRow(4, T9("11:30"), "disarm", { actor: "execution" }), auditRow(5, T9("12:00"), "arm")]);
-    expect(morningInput(reads(AFTER_CLOSE, { audit: during })).stops).toEqual({ read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }, { what: "disarm", by: "system", code: null, since: null }] });
+    expect(morningInput(reads(AFTER_CLOSE, { audit: during })).stops).toEqual({ read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }, { what: "disarm", by: "system", code: null, since: null, ended: true }] });
+  });
+  it("one the desk made and that was ended in the session does not hide a later one that still holds", () => {
+    const desk = { actor: "execution" };
+    const a = audit([auditRow(1, T9("09:00"), "arm"), auditRow(2, T9("11:00"), "disarm", desk), auditRow(3, T9("11:30"), "arm"), auditRow(4, T9("13:00"), "disarm", desk), auditRow(5, T9("13:05"), "disarm")]);
+    const c = control(AFTER_CLOSE, (x) => (x.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 5, disarm: { reason_code: "OWNER", ts: iso(T9("13:05")) } }]));
+    expect(morningInput(reads(AFTER_CLOSE, { audit: a, control: c })).stops.events).toContainEqual({ what: "disarm", by: "system", code: null, since: null });
   });
   it("a stop set before the open that lasted into the session is one", () => {
     const kill = audit([auditRow(1, T9("07:50"), "arm"), auditRow(2, T9("08:00"), "kill", ROOT), auditRow(3, T9("16:20"), "kill_clear", ROOT)]);
