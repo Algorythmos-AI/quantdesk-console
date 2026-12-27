@@ -486,13 +486,33 @@ describe("what must not be taken for something else", () => {
   it("while a session runs, a held position without a stop at the broker is red and leads to Live: this is the front page", () => {
     for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
       const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 2, withoutStop: 2 } }));
-      expect(v.verdict).toMatchObject({ kind: "red", word: "Problem", headline: "2 positions without a stop at the broker" });
-      expect(v.needsYou[0]).toMatch(/^Open Live now.*for a moment/);
+      expect(v.verdict).toMatchObject({ kind: "red", word: "Problem", headline: "2 positions without a stop at the broker now" });
+      expect(v.needsYou[0]).toMatch(/^Open Live now.*Just after a purchase, or while a sale is being sent, there can be none for a moment\.$/);
       // How the night before ended stays not known.
       expect(row(v, "closed").chip.word).toBe("Not known");
     }
     const old = morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1, fresh: "no" } }));
     expect(old.verdict.headline).toBe("1 position without a stop at the broker when last heard");
+  });
+
+  it("while a session runs, what is told of the last one is told as that, and what holds now is not", () => {
+    const running = { night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1 }, armRecordInControl: { fact: "no" as Fact, day: "2027-02-09" } };
+    const v = morningView(night(running)).verdict;
+    expect(v.sentence).toBe("In the last session: it did not arm.");
+    expect(lateSentence(v)).toBe("When last read, in the last session: it did not arm. This may no longer hold.");
+    const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
+    expect(morningView(night({ ...running, latches: ["DAY"], books })).verdict.sentence).toMatch(/^Also: [^.]*\. In the last session: the books do not match the broker; it did not arm\.$/);
+    // With no session running it is all of the night reported.
+    expect(morningView(night({ ...running, night: SESSION })).verdict.sentence).toMatch(/^Also: .*it did not arm\.$/);
+  });
+
+  it("while a session runs, a stop count that is not known is said, and leads to Live", () => {
+    const line = "Open Live: this page could not see whether every open position has a stop at the broker.";
+    const needs = (runningNow: boolean, withoutStop: number | null) => morningView(night({ night: { ...SESSION, runningNow }, account: { ...flat, positionsOpen: 1, withoutStop } })).needsYou;
+    expect(needs(true, null)).toContain(line);
+    expect(needs(true, 0)).not.toContain(line);
+    expect(needs(true, 1)).not.toContain(line);
+    expect(needs(false, null)).not.toContain(line);
   });
 
   it("books that match say nothing of what is still held: a position open after the close is a problem", () => {
