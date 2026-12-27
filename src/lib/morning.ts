@@ -419,6 +419,8 @@ function closedFact(a: MorningInput["account"], unaccounted: MorningInput["unacc
 }
 
 interface Finding {
+  /** Of the session reported alone. The rest holds now, or may. */
+  ofNight?: true;
   headline: string;
   todo: string;
 }
@@ -438,7 +440,7 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   const running = input.night.kind !== "not_known" && input.night.runningNow;
   const moment = running ? " While a sale is being sent there can be none for a moment." : "";
   // Without the calendar nothing says whether one runs, so it is no fault then: it is said under Needs you.
-  if ((a.withoutStop ?? 0) > 0 && input.night.kind !== "not_known") out.push({ headline: `${positions(a.withoutStop!)} without a stop at the broker${heard}`, todo: `Open Live now and check at the broker that every position has a stop.${moment}` });
+  if ((a.withoutStop ?? 0) > 0 && input.night.kind !== "not_known") out.push({ headline: `${positions(a.withoutStop!)} without a stop at the broker${heard || (running ? " now" : "")}`, todo: `Open Live now and check at the broker that every position has a stop.${moment}` });
   if (closed.why === "open") out.push({ headline: stillOpen(a), todo: "Open Live and check the open position at the broker." });
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
@@ -446,8 +448,8 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : ` on ${nyStamp(s.since)}, and ${s.ended ? "the desk was still off for the whole of this session" : "nothing has armed it since"}`}`] : [])));
   for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: SEE_DISARM });
   if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: SEE_KILL });
-  if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
-  else if (books === "no") out.push({ headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
+  if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ ofNight: true, headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
+  else if (books === "no") out.push({ ofNight: true, headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
   if (input.pageKnownLost === "yes") out.push({ headline: "An alert to you is known to be lost", todo: "Check that alerts reach you: one could be neither sent nor kept for later." });
   return out;
 }
@@ -574,8 +576,14 @@ export function morningView(input: MorningInput): MorningView {
         : `The last session was ${nyStamp(night.lastSession)}.${arming.record === "no" ? " No arming is on record for it." : ""}${unseen.length > 0 ? ` This page could not see ${list(unseen)}, so do not count that session as checked.` : ""}${said(notTakenUp, didNotFinish, stillWorking)}`;
   if (lastOne !== "" && unseen.length > 0) needsNote = "Nothing seen here needs you, but this page could not check the whole of the last session.";
   if (faults.length > 0) {
-    const rest = [...faults.slice(1).map((f) => f.headline), ...[armed === "no" ? "It did not arm" : null, didNotFinish, stillWorking].filter((x): x is string => x !== null)].map(lowerFirst);
-    verdict = { kind: "red", word: "Problem", headline: faults[0]!.headline, sentence: rest.length > 0 ? `Also: ${rest.join("; ")}.` : "This is a fault. What to do is under Needs you." };
+    const others = faults.slice(1);
+    // While a session runs, what was true of the last one is told as that: "it did not arm" must not read as now.
+    const running = night.kind !== "not_known" && night.runningNow;
+    const ofNow = others.filter((f) => !(running && f.ofNight)).map((f) => f.headline);
+    const ofNight = [...others.filter((f) => running && f.ofNight).map((f) => f.headline), ...[armed === "no" ? "It did not arm" : null, didNotFinish, stillWorking].filter((x): x is string => x !== null)];
+    const line = (lead: string, words: string[]) => (words.length > 0 ? [`${lead}: ${words.map(lowerFirst).join("; ")}.`] : []);
+    const rest = running ? [...line("Also", ofNow), ...line("In the last session", ofNight)] : line("Also", [...ofNow, ...ofNight]);
+    verdict = { kind: "red", word: "Problem", headline: faults[0]!.headline, sentence: rest.length > 0 ? rest.join(" ") : "This is a fault. What to do is under Needs you." };
     verdict.sentence += stray;
     needsYou = [...new Set(faults.map((f) => f.todo)), ...askBot];
   } else if (missing.length > 0) {
@@ -704,7 +712,7 @@ export function morningView(input: MorningInput): MorningView {
 }
 
 /** The verdict's sentence on a page left open with no new draw: as of when it was read. */
-export const lateSentence = (v: MorningView["verdict"]): string => `When last read${v.sentence.startsWith("Also: ") ? "," : ":"} ${lowerFirst(v.sentence)} This may no longer hold.`;
+export const lateSentence = (v: MorningView["verdict"]): string => `When last read${/^(Also|In the last session): /.test(v.sentence) ? "," : ":"} ${lowerFirst(v.sentence)} This may no longer hold.`;
 
 /** The line under the title that names the night. */
 export function nightWords(night: Night): string {
