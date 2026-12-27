@@ -49,6 +49,13 @@ export async function scan(page: Page): Promise<string[]> {
   return violations.map((v) => `${v.id} x${v.nodes.length}: ${v.nodes[0]?.target.join(" ") ?? ""}`);
 }
 
+/**
+ * The element the owner sees, which must be the only one of its name on screen. React keeps a part of the page that has
+ * just arrived in a hidden box at the end of the document for a moment before it shows it; when the page is drawn anew
+ * inside that moment, the same part is there twice, once unseen.
+ */
+export const seen = (page: Page, testId: string) => page.getByTestId(testId).filter({ visible: true });
+
 const nyDayNow = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(Date.now());
 
 /**

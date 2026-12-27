@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { autoAnswer } from "../mock-api/auto";
-import { expect, scan, test } from "./fixtures";
+import { expect, scan, seen, test } from "./fixtures";
 
 const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 
@@ -41,7 +41,7 @@ test("Last night on a 390 px phone: the same verdict, then what happened, then w
   await page.getByTestId("home-more").getByRole("link", { name: "What happened" }).click();
   await expect(page).toHaveURL(/\/last-night$/);
   await expect(page.locator("h1")).toHaveText("Last night");
-  await expect(page.getByTestId("verdict-word")).toHaveText(word, { ignoreCase: true });
+  await expect(seen(page, "verdict-word")).toHaveText(word, { ignoreCase: true });
   await expect(page.locator("main h2")).toHaveCount(4);
   await expect(page.locator("main h2").nth(1)).toHaveText("Needs you");
   // On a closed day (a weekend, a holiday) the heading names the last session; when it does is pinned in the unit tests.
