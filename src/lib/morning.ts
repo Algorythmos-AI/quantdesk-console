@@ -303,12 +303,13 @@ function disarmWords(code: string | null): string {
   const words = wordsFor(DISARM_WORDS, code);
   return words ? `because ${words}` : `(code ${code})`;
 }
-/** `over`: its day has ended, and the latch with it. `late`: only an old row lists it, so it was on when last heard. */
+/** `over`: its day has ended, and the latch with it. `late`: only an old row lists it. That it may still be on is said, not that it was. */
 function latchHeadline(code: string, is: "on" | "late" | "over" = "on"): string {
   const words = wordsFor(LATCH_WORDS, latchName(code));
-  const heard = is === "late" ? " when last heard" : "";
-  if (words === null) return `A latch tripped (${code})${heard && `,${heard}`}`;
-  return is === "on" ? `A safety latch is on: ${words}` : `A safety latch was on${heard}: ${words.replace(/ is on$/, " was on")}`;
+  const old = is === "late";
+  if (words === null) return `${old ? "By an old report, a" : "A"} latch tripped (${code})`;
+  if (is === "over") return `A safety latch was on: ${words.replace(/ is on$/, " was on")}`;
+  return `${old ? "By an old report, a" : "A"} safety latch is on: ${words}`;
 }
 
 const SEE_LATCH = "Open Today to see the latch and what it holds off.";
