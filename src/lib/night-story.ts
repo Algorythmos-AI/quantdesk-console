@@ -29,7 +29,7 @@ export interface Bought {
   ending: string | null;
   usd: number | null;
   closedAt: string | null;
-  /** The stop order that protects it, by its last word on file. `gap`: refused by the broker, or found missing. */
+  /** The stop order that protects it, by its last word on file. `gap`: refused by the broker, never arrived there, or found missing. */
   stop: "placed" | "placed_after_gap" | "gap" | "not_on_file";
   /** Orders to sell it that were refused. */
   salesRefused: number;
@@ -81,6 +81,10 @@ const isFill = (e: OrderEvent) => e.event === "fill" || e.event === "partial_fil
 const isBuy = (e: OrderEvent) => legOf(e.client_order_id) === "entry" && (isFill(e) || (e.qty_filled ?? 0) > 0);
 /** An order turned down. One that ran out (a day's stop at the close) was not. */
 const turnedDown = (e: OrderEvent) => e.event === "rejected" && e.reason_code !== "BROKER_EXPIRED";
+/** The last word on an order whose answer was lost: the broker does not have it. A later row may say that it does. */
+const neverArrived = (e: OrderEvent) => e.event === "resolved" && e.reason_code?.startsWith("ABSENT") === true;
+/** A row that only a trade that bought something has: a fill, or an order to protect or to sell what it holds. */
+const ofTrade = (e: OrderEvent) => isFill(e) || (e.qty_filled ?? 0) > 0 || ["protected", "protect_missing", "rerested"].includes(e.event) || ["protect", "exit", "flatten"].includes(legOf(e.client_order_id) ?? "");
 
 /** What was bought over all buy orders of one request: a fill row carries its own order's running count and average. */
 function filled(fills: readonly OrderEvent[]): { qty: number; price: number | null } {
@@ -95,10 +99,27 @@ function filled(fills: readonly OrderEvent[]): { qty: number; price: number | nu
   return { qty, price: priced ? last.reduce((a, e) => a + (e.qty_filled ?? 0) * e.avg_price!, 0) / qty : null };
 }
 
+/**
+ * The stop's last word. `protected` is written once a trade, and `rerested` only after one was found missing: after a
+ * refusal, a later stop is known only from its own rows, the broker's answer to it, or its fill. A stop that was
+ * withdrawn or ran out was placed, and nothing here says whether another rests: that is Live's to say.
+ */
 function stopOf(events: readonly OrderEvent[]): Bought["stop"] {
+  const over = new Set<string>();
   const words = events.flatMap((e): ("placed" | "gap")[] => {
-    if (e.event === "protect_missing" || (turnedDown(e) && legOf(e.client_order_id) === "protect")) return ["gap"];
-    return e.event === "protected" || e.event === "rerested" ? ["placed"] : [];
+    const cid = e.client_order_id;
+    if (e.event === "protect_missing") return ["gap"];
+    if (e.event === "protected" || e.event === "rerested") return ["placed"];
+    // A stop the broker made itself (sent with a stock's buy) carries no id of ours.
+    if (cid === null) return isFill(e) ? ["placed"] : [];
+    if (legOf(cid) !== "protect") return [];
+    if (e.event === "cancel_confirmed" || e.event === "rejected") {
+      over.add(cid);
+      return turnedDown(e) ? ["gap"] : [];
+    }
+    if (neverArrived(e)) return ["gap"];
+    const answered = isFill(e) || e.event === "resolved" || (e.event === "broker_response" && e.reason_code !== "TRANSPORT_UNKNOWN");
+    return answered && !over.has(cid) ? ["placed"] : [];
   });
   const last = words.at(-1);
   if (last === undefined) return "not_on_file";
@@ -177,11 +198,12 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   s.bought.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~"));
   // A fault first: it is the one that says something about the desk.
   s.refused = [...refused.values()].sort((a, b) => Number(b.fault) - Number(a.fault) || b.n - a.n);
+  const traded = new Set(rows.filter(ofTrade).map((e) => e.intent_id));
   s.held = new Set(
     rows.flatMap((e) => {
       const from = intentDay(e.intent_id);
       const at = Date.parse(e.ts);
-      return from !== null && from < day && Number.isFinite(at) && nyDate(at) === day ? [e.intent_id] : [];
+      return from !== null && from < day && traded.has(e.intent_id) && Number.isFinite(at) && nyDate(at) === day ? [e.intent_id] : [];
     }),
   ).size;
   s.earlier = own.filter((x) => {

@@ -38,12 +38,14 @@ function result(b: Bought): string {
   return `${cents > 0 ? "Made" : cents < 0 ? "Lost" : "Flat"} ${usd(Math.abs(cents) / 100)}`;
 }
 
-const STOP: Record<Bought["stop"], string> = {
-  placed: "Placed at the broker",
-  placed_after_gap: "Placed at the broker, after being refused or missing for a time",
-  gap: "Refused or missing when last on file",
-  not_on_file: "No word of it on file",
-};
+const AFTER_GAP = ", after being refused or missing for a time";
+/** Of a trade not closed the order records say only that its stop was placed: it may have been withdrawn or run out since. */
+function stopWords({ stop, state }: Bought): string {
+  if (stop === "gap") return "Refused or missing when last on file";
+  if (stop === "not_on_file") return "No word of it on file";
+  const after = stop === "placed_after_gap" ? AFTER_GAP : "";
+  return state === "closed" ? `Placed at the broker${after}` : `Was placed at the broker${after}. Live says whether it still rests.`;
+}
 
 function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   return (
@@ -64,7 +66,7 @@ function BoughtRow({ b, day }: { b: Bought; day: string }) {
       <dl className="mt-1 space-y-1 text-sm">
         <Fact name="When">{b.at === null ? "Not on file" : <At iso={b.at} day={day} />}</Fact>
         <Fact name="Why: its setup">{b.setup ?? (b.state === "open" ? "Not known until the trade is closed and booked" : "Not known")}</Fact>
-        <Fact name="Stop order">{b.stop === "gap" ? <Badge tone="bad">{STOP.gap}</Badge> : STOP[b.stop]}</Fact>
+        <Fact name="Stop order">{b.stop === "gap" ? <Badge tone="bad">{stopWords(b)}</Badge> : stopWords(b)}</Fact>
         {b.salesRefused > 0 ? <Fact name="Selling">{b.salesRefused === 1 ? "1 sale order was refused" : `${b.salesRefused} sale orders were refused`}</Fact> : null}
         {b.closedAt === null ? null : <Fact name="How it ended">{b.ending}, <At iso={b.closedAt} day={day} /></Fact>}
       </dl>
