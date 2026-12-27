@@ -748,7 +748,7 @@ describe("stops, kills and latches", () => {
       });
       it("a row made on the night's own day is the night's, however late it is read; the week's and the standing latches are not placed, so they stay a problem", () => {
         const late = (r: SnapshotRow) => Object.assign(r, { as_of: iso(D(8, "15:00")), age_s: 64_800, stale: true });
-        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "A safety latch was on when last heard: the loss limit for the day was on" });
+        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "By an old report, a safety latch is on: the loss limit for the day is on" });
         for (const code of ["WEEK", "UNPROTECTED", "STOP_SLIPPAGE", "SOMETHING_NEW"]) expect(good(reads(MORNING, { snapshots: latched(MORNING, [code]), trades: QUIET })).verdict.kind, code).toBe("red");
         // Of the same day, before and after the close, it is that night's too.
         expect(good(reads(AFTER_CLOSE, { snapshots: latched(AFTER_CLOSE, ["DAY"]) })).verdict.kind).toBe("red");
