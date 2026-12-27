@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lateSentence, morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
+import { lateHeadline, lateSentence, morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
 import { LIMITS_DIFFER_WORDS } from "@/lib/standing-switch";
 import type { Calendar } from "@/lib/types";
 
@@ -501,9 +501,49 @@ describe("what must not be taken for something else", () => {
     expect(v.sentence).toBe("In the last session: it did not arm.");
     expect(lateSentence(v)).toBe("When last read, in the last session: it did not arm. This may no longer hold.");
     const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
-    expect(morningView(night({ ...running, latches: ["DAY"], books })).verdict.sentence).toMatch(/^Also: [^.]*\. In the last session: the books do not match the broker; it did not arm\.$/);
+    expect(morningView(night({ ...running, latches: ["UNPROTECTED"], books })).verdict.sentence).toBe("Also: a safety latch is on: a position was left without a stop. In the last session: the books do not match the broker; it did not arm.");
     // With no session running it is all of the night reported.
     expect(morningView(night({ ...running, night: SESSION })).verdict.sentence).toMatch(/^Also: .*it did not arm\.$/);
+  });
+
+  describe("while a session runs, each fault stands where it belongs", () => {
+    const running = { night: { ...SESSION, runningNow: true } as Night, account: { ...flat, positionsOpen: 1, withoutStop: 1 } };
+    const disarm = (over: { since?: string | null; ended?: true }): Partial<MorningInput> => ({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "JOURNAL_FAILURE", since: null, ...over }] } });
+    const said = (over: Partial<MorningInput>) => morningView(night({ ...running, ...over })).verdict.sentence;
+    it.each<[string, Partial<MorningInput>, string]>([
+      ["the desk's own disarm that still holds", disarm({ since: "2027-02-08" }), "Also: the desk switched trading off by itself because its journal failed on Mon, Feb 8, and nothing has armed it since."],
+      ["one of which nothing says that it ended", disarm({}), "Also: the desk switched trading off by itself because its journal failed."],
+      ["a kill the owner did not set", { stops: { read: "yes", events: [{ what: "kill", by: "system", engine: null, standing: true }] } }, "Also: a kill switch was set, and not by you."],
+      ["a lost alert", { pageKnownLost: "yes" }, "Also: an alert to you is known to be lost."],
+      ["the week's loss limit", { latches: ["WEEK"] }, "Also: a safety latch is on: the loss limit for the week is on."],
+    ])("%s holds now: under Also", (_, over, words) => expect(said(over)).toBe(words));
+    it.each<[string, Partial<MorningInput>, string]>([
+      ["a disarm that an arming ended", disarm({ since: "2027-02-08", ended: true }), "In the last session: the desk switched trading off by itself because its journal failed on Mon, Feb 8, and the desk was still off for the whole of that session."],
+      ["a disarm made and ended within it", disarm({ ended: true }), "In the last session: the desk switched trading off by itself because its journal failed."],
+      ["that day's loss limit, which is over", { latches: ["DAY_LOSS"] }, "In the last session: a safety latch was on: the loss limit for the day was on."],
+      ["an engine's loss limit of that day", { latches: ["ENGINE"] }, "In the last session: a safety latch was on: an engine reached its own loss limit."],
+    ])("%s is of the last session, and never reads as off or on now", (_, over, words) => expect(said(over)).toBe(words));
+    it("of two disarms with the same words, one that still holds decides", () => {
+      const two = [{ what: "disarm", by: "system", code: null, since: null, ended: true }, { what: "disarm", by: "system", code: null, since: null }] as Stop[];
+      for (const events of [two, [...two].reverse()]) expect(said({ stops: { read: "yes", events } })).toMatch(/^Also: the desk switched trading off by itself/);
+    });
+    it("a headline that is of the last session says so, and with no session running it does not need to", () => {
+      const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
+      const head = (over: Partial<MorningInput>) => morningView(night({ night: running.night, ...over })).verdict.headline;
+      expect(head({ books })).toBe("In the last session: the books do not match the broker");
+      expect(head(disarm({ ended: true }))).toBe("In the last session: the desk switched trading off by itself because its journal failed");
+      expect(head({ pageKnownLost: "yes", books: { state: "not_visible" } })).toBe("An alert to you is known to be lost");
+      expect(morningView(night({ books })).verdict.headline).toBe("The books do not match the broker");
+    });
+  });
+
+  it("an old row that says every stop is there does not say so of now", () => {
+    const line = "Open Live: this page could not see whether every open position has a stop at the broker.";
+    const needs = (withoutStop: number, fresh: Fact) => morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop, fresh } })).needsYou;
+    for (const fresh of ["no", "not_known"] as const) expect(needs(0, fresh)).toContain(line);
+    expect(needs(0, "yes")).not.toContain(line);
+    // One known to be missing is red, and is never hidden behind that line.
+    expect(needs(1, "no")).not.toContain(line);
   });
 
   it("while a session runs, a stop count that is not known is said, and leads to Live", () => {
@@ -999,6 +1039,12 @@ describe("what is so now, of a day after the night reported", () => {
 });
 
 describe("a page left open", () => {
+  it("its headline does not go on saying now", () => {
+    const v = morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1 } })).verdict;
+    expect(v.headline).toBe("1 position without a stop at the broker now");
+    expect(lateHeadline(v)).toBe("1 position without a stop at the broker when last read");
+    expect(lateHeadline(morningView(night()).verdict)).toBe("Worked as planned");
+  });
   it("its sentence is said as of when it was read, and that it may no longer hold", () => {
     const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] } })).verdict;
     expect(v.sentence).toMatch(/^Your stop is not a fault\. It is still on/);
