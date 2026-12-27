@@ -521,8 +521,10 @@ export function morningView(input: MorningInput): MorningView {
   const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
   const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: its cause must be found and fixed before the next session, and before the desk is switched on again." : null;
   const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
+  // Not known must not look like none missing.
+  const unseenStops = night.kind !== "not_known" && night.runningNow && input.account.withoutStop === null ? "Open Live: this page could not see whether every open position has a stop at the broker." : null;
   const now = (input.now ?? []).map(nowWords);
-  const extras = [...new Set([bare, ordersLeft, testFailed, autoTodo(input), ...now.map((n) => n.todo)])].filter((x): x is string => x !== null);
+  const extras = [...new Set([bare, unseenStops, ordersLeft, testFailed, autoTodo(input), ...now.map((n) => n.todo)])].filter((x): x is string => x !== null);
 
   let verdict: MorningView["verdict"];
   let needsYou: string[];
