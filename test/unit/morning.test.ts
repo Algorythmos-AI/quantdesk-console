@@ -527,6 +527,20 @@ describe("what must not be taken for something else", () => {
       const two = [{ what: "disarm", by: "system", code: null, since: null, ended: true }, { what: "disarm", by: "system", code: null, since: null }] as Stop[];
       for (const events of [two, [...two].reverse()]) expect(said({ stops: { read: "yes", events } })).toMatch(/^Also: the desk switched trading off by itself/);
     });
+    it("a fault that holds now has the headline over one of the last session, and is the first thing to do", () => {
+      const kill = { what: "kill", by: "system", engine: null, standing: true } as Stop;
+      const v = morningView(night({ night: running.night, latches: ["DAY"], stops: { read: "yes", events: [kill] } }));
+      expect(v.verdict).toMatchObject({ headline: "A kill switch was set, and not by you", sentence: "In the last session: a safety latch was on: the loss limit for the day was on." });
+      expect(v.needsYou[0]).toBe("Open Today and look at the kill switches.");
+      expect(morningView(night({ night: running.night, latches: ["DAY", "UNPROTECTED"] })).verdict.headline).toBe("A safety latch is on: a position was left without a stop");
+      // With no session running the order stays: all of it is of the night reported.
+      expect(morningView(night({ latches: ["DAY"], stops: { read: "yes", events: [kill] } })).verdict.headline).toBe("A safety latch is on: the loss limit for the day is on");
+    });
+    it("a loss limit that ended with its day asks to look at that session, not at a latch that is on", () => {
+      const v = morningView(night({ night: running.night, latches: ["DAY"] }));
+      expect(v.needsYou).toContain("Open Trades to see that session's losses: its loss limit ended with the day.");
+      expect(v.needsYou.join(" ")).not.toContain("what it holds off");
+    });
     it("a headline that is of the last session says so, and with no session running it does not need to", () => {
       const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
       const head = (over: Partial<MorningInput>) => morningView(night({ night: running.night, ...over })).verdict.headline;
