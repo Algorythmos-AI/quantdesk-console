@@ -179,6 +179,8 @@ export interface BookedTrade {
   endedBy?: "stop" | "bot" | "order_service" | "mixed" | null;
   /** The bot's own code for its exit, only with `endedBy` "bot". */
   exitReason?: string | null;
+  /** The bot's own code for its entry, which names the setup (owner decision, 27 December 2026). */
+  entryReason?: string | null;
   /** The quote the entry was decided on, per unit like `entryAvg`. */
   entrySeen?: number | null;
 }

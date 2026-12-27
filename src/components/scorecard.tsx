@@ -6,7 +6,7 @@ import { usd } from "@/lib/format";
 import { nyStamp } from "@/lib/ny";
 import { MIN_TRADES } from "@/lib/r-curve";
 import { label, type Tone } from "@/lib/safety";
-import { TRADES_TO_JUDGE, type EntryCost, type Score, type ScoreVerdict } from "@/lib/scorecard";
+import { TRADES_TO_JUDGE, type EntryCost, type Group, type Score, type ScoreVerdict } from "@/lib/scorecard";
 
 const plural = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 /** "Made US$1.20", "Lost US$0.50" or "Flat US$0.00": the sign is a word, never colour or a dash alone. */
@@ -42,6 +42,21 @@ function because(s: Score): string {
 function costWords(c: EntryCost): string {
   const cents = Math.round(c.usd * 100);
   return cents === 0 ? "The price seen" : `${usd(Math.abs(c.usd))} ${cents > 0 ? "more" : "less"}`;
+}
+
+/** Each group with its count, what it made or lost, and the average trade; under the least number to judge on, it says so. */
+function Groups({ groups, average }: { groups: readonly Group[]; average?: boolean }) {
+  return (
+    <ul className="mt-1">
+      {groups.map((g) => (
+        <li key={g.name} className="border-border flex flex-wrap items-baseline justify-between gap-x-4 border-t py-2 first:border-t-0">
+          <span className="min-w-0 break-words">{g.name} <span className="text-muted-foreground text-sm">({plural(g.n, "trade")})</span></span>
+          <span className="tabular-nums">{madeLost(g.usd)}</span>
+          {average ? <span className="text-muted-foreground w-full text-sm">Average trade: {madeLost(g.usd / g.n)}.{g.n < TRADES_TO_JUDGE ? " Too few to judge." : ""}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** Is this trader any good, and is there enough to say so? Its closed trades in dollars, each figure with its count. */
@@ -87,17 +102,15 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
       ) : (
         <p className="text-muted-foreground text-sm">A line of the running result needs at least {MIN_TRADES} trades.</p>
       )}
+      <div data-testid="score-setups">
+        <h3 className="font-semibold">Results by setup</h3>
+        <p className="text-muted-foreground text-sm">A setup is the pattern the trader bought on, by its own name for it.</p>
+        <Groups groups={s.setups} average />
+      </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
         <div data-testid="score-endings">
           <h3 className="font-semibold">How trades ended</h3>
-          <ul className="mt-1">
-            {s.endings.map((e) => (
-              <li key={e.name} className="border-border flex flex-wrap items-baseline justify-between gap-x-4 border-t py-2 first:border-t-0">
-                <span className="min-w-0 break-words">{e.name} <span className="text-muted-foreground text-sm">({plural(e.n, "trade")})</span></span>
-                <span className="tabular-nums">{madeLost(e.usd)}</span>
-              </li>
-            ))}
-          </ul>
+          <Groups groups={s.endings} />
           <p className="text-muted-foreground text-sm">The stop order waits at the broker and sells by itself when the price falls too far. The bot can also sell at a loss by its own rules.</p>
         </div>
         <div data-testid="score-costs">

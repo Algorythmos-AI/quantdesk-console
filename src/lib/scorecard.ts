@@ -39,11 +39,13 @@ export interface Score {
   /** The running total. The curve's own code adds whatever unit it is given: these are dollars, not R. */
   running: RCurve;
   /** How the trades ended, the most frequent first and "Not known" last. */
-  endings: Ending[];
+  endings: Group[];
+  /** The same by the setup each was bought for, as the bot names it. */
+  setups: Group[];
   entryCost: EntryCost | null;
   verdict: ScoreVerdict;
 }
-export interface Ending {
+export interface Group {
   name: string;
   n: number;
   usd: number;
@@ -69,11 +71,18 @@ function endingName(t: BookedTrade): string {
       return NOT_KNOWN;
   }
 }
-function endingsOf(trades: readonly BookedTrade[]): Ending[] {
+/** The setup's name is only ever the bot's own code, read from the data: no name or explanation of one stands in this code. */
+function setupName(t: BookedTrade): string {
+  const m = /^ENTRY_(.+)$/.exec(t.entryReason ?? "");
+  if (!m) return NOT_KNOWN;
+  const w = words(m[1]!).trim();
+  return w ? w[0]!.toUpperCase() + w.slice(1) : NOT_KNOWN;
+}
+function groupsOf(trades: readonly BookedTrade[], nameOf: (t: BookedTrade) => string): Group[] {
   const by = new Map<string, { n: number; cents: number }>();
   for (const t of trades) {
-    const e = by.get(endingName(t)) ?? { n: 0, cents: 0 };
-    by.set(endingName(t), { n: e.n + 1, cents: e.cents + Math.round(t.realisedUsd * 100) });
+    const e = by.get(nameOf(t)) ?? { n: 0, cents: 0 };
+    by.set(nameOf(t), { n: e.n + 1, cents: e.cents + Math.round(t.realisedUsd * 100) });
   }
   return [...by]
     .map(([name, e]) => ({ name, n: e.n, usd: e.cents / 100 }))
@@ -117,7 +126,8 @@ function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean)
     worstFall: Math.abs(running.maxDd),
     withoutBest: withoutBest / 100,
     running,
-    endings: endingsOf(ordered),
+    endings: groupsOf(ordered, endingName),
+    setups: groupsOf(ordered, setupName),
     entryCost: entryCostOf(ordered),
     verdict,
   };
