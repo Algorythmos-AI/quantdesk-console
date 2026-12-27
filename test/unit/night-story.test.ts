@@ -203,9 +203,10 @@ describe("what the order service really writes on ordinary nights", () => {
       expect(stop([...refusedRaise(), ...next(), ...more()])).toBe("placed_after_gap");
     });
     it("one found at the broker after its answer was lost is placed", () => {
-      const lost = [mine("sent", "15:20:04", { client_order_id: p(3).client_order_id }), mine("broker_response", "15:20:05", { client_order_id: p(3).client_order_id, reason_code: "TRANSPORT_UNKNOWN" })];
-      expect(stop([...refusedRaise(), ...lost])).toBe("no_answer");
-      expect(stop([...refusedRaise(), ...lost, mine("resolved", "15:21:00", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("placed_after_gap");
+      // Made in the order they were written: the story sorts by that number.
+      const lost = () => [mine("sent", "15:20:04", { client_order_id: p(3).client_order_id }), mine("broker_response", "15:20:05", { client_order_id: p(3).client_order_id, reason_code: "TRANSPORT_UNKNOWN" })];
+      expect(stop([...refusedRaise(), ...lost()])).toBe("no_answer");
+      expect(stop([...refusedRaise(), ...lost(), mine("resolved", "15:21:00", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("placed_after_gap");
     });
     describe("one sent with no answer on file is never the calm line", () => {
       const p2 = { client_order_id: p(2).client_order_id };
