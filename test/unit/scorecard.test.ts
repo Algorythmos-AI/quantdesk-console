@@ -69,6 +69,9 @@ describe("the scorecard's verdict", () => {
     expect(one(good, { open: 1 }).verdict).toBe("incomplete");
     expect(one(many(3, () => 5), { open: 1 }).verdict).toBe("incomplete");
     expect(one(many(TRADES_LIMIT, () => 5)).verdict).toBe("incomplete");
+    // A full answer is said as one: no trade of it is open, unpriced or unread.
+    expect(one(many(TRADES_LIMIT, () => 5)).full).toBe(true);
+    expect(one(many(TRADES_LIMIT - 1, () => 5)).full).toBe(false);
     expect(one(many(TRADES_LIMIT - 1, () => 5)).verdict).toBe("making");
   });
 });
@@ -116,7 +119,8 @@ describe("results by setup", () => {
     expect(s.setups).toEqual([
       { name: "Invented", n: 2, usd: 3 },
       { name: "Made up", n: 1, usd: 9 },
-      { name: "Not known", n: 3, usd: 3 },
+      { name: "Other code", n: 1, usd: 1 },
+      { name: "Not known", n: 2, usd: 2 },
     ]);
   });
 });
