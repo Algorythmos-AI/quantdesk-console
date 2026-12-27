@@ -57,6 +57,9 @@ function Line({ line, testId }: { line: MorningLine; testId: string }) {
   );
 }
 
+/** The session calendar is read ahead and back: either failing is said once. Home says it beside Tonight. */
+const calendarFailure = (r: MorningReads) => (!r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null);
+
 /** Every read of this draw that failed, each said in its own words: the page is drawn without it, never as if it were there. */
 export function FailedReads({ r }: { r: MorningReads }) {
   return (
@@ -155,6 +158,7 @@ export function NeedsYou({ n: { view } }: { n: NightDraw }) {
 }
 
 export function Happened({ n: { r, view } }: { n: NightDraw }) {
+  const calendarFailed = calendarFailure(r);
   return (
     <Card aria-labelledby="happened-h" data-testid="morning-happened">
       <CardTitle id="happened-h" icon={ClipboardList}>What happened{view.rowsAbout ? ` on ${nyStamp(view.rowsAbout)}` : ""}</CardTitle>
@@ -173,6 +177,7 @@ export function Happened({ n: { r, view } }: { n: NightDraw }) {
         </p>
       ) : null}
       <div className="mt-3 space-y-2 empty:hidden">
+        {calendarFailed ? <ReadFailed what="Session calendar" r={calendarFailed} /> : null}
         <FailedReads r={r} />
       </div>
     </Card>
@@ -182,7 +187,7 @@ export function Happened({ n: { r, view } }: { n: NightDraw }) {
 export function TonightCard({ n: { r } }: { n: NightDraw }) {
   const tonight = tonightOf(calendarDays(r), r.atMs);
   const { chip: auto, f: autoAge } = autoOf(r.standing, r.atMs);
-  const calendarFailed = !r.calendarAhead.ok ? r.calendarAhead : !r.calendarBack.ok ? r.calendarBack : null;
+  const calendarFailed = calendarFailure(r);
   return (
     <Card aria-labelledby="tonight-h" data-testid="morning-tonight">
       <CardTitle id="tonight-h" icon={CalendarClock}>Tonight</CardTitle>
@@ -280,11 +285,11 @@ export function LookCloser() {
   );
 }
 
-/** From Home to the two places that say more. */
+/** From Home to the places that say more. */
 export function MoreLinks() {
   return (
     <ul data-testid="home-more" className="flex flex-wrap gap-x-6">
-      {[["/last-night", "What happened"], ["/trades", "Every closed trade"]].map(([href, name]) => (
+      {[["/last-night", "What happened"], ["/trades", "Every closed trade"], ["/today", "Safety switches"]].map(([href, name]) => (
         <li key={href}>
           <Link href={href!} className="text-primary inline-flex min-h-11 items-center font-semibold underline">
             {name}
