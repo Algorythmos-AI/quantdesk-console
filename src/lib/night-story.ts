@@ -218,5 +218,7 @@ export async function readNightStory(reads: Promise<MorningReads>): Promise<Nigh
   const day = sessionOf(morningInput(r).night);
   if (day === null) return { day: null, engines: [] };
   const engines = await Promise.all(r.engines.map(async (e) => engineStory(e, day, await readOrdersBackTo(e, day), r.trades)));
-  return { day, engines };
+  // Who did something first: a trader with nothing on file never pushes the night's trades down a phone.
+  const quiet = (s: EngineStory) => Number(s.orders === "whole" && s.bought.length + s.unfilled + s.unsettled + s.absent + s.refused.length + s.held + s.unanswered === 0);
+  return { day, engines: engines.sort((a, b) => quiet(a) - quiet(b)) };
 }

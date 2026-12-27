@@ -42,11 +42,12 @@ test("Last night on a 390 px phone: the same verdict, then what happened, then w
   await expect(page).toHaveURL(/\/last-night$/);
   await expect(page.locator("h1")).toHaveText("Last night");
   await expect(seen(page, "verdict-word")).toHaveText(word, { ignoreCase: true });
-  await expect(page.locator("main h2")).toHaveCount(4);
+  await expect(page.locator("main h2")).toHaveCount(5);
   await expect(page.locator("main h2").nth(1)).toHaveText("Needs you");
   // On a closed day (a weekend, a holiday) the heading names the last session; when it does is pinned in the unit tests.
-  await expect(page.locator("main h2").nth(2)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
-  await expect(page.locator("main h2").nth(3)).toHaveText("Look closer");
+  await expect(page.locator("main h2").nth(2)).toHaveText(/^What it did, and why/);
+  await expect(page.locator("main h2").nth(3)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
+  await expect(page.locator("main h2").nth(4)).toHaveText("Look closer");
   await expect(page.locator("[data-testid^='morning-row-']").getByTestId("morning-label")).toHaveText(ROWS);
   await expect(page.getByTestId("morning-zones")).toContainText("New York");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -261,6 +262,8 @@ test("the night's story: what it bought and why, what bought nothing, what was r
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("Made US$18.00");
   await expect(rows.nth(0)).toContainText("Invented");
+  await expect(rows.nth(0)).toContainText("10:05 New York");
+  await expect(page.getByTestId(/^story-(options_clone|gap_hunter)$/).first()).toHaveAttribute("data-testid", "story-options_clone");
   await expect(rows.nth(1)).toContainText("Lost US$20.00");
   await expect(rows.nth(1)).toContainText("The stop order sold it");
   await expect(clone.getByTestId("story-refused")).toHaveCount(2);

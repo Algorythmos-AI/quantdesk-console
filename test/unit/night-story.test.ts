@@ -97,8 +97,8 @@ describe("orders that bought nothing", () => {
     const no = (n: number, at: string, code: string, over = {}) => ev(id(n), "rejected", at, { reason_code: code, ...over });
     const s = story(list([no(1, "15:00:00", "SPREAD_TOO_WIDE"), no(2, "16:00:00", "SPREAD_TOO_WIDE"), no(3, "17:00:00", "ACCOUNT_UNREADABLE", { client_order_id: `${id(3)}-e1` }), no(3, "17:00:01", "ACCOUNT_UNREADABLE")]));
     expect(s.refused).toMatchObject([
-      { n: 2, fault: false, buys: 0, first: `${DAY}T15:00:00Z`, last: `${DAY}T16:00:00Z` },
       { n: 1, fault: true, buys: 1 },
+      { n: 2, fault: false, buys: 0, first: `${DAY}T15:00:00Z`, last: `${DAY}T16:00:00Z` },
     ]);
   });
   it("does not call a buy that filled on its second order refused", () => {
