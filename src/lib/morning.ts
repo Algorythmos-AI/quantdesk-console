@@ -436,9 +436,9 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   const out: Finding[] = [];
   const a = input.account;
   const heard = a.fresh === "yes" ? "" : " when last heard";
-  // Said while a session runs too: this is the front page. A stop is taken off for a moment to send a sale, so that is said with it.
+  // Said while a session runs too: this is the front page. The stop of a purchase is seen a moment after it, and one is taken off to send a sale, so that is said with it.
   const running = input.night.kind !== "not_known" && input.night.runningNow;
-  const moment = running ? " While a sale is being sent there can be none for a moment." : "";
+  const moment = running ? " Just after a purchase, or while a sale is being sent, there can be none for a moment." : "";
   // Without the calendar nothing says whether one runs, so it is no fault then: it is said under Needs you.
   if ((a.withoutStop ?? 0) > 0 && input.night.kind !== "not_known") out.push({ headline: `${positions(a.withoutStop!)} without a stop at the broker${heard || (running ? " now" : "")}`, todo: `Open Live now and check at the broker that every position has a stop.${moment}` });
   if (closed.why === "open") out.push({ headline: stillOpen(a), todo: "Open Live and check the open position at the broker." });
