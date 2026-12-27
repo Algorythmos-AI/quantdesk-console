@@ -1,0 +1,157 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { NightStoryCard } from "@/components/night-story";
+import type { ApiResult } from "@/lib/api";
+import { engineStory, summaryOf } from "@/lib/night-story";
+import type { OrdersList } from "@/lib/reads";
+import type { BookedTrade, OrderEvent, TradesView } from "@/lib/types";
+
+const DAY = "2026-12-23";
+const E = "options_clone";
+const id = (n: number, day = "20261223", engine = E) => `qd-${engine}-${day}-${n.toString(16).padStart(16, "0")}`;
+let seq = 0;
+const ev = (intent: string, event: string, at: string, over: Record<string, unknown> = {}): OrderEvent & { id: number } => {
+  seq += 1;
+  return { schema: "quantdesk/order_event@1", id: seq, event, seq, intent_id: intent, engine: E, account_ref: "paper-main", client_order_id: null, broker_order_id: null, broker_status: null, qty_filled: null, avg_price: null, reason_code: null, raw: null, ts: `${DAY}T${at}Z`, ...over } as unknown as OrderEvent & { id: number };
+};
+const list = (rows: (OrderEvent & { id: number })[], over: Partial<OrdersList> = {}): ApiResult<OrdersList> => ({ ok: true, status: 200, data: { rows, skipped: 0, older: false, ...over } });
+const trades = (rows: BookedTrade[] = [], over: Partial<TradesView> = {}): ApiResult<TradesView> => ({ ok: true, status: 200, data: { trades: rows, open: 0, unpriced: 0, skipped: 0, ...over } });
+const down = { ok: false, reason: "unavailable", status: 503, code: null } as const;
+const trade = (intentId: string, usd: number, over: Partial<BookedTrade> = {}): BookedTrade => ({ intentId, engine: E, r: null, realisedUsd: usd, closedAt: `${DAY}T18:00:00Z`, symbol: "SPY", assetClass: "option", side: "buy", qty: 1, entryAvg: 0.75, exitAvg: 0.55, endedBy: "stop", exitReason: null, entryReason: "ENTRY_INVENTED", ...over });
+const bought = (n: number, at = "15:05", over: Record<string, unknown> = {}) => [
+  ev(id(n), "intent_received", `${at}:00`),
+  ev(id(n), "sent", `${at}:01`, { client_order_id: `${id(n)}-e1` }),
+  ev(id(n), "fill", `${at}:03`, { client_order_id: `${id(n)}-e1`, qty_filled: 1, avg_price: 0.75, ...over }),
+  ev(id(n), "protected", `${at}:04`, { client_order_id: `${id(n)}-p1`, broker_order_id: "b-1" }),
+];
+const story = (o: ApiResult<OrdersList>, t: ApiResult<TradesView> = trades()) => engineStory(E, DAY, o, t);
+const draw = (o: ApiResult<OrdersList>, t: ApiResult<TradesView> = trades()) =>
+  renderToStaticMarkup(h(NightStoryCard, { story: { day: DAY, engines: [story(o, t)] } })).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+describe("what a trader did in a night", () => {
+  it("joins a buy with its closed trade: what, why, how it ended and what it made", () => {
+    const s = story(list(bought(1)), trades([trade(id(1), -20)]));
+    expect(s.bought).toHaveLength(1);
+    expect(s.bought[0]).toMatchObject({ symbol: "SPY", qty: 1, price: 0.75, setup: "Invented", state: "closed", usd: -20, ending: "The stop order sold it", stop: "placed", at: `${DAY}T15:05:03Z` });
+  });
+  it("tells only of the night asked for: a later session's orders and an earlier one's are not in it", () => {
+    const later = ev(id(9, "20261224"), "rejected", "15:00:00", { ts: "2026-12-24T15:00:00Z", reason_code: "SPREAD_TOO_WIDE" });
+    const before = ev(id(8, "20261222"), "rejected", "15:00:00", { ts: "2026-12-22T15:00:00Z", reason_code: "SPREAD_TOO_WIDE" });
+    const s = story(list([later, ...bought(1), before]));
+    expect(s.refused).toEqual([]);
+    expect(s.bought).toHaveLength(1);
+  });
+  it("counts the trades of an earlier night that closed on this day apart: they are in its dollars and not told here", () => {
+    const s = story(list([]), trades([trade(id(1, "20261222"), 5), trade(id(2, "20261222"), 5, { closedAt: "2026-12-22T18:00:00Z" })]));
+    expect(s.bought).toEqual([]);
+    expect(s.earlier).toBe(1);
+  });
+  it("still tells a trade whose order messages are missing, without a time", () => {
+    const s = story(list([]), trades([trade(id(1), 5)]));
+    expect(s.bought[0]).toMatchObject({ at: null, usd: 5, stop: "not_on_file" });
+  });
+  it("adds up the orders of one buy, each at its own running count", () => {
+    const rows = [
+      ev(id(1), "sent", "15:00:00", { client_order_id: `${id(1)}-e1` }),
+      ev(id(1), "partial_fill", "15:00:01", { client_order_id: `${id(1)}-e1`, qty_filled: 1, avg_price: 1 }),
+      ev(id(1), "partial_fill", "15:00:02", { client_order_id: `${id(1)}-e1`, qty_filled: 2, avg_price: 1 }),
+      ev(id(1), "sent", "15:00:03", { client_order_id: `${id(1)}-e2` }),
+      ev(id(1), "fill", "15:00:04", { client_order_id: `${id(1)}-e2`, qty_filled: 2, avg_price: 2 }),
+    ];
+    expect(story(list(rows)).bought[0]).toMatchObject({ qty: 4, price: 1.5 });
+  });
+});
+
+describe("a buy that is not among the closed trades", () => {
+  it("is not closed yet only when the list of trades is whole and no sale is on file", () => {
+    expect(story(list(bought(1)), trades([], { open: 1 })).bought[0]).toMatchObject({ state: "open", usd: null, symbol: null });
+  });
+  it.each([
+    ["the trades were not read", down as ApiResult<TradesView>],
+    ["a closed trade has no price", trades([], { unpriced: 1 })],
+    ["a row could not be read", trades([], { skipped: 1 })],
+  ])("is not known when %s", (_, t) => {
+    expect(story(list(bought(1)), t).bought[0]).toMatchObject({ state: "not_known", usd: null });
+  });
+  it("is not known when a sale is on file and no closed trade is", () => {
+    const sale = ev(id(1), "fill", "16:00:00", { client_order_id: `${id(1)}-x1`, qty_filled: 1, avg_price: 1 });
+    expect(story(list([...bought(1), sale])).bought[0]!.state).toBe("not_known");
+  });
+  it("says so when a check found its stop order missing", () => {
+    expect(story(list([...bought(1), ev(id(1), "protect_missing", "15:06:00")])).bought[0]!.stop).toBe("was_missing");
+  });
+});
+
+describe("orders that bought nothing", () => {
+  const sent = (n: number) => ev(id(n), "sent", "15:00:00", { client_order_id: `${id(n)}-e1` });
+  it("ended with nothing bought when withdrawn or run out", () => {
+    const s = story(list([sent(1), ev(id(1), "cancel_confirmed", "15:10:00", { client_order_id: `${id(1)}-e1` }), sent(2), ev(id(2), "rejected", "21:00:00", { client_order_id: `${id(2)}-e1`, reason_code: "BROKER_EXPIRED" })]));
+    expect(s.unfilled).toBe(2);
+    expect(s.refused).toEqual([]);
+  });
+  it("is not known when no end is on file", () => {
+    expect(story(list([sent(1)]))).toMatchObject({ unfilled: 0, unsettled: 1 });
+  });
+  it("groups refusals by their codes, tells a limit from a fault, and calls one a buy only when the record does", () => {
+    const no = (n: number, at: string, code: string, over = {}) => ev(id(n), "rejected", at, { reason_code: code, ...over });
+    const s = story(list([no(1, "15:00:00", "SPREAD_TOO_WIDE"), no(2, "16:00:00", "SPREAD_TOO_WIDE"), no(3, "17:00:00", "ACCOUNT_UNREADABLE", { client_order_id: `${id(3)}-e1` }), no(3, "17:00:01", "ACCOUNT_UNREADABLE")]));
+    expect(s.refused).toMatchObject([
+      { n: 2, fault: false, buys: 0, first: `${DAY}T15:00:00Z`, last: `${DAY}T16:00:00Z` },
+      { n: 1, fault: true, buys: 1 },
+    ]);
+  });
+  it("does not call a buy that filled on its second order refused", () => {
+    const s = story(list([ev(id(1), "rejected", "15:04:00", { client_order_id: `${id(1)}-e1`, reason_code: "SIZE_ZERO" }), ...bought(1)]));
+    expect(s.refused).toEqual([]);
+    expect(s.bought).toHaveLength(1);
+  });
+});
+
+describe("the words", () => {
+  it("say that nothing is on file only from a whole read, and never why", () => {
+    const quiet = summaryOf(story(list([])));
+    expect(quiet).toContain("No order from this night is on file.");
+    expect(quiet).toContain("may not have run");
+  });
+  it.each([
+    ["the list stops before the night's start", list([], { older: true })],
+    ["a message could not be read", list([], { skipped: 1 })],
+    ["a message names no night", list([ev("not-an-id", "sent", "15:00:00")])],
+  ])("never say nothing happened when %s", (_, o) => {
+    const s = story(o);
+    expect(s.orders).toBe("part");
+    expect(summaryOf(s)).not.toContain("No order from this night");
+    expect(draw(o)).toContain("may not be whole");
+  });
+  it("say that the orders are not known when they were not read, and still tell the closed trades", () => {
+    const text = draw(down as ApiResult<OrdersList>, trades([trade(id(1), 5)]));
+    expect(text).toContain("Orders: unknown.");
+    expect(text).toContain("Made US$5.00");
+    expect(text).not.toContain("No order from this night");
+  });
+  it("count what was done", () => {
+    const s = story(list([...bought(1), ev(id(2), "rejected", "15:00:00", { reason_code: "SPREAD_TOO_WIDE" })]));
+    expect(summaryOf(s)).toBe("Bought once. 1 request was refused.");
+  });
+  it("mention a message with nothing after it when nothing else happened", () => {
+    expect(summaryOf(story(list([ev(id(1), "intent_received", "15:00:00")])))).toBe("1 message from the trader is on file, and nothing of what became of it.");
+  });
+  it("always say that what it passed on is not visible here, and never ask for a trade by hand", () => {
+    for (const text of [draw(list([])), draw(list(bought(1)), trades([], { open: 1 }))]) {
+      expect(text).toContain("What it looked at and passed on");
+      expect(text).toContain("Not visible here yet");
+      expect(text).not.toMatch(/\b(sell it|close it|buy it|cancel it|by hand)\b/i);
+    }
+  });
+  it("put a word beside every refusal, never colour alone", () => {
+    const text = draw(list([ev(id(1), "rejected", "15:00:00", { reason_code: "SPREAD_TOO_WIDE" }), ev(id(2), "rejected", "15:00:00", { reason_code: "ACCOUNT_UNREADABLE" })]));
+    expect(text).toContain("A limit did its job");
+    expect(text).toContain("Fault in the desk");
+  });
+  it("say that the night is not known when the calendar was not read", () => {
+    const text = renderToStaticMarkup(h(NightStoryCard, { story: { day: null, engines: [] } }));
+    expect(text).toContain("Which night this is could not be read");
+    expect(text).not.toContain("No order");
+  });
+});

@@ -75,6 +75,13 @@ test("the scorecard with enough trades to start judging", async ({ page, scenari
   await shot(page, "trades-scorecard");
 });
 
+test("the night's story with trades, an order that bought nothing and refusals", async ({ page, scenario }) => {
+  await scenario("night_story");
+  await open(page, "/last-night");
+  await expect(page.getByTestId("story-bought")).toHaveCount(2);
+  await shot(page, "last-night-story");
+});
+
 test("the clocks stand at the frozen instant", async ({ page }) => {
   await open(page, "/calendar");
   await expect(page.getByTestId("ny-clock").first()).toHaveText(/^11:00 New York$/);

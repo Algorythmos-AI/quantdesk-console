@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { autoAnswer } from "../mock-api/auto";
-import { expect, scan, seen, test } from "./fixtures";
+import { expect, mockLog, scan, seen, test } from "./fixtures";
 
 const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 
@@ -249,4 +249,42 @@ test("at twice the text size on a 375 px phone, nothing of Morning or of Switch 
     });
     expect(past, path).toEqual([]);
   }
+});
+
+test("the night's story: what it bought and why, what bought nothing, what was refused, and that the rest is not visible", async ({ page, scenario }) => {
+  await scenario("night_story");
+  await page.setViewportSize(PHONE);
+  await page.goto("/last-night");
+  const clone = seen(page, "story-options_clone");
+  await expect(clone.getByTestId("story-summary")).toHaveText("Bought twice. 1 buy order ended with nothing bought. 3 requests were refused.");
+  const rows = clone.getByTestId("story-bought");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Made US$18.00");
+  await expect(rows.nth(0)).toContainText("Invented");
+  await expect(rows.nth(1)).toContainText("Lost US$20.00");
+  await expect(rows.nth(1)).toContainText("The stop order sold it");
+  await expect(clone.getByTestId("story-refused")).toHaveCount(2);
+  await expect(seen(page, "story-gap_hunter")).toContainText("No order from this night is on file.");
+  await expect(seen(page, "story-passed")).toContainText("Not visible here yet");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await scan(page)).toEqual([]);
+});
+
+test("only Last night asks for the orders of the night: Home's verdict does not wait for them", async ({ page, scenario }) => {
+  await scenario("night_story");
+  const orders = async () => (await mockLog()).filter((l) => l.method === "GET" && l.path.startsWith("/orders?")).length;
+  const before = await orders();
+  await page.goto("/");
+  await expect(verdict(page)).toBeVisible();
+  expect(await orders()).toBe(before);
+  await page.goto("/last-night");
+  await expect(seen(page, "night-story")).toBeVisible();
+  expect(await orders()).toBe(before + 2);
+});
+
+test("with the api down the story says that the night is not known, never that nothing happened", async ({ page, scenario }) => {
+  await scenario("down");
+  await page.goto("/last-night");
+  await expect(seen(page, "night-story")).toContainText("Which night this is could not be read");
+  await expect(seen(page, "night-story")).not.toContainText("No order");
 });
