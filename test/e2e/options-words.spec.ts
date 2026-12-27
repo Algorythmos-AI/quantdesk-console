@@ -90,7 +90,7 @@ test.describe("options: a page to glance at", () => {
     await expect(panel.locator("[data-verdict]")).toHaveText("All clear");
     await expect(panel.getByRole("list", { name: "Switches that read off" })).toHaveCount(0);
     await expect(page.getByTestId("safety-compact")).toContainText("5 other switches off, from fresh sources.");
-    await expect(page.getByTestId("safety-compact").getByRole("link", { name: "All switches on Today" })).toHaveAttribute("href", "/");
+    await expect(page.getByTestId("safety-compact").getByRole("link", { name: "All switches on Today" })).toHaveAttribute("href", "/today");
     await scenario("latched");
     await page.goto("/options");
     await expect(panel).toHaveAttribute("data-overall", "on");

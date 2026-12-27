@@ -3,7 +3,7 @@ import { expect, scan, test } from "./fixtures";
 // Live and the owner controls, laid out by consequence: stopping first, arming in a group of its own and never the
 // control the eye lands on; budgets and service levels as figures.
 test.describe("owner controls grouped by what they do", () => {
-  for (const path of ["/", "/live"]) {
+  for (const path of ["/today", "/live"]) {
     test(`${path}: stop first, arm on its own and not the dominant control`, async ({ page }) => {
       await page.goto(path);
       const stop = page.getByRole("group", { name: "Stop trading" });
@@ -57,7 +57,7 @@ test.describe("a budget of zero is a cap, said as one", () => {
     await expect(engine).toContainText("Used US$0.00 of US$0.00; US$0.00 left");
     await expect(engine.getByRole("meter", { name: "Budget used" })).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText("No budget set");
-    await page.goto("/");
+    await page.goto("/today");
     const figures = page.getByTestId("today-figures");
     await expect(figures).toContainText("of a US$0.00 budget");
     await expect(figures.getByRole("meter", { name: "Budget used" })).toHaveCount(0);

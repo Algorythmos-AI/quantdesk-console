@@ -6,7 +6,7 @@ import { expect, test } from "./fixtures";
 
 test("Today says the clone's entries are held and why, never a dispute, a kill or an all-clear", async ({ page, scenario }) => {
   await scenario("held");
-  await page.goto("/");
+  await page.goto("/today");
   const panel = page.getByTestId("safety-panel");
   await expect(panel).toHaveAttribute("data-overall", /^held/);
   await expect(panel).toContainText(/Entries held|Held, not trading/);

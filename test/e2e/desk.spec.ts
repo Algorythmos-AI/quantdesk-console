@@ -2,26 +2,26 @@ import { emit, expect, mockLog, newYorkMorning, scan, test } from "./fixtures";
 
 test.describe("today: #707 safety tiles", () => {
   test("reads all clear only from fresh, known sources", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("tile-kill-root")).toContainText("Off");
     await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed");
   });
   test("is not all clear when a snapshot is stale", async ({ page, scenario }) => {
     await scenario("stale");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
     await expect(page.getByTestId("tile-latch-gap_hunter")).toContainText("Clear, but late");
   });
   test("shows a latch as on", async ({ page, scenario }) => {
     await scenario("latched");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
     await expect(page.getByTestId("tile-latch-gap_hunter")).toContainText("Latched");
   });
   test("draws a down api as unknown, never as clear, and the page still answers", async ({ page, scenario }) => {
     await scenario("down");
-    const res = await page.goto("/");
+    const res = await page.goto("/today");
     expect(res?.status()).toBe(200);
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
     await expect(page.getByTestId("read-failed").first()).toBeVisible();
@@ -348,7 +348,7 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
   });
   test("a kill that took effect but was not audited says so", async ({ page, scenario }) => {
     await scenario("kill_unaudited");
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByRole("button", { name: /^Kill 3/ }).click();
     await page.getByRole("button", { name: "Set kill 3" }).click();
     await expect(page.getByTestId("control-result")).toContainText("Took effect, not audited");
@@ -444,14 +444,14 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
 test.describe("a page that stops being current never reads all clear", () => {
   test("the page redraws by itself: a switch that turns on is shown without navigating", async ({ page, scenario }) => {
     await page.clock.install();
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await scenario("latched");
     await page.clock.runFor(11_000);
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "on");
   });
   test("an event from the stream redraws the page", async ({ page, scenario }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await scenario("stale");
     await emit();
@@ -459,7 +459,7 @@ test.describe("a page that stops being current never reads all clear", () => {
   });
   test("when redraws stop, the panel says it is not current and a banner says to reload", async ({ page }) => {
     await page.clock.install();
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await page.route(/_rsc=/, () => undefined); // the redraw requests never answer: the console is gone
     await page.clock.runFor(45_000);

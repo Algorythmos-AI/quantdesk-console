@@ -57,7 +57,7 @@ function watchReads(page: Page) {
 // read the desk use that same read for whether the market is open, which sets the tone of a hold. The calendar page
 // reads its own range on top.
 const PINNED_READS: Record<string, Record<string, number>> = {
-  "/": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/deliveries": 1, "/health": 1, "/readiness": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
+  "/today": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/deliveries": 1, "/health": 1, "/readiness": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   "/live": { "/calendar?from=…&to=…": 1, "/control/state": 1, "/deliveries": 1, "/health": 1, "/snapshot/gap_hunter": 1, "/snapshot/options_clone": 1 },
   "/options": {
     "/api/edition/…?kind=options": 1,
@@ -379,7 +379,7 @@ test.describe("the live layer", () => {
 
   test("on a page with no live rows a snapshot event still redraws the page", async ({ page, scenario }) => {
     const reads = watchReads(page);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await scenario("latched");
@@ -432,7 +432,7 @@ test.describe("the live layer", () => {
       return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
     };
     const got: Record<string, Record<string, number>> = {};
-    for (const path of ["/", "/live", "/options", "/gap-hunter", "/calendar", "/trades", "/engineering"]) got[path] = await draw(path);
+    for (const path of ["/today", "/live", "/options", "/gap-hunter", "/calendar", "/trades", "/engineering"]) got[path] = await draw(path);
     expect(got).toEqual(PINNED_READS);
   });
 

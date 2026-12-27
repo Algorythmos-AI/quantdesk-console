@@ -44,7 +44,7 @@ test.describe("readiness, calendar and risk at a glance", () => {
     await expect(room).toContainText("Over the limit");
     await expect(room).toContainText("How many the engines list is not known.");
     await expect(room).not.toContainText("The engines list");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "unknown");
     await expect(page.getByTestId("tile-protect-broker@live-main")).toContainText("Not every engine's snapshot is here to compare");
     await expect(page.getByTestId("safety-panel")).not.toContainText("no engine lists");

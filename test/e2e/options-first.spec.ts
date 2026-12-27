@@ -3,18 +3,10 @@ import { expect, mockLog, PAGES, scan, test } from "./fixtures";
 // The options-first desk: the clone is the first engine, Gap Hunter is next phase, and every empty state says what is
 // missing, who sends it and which phase delivers it. "first_live" is the desk as production showed it on 2026-12-05.
 
-test("the nav puts Options straight after Today, and labels Gap Hunter as next phase", async ({ page }) => {
-  await page.goto("/");
-  const nav = page.getByRole("navigation", { name: "Sections" });
-  await expect(nav.getByTestId("nav-sections").getByRole("link")).toHaveText(["Desk", "Risk", "Review", "System", "Gap Hunternext phase"]);
-  await expect(nav.getByTestId("nav-pages").getByRole("link")).toHaveText(["Morning", "Today", "Options", "Live", "Switch"]);
-  await expect(nav.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "page");
-});
-
 test.describe("first live day: nothing sent yet", () => {
   test("Today names the missing source and phase, and is never all clear", async ({ page, scenario }) => {
     await scenario("first_live");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).not.toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("health-reasons")).toContainText("execution: has never reported");
     await expect(page.getByTestId("health-reasons")).toContainText("when execution is deployed and running");
@@ -90,7 +82,7 @@ test.describe("options desk with a contract held on its expiry day", () => {
   });
   test("Today's safety verdict is never all clear while that pause holds entries", async ({ page, scenario }) => {
     await scenario("options_trade");
-    await page.goto("/");
+    await page.goto("/today");
     const panel = page.getByTestId("safety-panel");
     await expect(panel).toHaveAttribute("data-overall", /^held/);
     await expect(panel.locator("[data-verdict]")).not.toHaveText("All clear");
@@ -135,7 +127,7 @@ test("Live shows the four dollar limits of the arming record", async ({ page }) 
 
 test.describe("owner controls: clear a kill, close a delivery", () => {
   test("a kill set from the phone can be cleared from the phone, with a reason, and is audited", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByRole("button", { name: "Set kill 1" }).click();
     await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");

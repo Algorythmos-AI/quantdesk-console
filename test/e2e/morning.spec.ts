@@ -5,7 +5,7 @@ import { expect, scan, test } from "./fixtures";
 
 const API = `http://127.0.0.1:${process.env.MOCK_API_PORT ?? 8100}`;
 
-// The morning page, drawn by the real console against the mock api. The mock desk lives on the real clock, so which
+// Home and Last night, drawn by the real console against the mock api. The mock desk lives on the real clock, so which
 // night is reported changes with the hour and the day the tests run: what is asserted here holds at any hour. The
 // rules themselves are pinned on invented nights in test/unit/morning.test.ts and test/unit/morning-input.test.ts.
 
@@ -18,9 +18,9 @@ const verdict = (page: Page) => page.getByTestId("morning-verdict");
 
 test("on a 390 px phone: one heading, the night named, the verdict as an icon and a word, and nothing to scroll sideways", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  const res = await page.goto("/morning");
+  const res = await page.goto("/");
   expect(res?.status()).toBe(200);
-  await expect(page.locator("h1")).toHaveText("Last night");
+  await expect(page.locator("h1")).toHaveText("Home");
   await expect(page.getByTestId("morning-night")).toBeVisible();
   // The word and the icon together, never colour alone.
   await expect(page.getByTestId("verdict-word")).toHaveText(/^(Problem|Not known|Closed|Off by you)$/);
@@ -28,12 +28,24 @@ test("on a 390 px phone: one heading, the night named, the verdict as an icon an
   await expect(page.getByTestId("morning-as-at")).toContainText(/As at \w{3}, \w{3} \d{1,2}, \d{2}:\d{2} New York/);
   // The reader's own clock is added in the browser, beside New York's.
   await expect(page.getByTestId("morning-as-at").getByTestId("local-time")).toContainText(/\d{2}:\d{2} your time/);
-  await expect(page.locator("main h2")).toHaveCount(5);
+  await expect(page.locator("main h2")).toHaveCount(3);
   await expect(page.locator("main h2").nth(1)).toHaveText("Needs you");
+  await expect(page.locator("main h2").nth(2)).toHaveText("Tonight");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("Last night on a 390 px phone: the same verdict, then what happened, then where the detail is", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto("/");
+  const word = await page.getByTestId("verdict-word").innerText();
+  await page.getByTestId("home-more").getByRole("link", { name: "What happened" }).click();
+  await expect(page).toHaveURL(/\/last-night$/);
+  await expect(page.locator("h1")).toHaveText("Last night");
+  await expect(page.getByTestId("verdict-word")).toHaveText(word, { ignoreCase: true });
+  await expect(page.locator("main h2")).toHaveCount(3);
   // On a closed day (a weekend, a holiday) the heading names the last session; when it does is pinned in the unit tests.
-  await expect(page.locator("main h2").nth(2)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
-  await expect(page.locator("main h2").nth(3)).toHaveText("Tonight");
-  await expect(page.locator("main h2").nth(4)).toHaveText("Look closer");
+  await expect(page.locator("main h2").nth(1)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
+  await expect(page.locator("main h2").nth(2)).toHaveText("Look closer");
   await expect(page.locator("[data-testid^='morning-row-']").getByTestId("morning-label")).toHaveText(ROWS);
   await expect(page.getByTestId("morning-zones")).toContainText("New York");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -44,8 +56,8 @@ test("on a 390 px phone: one heading, the night named, the verdict as an icon an
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme} scheme`, () => {
     test.use({ colorScheme: scheme });
-    test(`/morning passes the accessibility scan in ${scheme}, has no ISO time in its text and names each region once`, async ({ page }) => {
-      await page.goto("/morning");
+    test(`Home passes the accessibility scan in ${scheme}, has no ISO time in its text and names each region once`, async ({ page }) => {
+      await page.goto("/");
       await expect(verdict(page)).toBeVisible();
       expect(await scan(page)).toEqual([]);
       const text = await page.locator("body").innerText();
@@ -53,12 +65,14 @@ for (const scheme of ["light", "dark"] as const) {
       const r = await new AxeBuilder({ page }).withRules(["landmark-unique"]).analyze();
       expect(r.violations.map((v) => v.nodes.map((n) => n.target.join(" ")))).toEqual([]);
     });
-    test(`/morning passes the accessibility scan in ${scheme} with a problem, with nothing held and with the api down`, async ({ page, scenario }) => {
+    test(`Home and Last night pass the accessibility scan in ${scheme} with a problem, with nothing held and with the api down`, async ({ page, scenario }) => {
       for (const name of ["latched", "disarmed_held", "down"]) {
         await scenario(name);
-        await page.goto("/morning");
-        await expect(verdict(page), name).toBeVisible();
-        expect(await scan(page), name).toEqual([]);
+        for (const path of ["/", "/last-night"]) {
+          await page.goto(path);
+          await expect(verdict(page), `${name} ${path}`).toBeVisible();
+          expect(await scan(page), `${name} ${path}`).toEqual([]);
+        }
       }
     });
   });
@@ -67,10 +81,12 @@ for (const scheme of ["light", "dark"] as const) {
 test("whatever the mock desk holds, the page never says the night worked: the night's own record is not served", async ({ page, scenario }) => {
   for (const name of ["default", "disarmed_held", "disarmed_holding", "delivered", "stale", "unprotected", "closed_today", "trades_unlisted", "control_old", "snapshots_down", "latched", "first_live", "down"]) {
     await scenario(name);
-    await page.goto("/morning");
+    await page.goto("/");
     await expect(verdict(page), name).toHaveAttribute("data-verdict", FROM_TODAYS_READS);
     await expect(page.getByTestId("verdict-word"), name).not.toHaveText(/Worked|Check/);
     await expect(page.locator("main"), name).not.toContainText("Worked as planned");
+    await page.goto("/last-night");
+    await expect(verdict(page), name).toHaveAttribute("data-verdict", FROM_TODAYS_READS);
     // The two rows the api cannot fill yet say so (or, on a day with no session, that there was none): never a yes.
     for (const row of ["bot", "books"]) await expect(page.getByTestId(`morning-row-${row}`), name).toContainText(/Not visible here|No session|Not known/);
     await expect(page.getByTestId(`morning-row-books`), name).not.toContainText("Yes");
@@ -79,7 +95,7 @@ test("whatever the mock desk holds, the page never says the night worked: the ni
 
 test("a desk that holds nothing is still not known on a session night: flat is said, the rest is not assumed", async ({ page, scenario }) => {
   await scenario("disarmed_held");
-  await page.goto("/morning");
+  await page.goto("/");
   await expect(verdict(page)).toHaveAttribute("data-verdict", /^(not_known|closed)$/);
   const kind = await verdict(page).getAttribute("data-verdict");
   if (kind === "not_known") {
@@ -92,7 +108,7 @@ test("a desk that holds nothing is still not known on a session night: flat is s
 
 test("api down: every read that failed is said in its place, and the page still draws", async ({ page, scenario }) => {
   await scenario("down");
-  await page.goto("/morning");
+  await page.goto("/");
   await expect(verdict(page)).toHaveAttribute("data-verdict", "not_known");
   await expect(verdict(page)).toContainText("Do not assume it worked");
   await expect(page.getByTestId("morning-night")).toHaveText("Which night this is could not be read");
@@ -100,12 +116,15 @@ test("api down: every read that failed is said in its place, and the page still 
   for (const what of ["Arming and kill switches", "Record of actions", "Trades", "Desk health", "Session calendar"]) await expect(failed.filter({ hasText: `${what}: unknown.` })).toHaveCount(1);
   await expect(page.getByTestId("morning-needs").locator("li").first()).toBeVisible();
   await expect(page.getByTestId("morning-next")).toContainText("Not known");
+  await expect(page.getByTestId("home-money")).toContainText("Not known");
+  await expect(page.getByTestId("home-money")).not.toContainText("US$");
+  await page.goto("/last-night");
   await expect(page.getByTestId("morning-closer").getByRole("link")).toHaveCount(6);
 });
 
 test("no calendar: the night and tonight are not known, never a weekday guess", async ({ page, scenario }) => {
   await scenario("first_live");
-  await page.goto("/morning");
+  await page.goto("/");
   await expect(verdict(page)).toHaveAttribute("data-verdict", "not_known");
   await expect(page.getByTestId("morning-night")).toHaveText("Which night this is could not be read");
   await expect(page.getByTestId("morning-tonight").getByTestId("read-failed")).toContainText("Session calendar: unknown.");
@@ -114,7 +133,7 @@ test("no calendar: the night and tonight are not known, never a weekday guess", 
 
 test("a latch on a snapshot row is a problem, said in plain words", async ({ page, scenario }) => {
   await scenario("latched");
-  await page.goto("/morning");
+  await page.goto("/");
   await expect(verdict(page)).toBeVisible();
   // While a session is open the night reported is the day before: the limit of today is told as now, and is asked for,
   // but it is no fault of that night. The seeded calendar opens every weekday, 09:30 to 16:00 New York.
@@ -130,30 +149,37 @@ test("a latch on a snapshot row is a problem, said in plain words", async ({ pag
 });
 
 test("the page only reads: no button, form or field of its own, and automatic arming is one read-only line", async ({ page }) => {
-  await page.goto("/morning");
+  await page.goto("/");
   await expect(verdict(page)).toBeVisible();
   await expect(page.locator("main").locator("button, form, input, select, textarea, [role='switch'], [role='checkbox']")).toHaveCount(0);
   await expect(page.getByTestId("morning-auto")).toHaveText(/Automatic arming:\s*Not known\s*Open Switch/);
-  // No amount of money anywhere on it: trades are a count and a word.
-  await expect(page.locator("main")).not.toContainText(/\$|USD/);
+  // The dollars are a word and a figure together, or not known: never a bare sign or a colour.
+  await expect(page.getByTestId("home-money-figure")).toHaveText(/^(Not known|No trade closed|(Made|Lost|Flat) US\$[\d,]+\.\d{2})$/);
+  await expect(page.getByTestId("home-money")).toContainText(/before fees|could not|cannot/);
 });
 
-test("Morning is the first page of the Desk section, and the home page is still Today", async ({ page }) => {
+test("the old Morning address leads to Home, and Today is still there under Controls", async ({ page }) => {
   await page.goto("/morning");
+  await expect(page).toHaveURL(/:\d+\/$/);
+  await expect(page.locator("h1")).toHaveText("Home");
   const nav = page.getByRole("navigation", { name: "Sections" });
-  await expect(nav.getByTestId("nav-pages").getByRole("link").first()).toHaveText("Morning");
-  await expect(nav.getByTestId("nav-pages").getByRole("link", { name: "Morning", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByTestId("nav-sections").getByRole("link", { name: "Desk", exact: true })).toHaveAttribute("aria-current", "true");
-  await page.goto("/");
+  await expect(nav.getByTestId("nav-sections").getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.goto("/today");
   await expect(page.locator("h1")).toHaveText("Today");
   await expect(nav.getByTestId("nav-pages").getByRole("link", { name: "Today", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
+test("an unpriced trade: the dollars are not known, never a part of the sum", async ({ page, scenario }) => {
+  await scenario("trades_unlisted");
+  await page.goto("/");
+  await expect(page.getByTestId("home-money-figure")).toHaveText("Not known");
+});
+
 test("each link under Look closer leads to its page", async ({ page }) => {
-  for (const [name, path] of [["Today", "/"], ["Options", "/options"], ["Trades", "/trades"], ["Readiness", "/readiness"], ["Live", "/live"], ["Calendar", "/calendar"]] as const) {
-    await page.goto("/morning");
+  for (const [name, path] of [["Today", "/today"], ["Options", "/options"], ["Trades", "/trades"], ["Readiness", "/readiness"], ["Live", "/live"], ["Calendar", "/calendar"]] as const) {
+    await page.goto("/last-night");
     await page.getByTestId("morning-closer").getByRole("link", { name: new RegExp(`^${name}`) }).click();
-    await expect(page).toHaveURL(new RegExp(`${path === "/" ? "/$" : `${path}$`}`));
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
   }
 });
 
@@ -168,7 +194,7 @@ test("automatic arming is said in the Switch page's own word, and leads there", 
     [autoAnswer(given, { state: "not_known" }), "Not known"],
   ] as const) {
     await request.post(`${API}/__auto`, { data: { auto } });
-    await page.goto("/morning");
+    await page.goto("/");
     await expect(page.getByTestId("morning-auto")).toHaveText(new RegExp(`Automatic arming:\\s*${word}\\s*Open Switch`));
     expect(await scan(page)).toEqual([]);
     await page.getByTestId("morning-auto").getByRole("link").click();
@@ -181,10 +207,10 @@ test("at twice the text size on a 375 px phone, nothing of Morning or of Switch 
   await page.setViewportSize({ width: 375, height: 667 });
   const at = new Date(Date.now() - 60_000).toISOString();
   await request.post(`${API}/__auto`, { data: { auto: autoAnswer({ granted: true, granted_at: new Date(Date.now() - 600_000).toISOString(), figures_match: false, figures_checked_at: at }, { state: "suspended", reason_code: "AUTO_RESTART", since: at, reported_at: at }) } });
-  for (const path of ["/morning", "/switch"]) {
+  for (const path of ["/", "/last-night", "/switch"]) {
     await page.goto(path);
-    await expect(page.locator("main")).toContainText("Automatic arming");
-    if (path === "/morning") await expect(page.getByTestId("local-time").first()).toBeVisible();
+    if (path !== "/last-night") await expect(page.locator("main")).toContainText("Automatic arming");
+    if (path !== "/switch") await expect(page.getByTestId("local-time").first()).toBeVisible();
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     const past = await page.evaluate(() => {
       const width = document.documentElement.clientWidth;

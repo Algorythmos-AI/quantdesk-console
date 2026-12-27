@@ -5,7 +5,7 @@ import { expect, mockLog, newYorkMorning, test } from "./fixtures";
 // without a known, current environment. The request carries what the dialog showed; the api's ENV_MISMATCH is shown
 // like every refusal.
 test.describe("the environment on every page and in the arm dialog", () => {
-  for (const path of ["/", "/live", "/host", "/operations"]) {
+  for (const path of ["/", "/today", "/live", "/host", "/operations"]) {
     test(`PAPER with its icon on ${path}`, async ({ page, scenario }) => {
       await scenario("env_paper");
       await page.goto(path);
@@ -18,7 +18,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
 
   test("an old snapshot@1 with no env is Environment unknown, never LIVE", async ({ page, scenario }) => {
     await scenario("env_v1");
-    await page.goto("/");
+    await page.goto("/today");
     const env = page.getByTestId("desk-env");
     await expect(env).toContainText("Environment unknown");
     await expect(env).not.toContainText("LIVE");
@@ -27,7 +27,7 @@ test.describe("the environment on every page and in the arm dialog", () => {
 
   test("a late snapshot shows its word and the late marker", async ({ page, scenario }) => {
     await scenario("env_paper_late");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("desk-env")).toContainText("PAPER, late");
   });
 

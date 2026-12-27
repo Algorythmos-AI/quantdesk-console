@@ -6,7 +6,7 @@ import { expect, test } from "./fixtures";
 
 test("Today says no account is armed, says the hold in full once, and no budget is in force", async ({ page, scenario }) => {
   await scenario("disarmed_held");
-  await page.goto("/");
+  await page.goto("/today");
   const panel = page.getByTestId("safety-panel");
   await expect(panel).toHaveAttribute("data-overall", /^held/);
   await expect(panel).toContainText("Held, not trading");

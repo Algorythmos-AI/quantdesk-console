@@ -14,7 +14,7 @@ test.describe("the last-resort screen", () => {
         throw new Error("e2e synthetic frame fault 9a2f");
       };
     });
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("global-error")).toContainText("The console could not be drawn");
     await expect(page.getByTestId("global-error")).toContainText("This is not an all-clear");
     await expect(page.getByText("sent nothing and changed nothing")).toHaveCount(0);
@@ -41,7 +41,7 @@ test.describe("the last-resort screen", () => {
         throw new Error("e2e synthetic frame fault 9a2f");
       };
     });
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByRole("button", { name: /^Kill 3/ }).click();
     await page.getByLabel("Applies to").selectOption({ label: "options clone only" });
     await page.route("**/api/control/kill", (r) => r.abort());
@@ -77,7 +77,7 @@ test.describe("the last-resort screen, tried again", () => {
 
   test("the answer to a kill stays when the console is tried again and still cannot be drawn", async ({ page }) => {
     await broken(page);
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 1" }).click();
     const result = page.getByTestId("global-kill-result");
@@ -93,7 +93,7 @@ test.describe("the last-resort screen, tried again", () => {
 
   test("while a kill is on its way the screen cannot be tried again, and its answer is shown when it comes", async ({ page }) => {
     await broken(page);
-    await page.goto("/");
+    await page.goto("/today");
     let release: () => void = () => undefined;
     const held = new Promise<void>((r) => (release = r));
     // Only the root kill is held back; a kill on one engine is answered at once.
@@ -126,7 +126,7 @@ test.describe("the last-resort screen, tried again", () => {
   test("a kill sent from it that gets no answer in time ends as outcome unknown, and the screen can be tried again", async ({ page }) => {
     await broken(page);
     await page.clock.install();
-    await page.goto("/");
+    await page.goto("/today");
     await page.route("**/api/control/kill", () => undefined); // never answered
     await page.getByRole("button", { name: /^Kill 1/ }).click();
     await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 1" }).click();
@@ -142,7 +142,7 @@ test.describe("the last-resort screen, tried again", () => {
 
   test("two clicks on the confirm in one moment send one kill", async ({ page }) => {
     await broken(page);
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByRole("button", { name: /^Kill 2/ }).click();
     await page.getByTestId("global-kill-confirm").getByRole("button", { name: "Set kill 2" }).evaluate((b) => {
       (b as HTMLButtonElement).click();
@@ -169,7 +169,7 @@ test.describe("a page whose frame could not be drawn", () => {
 
   test("comes back by itself when it can be drawn again, with no click", async ({ page }) => {
     await fault(page);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await flag(page, true);
     await expect(page.getByTestId("page-error")).toContainText("This page could not be drawn");
@@ -187,7 +187,7 @@ test.describe("a page whose frame could not be drawn", () => {
 
   test("a kill being typed on it is not taken away by a retry, and goes through", async ({ page }) => {
     await fault(page);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await flag(page, true);
     await expect(page.getByTestId("page-error")).toBeVisible();
@@ -214,7 +214,7 @@ test.describe("a page whose frame could not be drawn", () => {
   test("the answer to a kill set on it stays through every retry, and is still there when the page is back", async ({ page }) => {
     test.setTimeout(90_000); // three retries and the way back, each on the page's ten-second rhythm
     await fault(page);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await flag(page, true);
     await expect(page.getByTestId("page-error")).toBeVisible();
@@ -239,7 +239,7 @@ test.describe("a page whose frame could not be drawn", () => {
 
   test("a retry does not take the screen away while a kill is on its way to the api", async ({ page }) => {
     await fault(page);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await flag(page, true);
     const screen = page.getByTestId("page-error");
@@ -286,7 +286,7 @@ test.describe("a small part of a frame that cannot be drawn", () => {
         return set.call(this, name, value);
       };
     });
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await flag(page, true);
     await page.getByRole("link", { name: /^Options/ }).first().click();

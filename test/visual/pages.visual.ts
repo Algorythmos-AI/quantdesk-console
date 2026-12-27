@@ -48,7 +48,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
 }
 
-const nameOf = (path: string) => (path === "/" ? "today" : path.slice(1));
+const nameOf = (path: string) => (path === "/" ? "home" : path.slice(1));
 
 test.describe("every page on the seeded desk", () => {
   for (const path of PAGES) {
@@ -70,7 +70,7 @@ test.describe("Today when the desk is not all clear", () => {
   for (const name of ["latched", "unprotected", "stale", "down"]) {
     test(name, async ({ page, scenario }) => {
       await scenario(name);
-      await open(page, "/");
+      await open(page, "/today");
       await shot(page, `today-${name}`);
     });
   }
@@ -81,7 +81,7 @@ test.describe("the environment", () => {
   for (const name of ["env_paper", "env_v1"]) {
     test(`strip ${name}`, async ({ page, scenario }) => {
       await scenario(name);
-      await open(page, "/");
+      await open(page, "/today");
       await shot(page, `today-${name.replace("_", "-")}`);
     });
   }
@@ -155,7 +155,7 @@ test.describe("the switch on the PAPER account", () => {
 
 test.describe("dark", () => {
   test.use({ colorScheme: "dark" });
-  for (const path of ["/", "/live", "/options"]) {
+  for (const path of ["/", "/last-night", "/today", "/live", "/options"]) {
     test(`${path}`, async ({ page }) => {
       await open(page, path);
       await shot(page, `${nameOf(path)}-dark`);

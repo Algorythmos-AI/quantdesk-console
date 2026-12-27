@@ -82,7 +82,7 @@ test.describe("Host: every check a service sends", () => {
     await expect(page.getByTestId("app-execution").locator('[data-slot="badge"]').first()).toContainText("Unknown status");
     await expect(page.getByTestId("app-execution")).toContainText("unnamed_check_1");
     // Home: Desk health and execution's own badge are not OK, and the reason line names the check.
-    await page.goto("/");
+    await page.goto("/today");
     const desk = page.getByRole("region", { name: "Desk health" });
     await expect(desk.locator('[data-slot="badge"]').first()).toContainText("Unknown status");
     const execution = page.getByTestId("health-apps").locator("li", { hasText: "execution" });

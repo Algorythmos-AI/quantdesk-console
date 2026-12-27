@@ -11,7 +11,7 @@ test("the page's own sans face loads from this origin, with no policy refusal", 
   page.on("request", (r) => {
     if (r.resourceType() === "font") fontUrls.push(r.url());
   });
-  await page.goto("/");
+  await page.goto("/today");
   await expect(page.locator("h1")).toBeVisible();
   const state = await page.evaluate(async () => {
     await document.fonts.ready;

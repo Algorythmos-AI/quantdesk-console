@@ -7,7 +7,7 @@ const chips = (page: import("@playwright/test").Page) => panel(page).getByRole("
 
 test.describe("safety card: verdict, tiles and chips", () => {
   test("all clear: the verdict is its word, and the plainly off switches are chips", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(panel(page).locator("[data-verdict]")).toHaveText("All clear");
     await expect(chips(page).getByTestId("tile-kill-root")).toBeVisible();
     await expect(chips(page).getByTestId("tile-kill-root")).toContainText("Off");
@@ -19,7 +19,7 @@ test.describe("safety card: verdict, tiles and chips", () => {
 
   test("a latch that is on keeps its whole tile, outside the chips, and the verdict says so", async ({ page, scenario }) => {
     await scenario("latched");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(panel(page)).toHaveAttribute("data-overall", "on");
     const tile = panel(page).getByTestId("tile-latch-gap_hunter");
     await expect(tile).toBeVisible();
@@ -30,7 +30,7 @@ test.describe("safety card: verdict, tiles and chips", () => {
 
   test("an unknown verdict folds nothing: every switch keeps its tile and its reason", async ({ page, scenario }) => {
     await scenario("down");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(panel(page)).toHaveAttribute("data-overall", "unknown");
     await expect(chips(page)).toHaveCount(0);
     await expect(panel(page).getByTestId("tile-kill-root")).toContainText("could not be read");
@@ -39,7 +39,7 @@ test.describe("safety card: verdict, tiles and chips", () => {
 
   test("a chip goes back to a whole tile, with its reason, when its source goes late in the browser", async ({ page, scenario }) => {
     await scenario("aging");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(chips(page).getByTestId("tile-latch-options_clone")).toBeVisible();
     await expect(panel(page)).toHaveAttribute("data-overall", "stale", { timeout: 9000 });
     await expect(chips(page).getByTestId("tile-latch-options_clone")).toHaveCount(0);

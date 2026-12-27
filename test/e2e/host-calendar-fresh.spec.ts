@@ -31,7 +31,7 @@ test.describe("execution's calendar freshness", () => {
     await scenario("calendar_stale");
     await page.goto("/operations");
     await expect(page.getByTestId("app-execution")).toContainText("CALENDAR_NOT_COVERED, CALENDAR_STALE");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.locator("li").filter({ has: page.locator("strong", { hasText: /^execution$/ }) }).filter({ hasText: "degraded (CALENDAR_NOT_COVERED, CALENDAR_STALE)" })).toBeVisible();
   });
 });

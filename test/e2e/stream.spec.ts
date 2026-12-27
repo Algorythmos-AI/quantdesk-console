@@ -97,7 +97,7 @@ test.describe("the relayed event stream", () => {
   });
 
   test("a good event still redraws the page, and a dropped one leaves the stream up", async ({ page, scenario }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await emit("denied");
     await emit("not_json");
