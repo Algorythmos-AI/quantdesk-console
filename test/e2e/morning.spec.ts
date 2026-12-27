@@ -42,10 +42,11 @@ test("Last night on a 390 px phone: the same verdict, then what happened, then w
   await expect(page).toHaveURL(/\/last-night$/);
   await expect(page.locator("h1")).toHaveText("Last night");
   await expect(page.getByTestId("verdict-word")).toHaveText(word, { ignoreCase: true });
-  await expect(page.locator("main h2")).toHaveCount(3);
+  await expect(page.locator("main h2")).toHaveCount(4);
+  await expect(page.locator("main h2").nth(1)).toHaveText("Needs you");
   // On a closed day (a weekend, a holiday) the heading names the last session; when it does is pinned in the unit tests.
-  await expect(page.locator("main h2").nth(1)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
-  await expect(page.locator("main h2").nth(2)).toHaveText("Look closer");
+  await expect(page.locator("main h2").nth(2)).toHaveText(/^What happened( on (Mon|Tue|Wed|Thu|Fri), [A-Z][a-z]{2} \d{1,2})?$/);
+  await expect(page.locator("main h2").nth(3)).toHaveText("Look closer");
   await expect(page.locator("[data-testid^='morning-row-']").getByTestId("morning-label")).toHaveText(ROWS);
   await expect(page.getByTestId("morning-zones")).toContainText("New York");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -179,6 +180,23 @@ test("every closed trade priced: the dollars are a word and a figure, for the se
   await expect(money).toContainText("before fees");
   await expect(money).toContainText("not the figure the loss limits use");
   expect(await scan(page)).toEqual([]);
+});
+
+test("Last night carries what the verdict points to, and says itself that the calendar failed", async ({ page, scenario }) => {
+  await page.goto("/");
+  const needs = await page.getByTestId("morning-needs").innerText();
+  await page.goto("/last-night");
+  await expect(page.getByTestId("morning-needs")).toHaveText(needs.replace(/\s+/g, " ").trim(), { useInnerText: true });
+  await scenario("down");
+  await page.goto("/last-night");
+  await expect(page.getByTestId("read-failed").filter({ hasText: "Session calendar: unknown." })).toHaveCount(1);
+});
+
+test("Home leads to the safety switches, and the Stop dialog names the place where Live is", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("home-more").getByRole("link", { name: "Safety switches" })).toHaveAttribute("href", "/today");
+  await page.getByTestId("rail-stop").click();
+  await expect(page.getByRole("dialog")).toContainText("on the Live page (Controls, Live)");
 });
 
 test("an unpriced trade: the dollars are not known, never a part of the sum", async ({ page, scenario }) => {
