@@ -286,8 +286,8 @@ test.describe("a small part of a frame that cannot be drawn", () => {
         return set.call(this, name, value);
       };
     });
-    await page.goto("/today");
-    await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
+    await page.goto("/calendar");
+    await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await flag(page, true);
     await page.getByRole("link", { name: /^Options/ }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: "Options Clone" })).toBeVisible();

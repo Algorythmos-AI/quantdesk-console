@@ -58,6 +58,8 @@ test.describe("the five places", () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto("/");
     const bar = page.getByTestId("nav-sections");
+    // The device's own times are drawn a moment after the page and make it longer: the end is measured after them.
+    await expect(page.getByTestId("local-time").first()).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect(bar).toBeInViewport({ ratio: 1 });
     const end = await page.getByTestId("morning-zones").boundingBox();
