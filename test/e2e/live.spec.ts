@@ -163,9 +163,13 @@ test.describe("the live layer", () => {
   });
 
   test("a change of the positions is read through the console and drawn in place", async ({ page, scenario }) => {
+    const first = watchReads(page);
     await page.goto("/options");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await expect(page.getByTestId("positions")).toContainText("Flat: no open contract.");
+    // The read the page makes when its stream comes up is over before the change this test is about: an engine is read
+    // at most once every 1.5 s (live-store.tsx), so a change right after that read waits its turn.
+    await first.settled();
     await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "");
     await holdRedraws(page);
     await scenario("options_trade");

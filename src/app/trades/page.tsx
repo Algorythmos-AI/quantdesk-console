@@ -1,4 +1,5 @@
 import { RBars, RCurveChart } from "@/components/charts";
+import { Scorecard } from "@/components/scorecard";
 import { TradeBlotter } from "@/components/trade-blotter";
 import { NotReported, PageTitle, ReadFailed } from "@/components/panels";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -9,11 +10,12 @@ import type { RTrade } from "@/lib/r-curve";
 import { rMult } from "@/lib/format";
 import { drawableCurve, MIN_TRADES } from "@/lib/r-curve";
 import { readTrades } from "@/lib/reads";
+import { scorecards } from "@/lib/scorecard";
 import { SOURCES } from "@/lib/sources";
 import { tradesFromApi } from "@/lib/trades";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Trades" };
+export const metadata = { title: "Scorecard" };
 
 const DAYS_BACK = 90;
 const PERIODS = [7, 30, DAYS_BACK] as const;
@@ -46,14 +48,17 @@ export default async function TradesPage() {
   const priced = trades.filter((x) => x.r !== null).length;
   return (
     <>
-      <PageTitle title="Trades" />
-      <p className="text-muted-foreground text-sm">
-        Booked trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the most its entry said it could lose: +1.00R made that much.
-      </p>
+      <PageTitle title="Scorecard" />
+      <p className="text-muted-foreground text-sm">Is this trader any good, and is there enough to say so?</p>
       {!t.ok ? <ReadFailed what="Trades" r={t} source={SOURCES.trades} /> : null}
+      {t.ok ? scorecards(t.data).map((s) => <Scorecard key={s.engine} score={s} daysBack={DAYS_BACK} />) : null}
+      <h2 className="text-lg font-semibold">Every trade</h2>
+      <p className="text-muted-foreground text-sm">
+        The closed trades of the last {DAYS_BACK} days, in dollars and in R. The blotter names each trade&apos;s symbol; no chart does, and no curve is drawn under {MIN_TRADES} trades. R is a trade&apos;s result divided by the most its entry said it could lose: +1.00R made that much.
+      </p>
       {t.ok ? (
         <p className="text-sm" data-testid="trade-counts">
-          {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R){t.data.skipped > 0 ? ` · ${t.data.skipped} ${t.data.skipped === 1 ? "row" : "rows"} of the answer could not be read and ${t.data.skipped === 1 ? "is" : "are"} not listed` : ""}
+          {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R) · buys withdrawn or run out with nothing bought: {t.data.unfilled ?? "not known"}{t.data.skipped > 0 ? ` · ${t.data.skipped} ${t.data.skipped === 1 ? "row" : "rows"} of the answer could not be read and ${t.data.skipped === 1 ? "is" : "are"} not listed` : ""}
         </p>
       ) : null}
       {t.ok && trades.length > 0 ? (

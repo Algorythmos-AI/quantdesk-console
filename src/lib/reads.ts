@@ -373,6 +373,7 @@ export function parseTrades(b: unknown): TradesView | null {
   let skipped = 0;
   // A positive figure, or null: a blotter column that is missing or not a figure is a dash, and its trade is still counted.
   const pos = (v: unknown): number | null => (isNum(v) && v > 0 ? v : null);
+  const code = (v: unknown): string | null => (isStr(v) && /^[A-Z0-9_]{2,32}$/.test(v) ? v : null);
   for (const t of b.trades) {
     // The dollar total is summed over these rows, so a row is kept, or counted as skipped, on these fields alone: a
     // blotter column that does not fit never takes a trade out of the total.
@@ -389,10 +390,14 @@ export function parseTrades(b: unknown): TradesView | null {
         qty: pos(t.qty),
         entryAvg: pos(t.entry_avg),
         exitAvg: pos(t.exit_avg),
+        endedBy: t.ended_by === "stop" || t.ended_by === "bot" || t.ended_by === "order_service" || t.ended_by === "mixed" ? t.ended_by : null,
+        exitReason: code(t.exit_reason),
+        entryReason: code(t.entry_reason),
+        entrySeen: pos(t.entry_seen),
       });
     } else skipped += 1;
   }
-  return { trades, open: b.open, unpriced: b.unpriced, skipped };
+  return { trades, open: b.open, unpriced: b.unpriced, unfilled: isNum(b.unfilled) && b.unfilled >= 0 ? b.unfilled : null, skipped };
 }
 /** `since` is whole days back, taken at the call: the api needs a time with a zone. */
 /** The most trades one answer holds: one that long may have left older ones out. */

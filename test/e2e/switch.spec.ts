@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { request as pwRequest, type Page } from "@playwright/test";
 import { autoAnswer } from "../mock-api/auto";
-import { expect, mockLog, scan, test } from "./fixtures";
+import { expect, mockLog, scan, seen, test } from "./fixtures";
 
 // The switch: the one place where the owner gives or withdraws his standing yes for automatic arming. The state is the
 // api's own (`auto` of the control state), never guessed; giving needs the one-time code, withdrawing needs none and
@@ -36,7 +36,7 @@ async function reportComesIn(): Promise<void> {
   await ctx.dispose();
 }
 
-const stateCard = (page: Page) => page.getByTestId("switch-state");
+const stateCard = (page: Page) => seen(page, "switch-state");
 const result = (page: Page) => page.getByTestId("switch-result");
 const posts = async (action: string) => (await mockLog()).filter((l) => l.method === "POST" && l.path === `/control/${action}`);
 

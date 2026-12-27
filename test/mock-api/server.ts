@@ -29,7 +29,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "trades_priced" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread" | "armed_snapshots_down";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "scorecard" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "trades_priced" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread" | "armed_snapshots_down";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -362,6 +362,15 @@ function view(): Fixtures {
     st.slo.heartbeat_age_s = null;
   }
   if (scenario === "few_trades") (f.trades as { trades: unknown[] }).trades = (f.trades as { trades: unknown[] }).trades.slice(0, 1);
+  if (scenario === "scorecard") {
+    // Enough closed trades of one trader to start judging it: 32, eight a day, 12 won and 20 lost, US$46.00 made in all.
+    const at = (i: number) => now - Math.floor(i / 8) * 86_400_000 - (i % 8) * 60_000;
+    const rows = Array.from({ length: 32 }, (_, i) => {
+      const usd = [18, -9, -9.5, 21, -8, 16.5, -10, -7.5][i % 8]!;
+      return { intent_id: intentId("options_clone", at(i), 0x80 + i), engine: "options_clone", asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: 0.8, exit_avg: Math.round((0.8 + usd / 100) * 100) / 100, realised_usd: usd, max_loss_usd: 20, r: Math.round((usd / 20) * 1e4) / 1e4, closed_at: iso(at(i)), ...(i % 8 === 7 ? { ended_by: null, exit_reason: null, entry_seen: null, entry_reason: null } : { ended_by: usd > 0 ? "bot" : "stop", exit_reason: usd > 0 ? "EXIT_INVENTED" : null, entry_seen: 0.79, entry_reason: i % 8 < 4 ? "ENTRY_INVENTED" : "ENTRY_MADE_UP" }) };
+    });
+    Object.assign(f.trades as object, { trades: rows, open: 0, unpriced: 0, unfilled: 3 });
+  }
   if (scenario === "closed_today") {
     // Two trades closed this session: an option that lost more than the day limit of the arming record (US$15), and a
     // stock that made a little. One more row has no dollars, so it cannot be read; one trade is open, none unpriced.

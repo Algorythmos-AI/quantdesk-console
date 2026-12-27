@@ -16,8 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: test
+  # The parts of the required check `test`, side by side. Each has its own machine, console and mock api, and the time
+  # limit the one job had. The phone and the desktop run in two halves by Playwright's own split, which puts every spec
+  # file in exactly one half; inside a half the tests still go one after another (playwright.config.ts).
+  checks:
+    name: checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Playwright's own image, at the Playwright version of package.json and pinned by digest: the browsers and the OS
@@ -44,18 +47,48 @@ jobs:
       - run: pnpm typecheck
       - name: Unit tests (the api client, safety logic, controls, fixtures against the contracts)
         run: pnpm test
+
+  browser:
+    name: browser ${{ matrix.only }} ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # A failure in one part does not hide what the others would say.
+      fail-fast: false
+      matrix:
+        include:
+          - { only: phone, shard: 1/2 }
+          - { only: phone, shard: 2/2 }
+          - { only: desktop, shard: 1/2 }
+          - { only: desktop, shard: 2/2 }
+          - { only: visual, shard: 1/1 }
+    # Playwright's own image, at the Playwright version of package.json and pinned by digest: the browsers and the OS
+    # packages they need are in it, so the run fetches neither from a package mirror (test/unit/ci.test.ts holds the
+    # version to package.json).
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Browser tests (phone accessibility on every page; any server error fails the run; every page's picture)
-        # The phone, the desktop and the visual run go at the same time, each against its own console and mock api.
         id: e2e
-        run: pnpm test:e2e
+        run: pnpm test:e2e --only=${{ matrix.only }} --shard=${{ matrix.shard }}
       - name: The pictures this image makes, for a review of any picture that differed or was missing
         # Only after a failed run. CI never writes a picture into the tree it tests: it offers them in the artifact below,
         # and they are committed by hand after every diff is looked at (test/visual/pages.visual.ts).
-        if: failure() && steps.e2e.outcome == 'failure'
+        if: failure() && steps.e2e.outcome == 'failure' && matrix.only == 'visual'
         run: pnpm test:visual --update-snapshots=all --output=test-results/visual-made
       - name: Upload the visual diffs and the pictures made
-        if: failure() && steps.e2e.outcome == 'failure'
+        if: failure() && steps.e2e.outcome == 'failure' && matrix.only == 'visual'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: visual
@@ -64,6 +97,24 @@ jobs:
             test/visual/pictures
           if-no-files-found: ignore
           retention-days: 14
+
+  # The required check: green only when every part above ran and passed. A part that failed, was cancelled or was
+  # skipped fails it.
+  test:
+    name: test
+    needs: [checks, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part ran and passed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "checks: $CHECKS, browser: $BROWSER"
+          test "$CHECKS" = success
+          test "$BROWSER" = success
 
   image:
     name: image

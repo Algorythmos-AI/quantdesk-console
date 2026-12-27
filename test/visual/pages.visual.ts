@@ -68,6 +68,13 @@ test("Home with the night's dollars known", async ({ page, scenario }) => {
   await shot(page, "home-money");
 });
 
+test("the scorecard with enough trades to start judging", async ({ page, scenario }) => {
+  await scenario("scorecard");
+  await open(page, "/trades");
+  await expect(page.getByTestId("score-verdict")).toHaveText("Making money so far, not proven");
+  await shot(page, "trades-scorecard");
+});
+
 test("Home while a session runs and a held position has no stop", async ({ page, scenario }) => {
   await scenario("unprotected");
   await open(page, "/");
