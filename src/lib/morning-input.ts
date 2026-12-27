@@ -498,12 +498,15 @@ function tradesOf(r: MorningReads, night: Night): MorningInput["trades"] {
  * a latch that tripped. The day is the row's own, not the draw's: a loss limit that lasts one day, listed by a row made
  * after the night's day, is that later day's. The week's and the standing latches carry no day, so they stay the night's.
  */
-function latchesOf(r: MorningReads, night: Night): { night: string[]; now: NowItem[] } {
+function latchesOf(r: MorningReads, night: Night): { night: string[]; late: string[]; now: NowItem[] } {
   const end = nightEnd(night);
   const later = (row: SnapshotRow) => end !== null && (ms(row.as_of) ?? -Infinity) >= end;
   const now = new Map<string, NowItem>();
   for (const row of Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []))) if (later(row)) for (const code of row.state.latches) if (lastsOneDay(code)) now.set(code, { what: "latch", code, at: row.as_of });
-  return { night: rowCodes(r, (row) => row.state.latches.filter((code) => !(later(row) && lastsOneDay(code)))), now: [...now.values()] };
+  const ofNight = (row: SnapshotRow) => row.state.latches.filter((code) => !(later(row) && lastsOneDay(code)));
+  const current = rowCodes(r, (row) => (freshnessOf({ ageS: row.age_s, stale: row.stale }).state === "fresh" ? ofNight(row) : []));
+  const listed = rowCodes(r, ofNight);
+  return { night: listed, late: listed.filter((code) => !current.includes(code)), now: [...now.values()] };
 }
 
 /**
@@ -542,6 +545,7 @@ export function morningInput(r: MorningReads): MorningInput {
     whyNotArmed: null,
     stops,
     latches: latches.night,
+    ...(latches.late.length > 0 ? { latchesLate: latches.late } : {}),
     ...(now.length > 0 ? { now } : {}),
     engineLimitSeen: engineLimitSeenOf(r, night, window, trades),
     trades,

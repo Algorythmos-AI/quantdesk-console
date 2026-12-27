@@ -748,7 +748,7 @@ describe("stops, kills and latches", () => {
       });
       it("a row made on the night's own day is the night's, however late it is read; the week's and the standing latches are not placed, so they stay a problem", () => {
         const late = (r: SnapshotRow) => Object.assign(r, { as_of: iso(D(8, "15:00")), age_s: 64_800, stale: true });
-        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "A safety latch is on: the loss limit for the day is on" });
+        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "A safety latch was on when last heard: the loss limit for the day was on" });
         for (const code of ["WEEK", "UNPROTECTED", "STOP_SLIPPAGE", "SOMETHING_NEW"]) expect(good(reads(MORNING, { snapshots: latched(MORNING, [code]), trades: QUIET })).verdict.kind, code).toBe("red");
         // Of the same day, before and after the close, it is that night's too.
         expect(good(reads(AFTER_CLOSE, { snapshots: latched(AFTER_CLOSE, ["DAY"]) })).verdict.kind).toBe("red");
@@ -953,7 +953,15 @@ describe("stops, kills and latches", () => {
         const without = pageAt(rows.filter((x) => !after.includes(x)), t).view.verdict;
         // His disarm on top of the desk's takes its cause out of the control state: the cause is then not shown.
         const plain = (v: typeof without) => ({ kind: v.kind, word: v.word, headline: v.headline.replace(/ (because a safety latch tripped|and this page does not show why)/, "") });
-        expect(plain(view.verdict), `another day's stop changed ${day} at ${iso(t)}\n${name}`).toEqual(plain(without));
+        // One that the owner did not make and that still holds has the headline over a fault of the last session, and over
+        // nothing else: the word stays, and that fault is told right below it.
+        const overIt = without.headline.startsWith("In the last session: ") && !view.verdict.headline.startsWith("In the last session: ");
+        if (overIt) {
+          expect(after.some((x) => x.actor !== "owner"), name).toBe(true);
+          expect(view.verdict.headline, name).toMatch(/still on$|nothing has armed it since$/);
+          expect({ kind: view.verdict.kind, word: view.verdict.word }, name).toEqual({ kind: without.kind, word: without.word });
+          expect(view.verdict.sentence, name).toMatch(/^In the last session: /);
+        } else expect(plain(view.verdict), `another day's stop changed ${day} at ${iso(t)}\n${name}`).toEqual(plain(without));
       }
     }
     // The weeks reach what is asked of them.
@@ -1026,6 +1034,8 @@ describe("stops, kills and latches", () => {
     };
     const input = morningInput(reads(AFTER_CLOSE, { snapshots }));
     expect(input.latches).toEqual(["LATCH_SELL_REFUSED", "DAY_LOSS"]);
+    // One that a current row lists too is known now; the other only from the old row.
+    expect(input.latchesLate).toEqual(["DAY_LOSS"]);
     expect(morningView(input).verdict.kind).toBe("red");
   });
 });
