@@ -24,12 +24,12 @@ test.describe("review and system pages at a glance", () => {
     await expect(card.getByTestId("score-verdict")).toHaveText("Making money so far, not proven");
     await expect(card.getByTestId("score-total")).toHaveText("Made US$46.00");
     await expect(card.getByTestId("score-because")).toHaveText("Without its best trade it would still be: Made US$25.00.");
-    await expect(card.getByTestId("score-evidence").getByRole("meter")).toHaveAttribute("aria-valuetext", /^32 of the 30 trades needed/);
+    await expect(card.getByTestId("score-evidence").getByRole("meter")).toHaveAttribute("aria-valuetext", /^32 trades\. Judging can start at 30/);
     await expect(card.getByTestId("score-figures")).toContainText("12 of 32");
-    await expect(card.getByTestId("score-endings").getByRole("listitem")).toHaveText([/^The stop sold it \(16 trades\)Lost/, /^The bot sold it: exit invented \(12 trades\)Made/, /^Not known \(4 trades\)Lost/]);
+    await expect(card.getByTestId("score-endings").getByRole("listitem")).toHaveText([/^The stop order sold it \(16 trades\)Lost/, /^The bot sold it, in its words: exit invented \(12 trades\)Made/, /^Not known \(4 trades\)Lost/]);
     await expect(card.getByTestId("score-costs")).toContainText("US$1.00 more");
     await expect(card.getByTestId("score-costs")).toContainText("known for 28 of 32 trades");
-    await expect(page.getByTestId("trade-counts")).toContainText("tries that bought nothing: 3");
+    await expect(page.getByTestId("trade-counts")).toContainText("buys withdrawn or run out with nothing bought: 3");
     await expect(card.getByTestId("usd-curve")).toBeVisible();
     expect(await card.getByTestId("usd-curve").evaluate((n) => n.outerHTML)).not.toMatch(/\bSPY\b/);
     expect(await scan(page)).toEqual([]);
@@ -42,11 +42,12 @@ test.describe("review and system pages at a glance", () => {
     await scenario("default");
     await page.goto("/trades");
     await expect(page.getByTestId("score-verdict").first()).toHaveText("Not known");
-    await expect(page.getByTestId("score-because").first()).toContainText("may not hold every closed trade");
+    await expect(page.getByTestId("score-because").first()).toContainText("a loss may be missing");
+    await expect(page.getByTestId("score-total").first()).toHaveText("Not known");
     // The seeded api is one that does not send the newer fields.
     await expect(page.getByTestId("score-endings").first()).toContainText("Not known");
     await expect(page.getByTestId("score-costs").first()).toContainText("Not known");
-    await expect(page.getByTestId("trade-counts")).toContainText("tries that bought nothing: not known");
+    await expect(page.getByTestId("trade-counts")).toContainText("buys withdrawn or run out with nothing bought: not known");
   });
 
   test("Trades: a failed read draws no period tiles from a guess", async ({ page, scenario }) => {

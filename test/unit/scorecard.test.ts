@@ -65,7 +65,9 @@ describe("the scorecard's verdict", () => {
     const good = many(40, () => 5);
     expect(one(good, { unpriced: 1 }).verdict).toBe("incomplete");
     expect(one(good, { skipped: 1 }).verdict).toBe("incomplete");
-    expect(one(good, { open: 1 }).verdict).toBe("making");
+    // An option that expired worthless has no sale on record: it stays "open", and it is a whole loss.
+    expect(one(good, { open: 1 }).verdict).toBe("incomplete");
+    expect(one(many(3, () => 5), { open: 1 }).verdict).toBe("incomplete");
     expect(one(many(TRADES_LIMIT, () => 5)).verdict).toBe("incomplete");
     expect(one(many(TRADES_LIMIT - 1, () => 5)).verdict).toBe("making");
   });
@@ -78,15 +80,15 @@ describe("how the trades ended", () => {
       trade(4, 1, { endedBy: "order_service" }), trade(5, 2, { endedBy: "mixed" }), trade(6, 3), trade(7, 3), trade(8, 3, { endedBy: null }),
     ]))[0]!;
     expect(s.endings.map((e) => [e.name, e.n, e.usd])).toEqual([
-      ["The stop sold it", 2, -12],
+      ["The stop order sold it", 2, -12],
       ["Closed by the order service", 1, 1],
       ["More than one way", 1, 2],
-      ["The bot sold it: exit invented", 1, 9],
+      ["The bot sold it, in its words: exit invented", 1, 9],
       ["Not known", 3, 9],
     ]);
   });
   it("does not make up a reason the bot did not leave", () => {
-    expect(scorecards(view([trade(1, 1, { endedBy: "bot" })]))[0]!.endings[0]!.name).toBe("The bot sold it: no reason on file");
+    expect(scorecards(view([trade(1, 1, { endedBy: "bot" })]))[0]!.endings[0]!.name).toBe("The bot sold it, no reason on file");
   });
 });
 

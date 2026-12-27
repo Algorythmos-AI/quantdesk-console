@@ -55,7 +55,7 @@ export default async function TradesPage() {
       {!t.ok ? <ReadFailed what="Trades" r={t} source={SOURCES.trades} /> : null}
       {t.ok ? (
         <p className="text-sm" data-testid="trade-counts">
-          {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R) · tries that bought nothing: {t.data.unfilled ?? "not known"}{t.data.skipped > 0 ? ` · ${t.data.skipped} ${t.data.skipped === 1 ? "row" : "rows"} of the answer could not be read and ${t.data.skipped === 1 ? "is" : "are"} not listed` : ""}
+          {t.data.trades.length} booked · {t.data.open} still open · {t.data.unpriced} closed but not priced (no intent on file, so no R) · buys withdrawn or run out with nothing bought: {t.data.unfilled ?? "not known"}{t.data.skipped > 0 ? ` · ${t.data.skipped} ${t.data.skipped === 1 ? "row" : "rows"} of the answer could not be read and ${t.data.skipped === 1 ? "is" : "are"} not listed` : ""}
         </p>
       ) : null}
       {t.ok ? scorecards(t.data).map((s) => <Scorecard key={s.engine} score={s} daysBack={DAYS_BACK} />) : null}

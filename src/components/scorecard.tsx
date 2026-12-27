@@ -25,7 +25,7 @@ const CHIP: Record<ScoreVerdict, [string, Tone]> = {
 function because(s: Score): string {
   switch (s.verdict) {
     case "incomplete":
-      return "The list may not hold every closed trade, so it is not judged. The figures below count only the trades listed.";
+      return `A trade is still open by the records, has no price, or could not be read, so this trader is not judged: a loss may be missing. The ${plural(s.n, "trade")} listed: ${madeLost(s.usd)}. The figures below count only those.`;
     case "early":
       return `${plural(s.n, "trade")} cannot tell luck from skill. One more trade can still swing every figure below.`;
     case "losing":
@@ -59,7 +59,7 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
         <div>
           <p data-testid="score-verdict"><Badge tone={tone} unknown={s.verdict === "incomplete"} size="md">{word}</Badge></p>
-          <p data-testid="score-total" className="mt-2 text-3xl leading-tight font-bold break-words tabular-nums">{madeLost(s.usd)}</p>
+          <p data-testid="score-total" className="mt-2 text-3xl leading-tight font-bold break-words tabular-nums">{s.verdict === "incomplete" ? "Not known" : madeLost(s.usd)}</p>
           <p data-testid="score-because" className="mt-1">{because(s)}</p>
         </div>
         <Stat
@@ -67,14 +67,14 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
           label="Evidence so far"
           value={plural(s.n, "trade")}
           sub={`Closed on ${plural(s.days, "different day")}.`}
-          meter={{ value: s.n, max: TRADES_TO_JUDGE, text: `${s.n} of the ${TRADES_TO_JUDGE} trades needed to start judging. Trusting it with more money needs far more.`, tone: "info" }}
+          meter={{ value: s.n, max: TRADES_TO_JUDGE, text: `${s.n < TRADES_TO_JUDGE ? `${s.n} of the ${TRADES_TO_JUDGE} trades needed to start judging.` : `${s.n} trades. Judging can start at ${TRADES_TO_JUDGE}.`} Trusting it with more money needs far more.`, tone: "info" }}
         />
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2 lg:grid-cols-3" data-testid="score-figures">
-        <Stat label="Wins" value={`${s.won} of ${s.n}`} sub={`${plural(s.lost, "loss", "losses")}${s.flat > 0 ? `, ${s.flat} flat` : ""}. Under half can still be fine if wins are bigger than losses.`} />
+        <Stat label="Wins" value={`${s.won} of ${s.n}`} sub={`${plural(s.lost, "loss", "losses")}${s.flat > 0 ? `, ${s.flat} flat` : ""}.${s.won > 0 && s.lost > 0 ? " Under half can still be fine if wins are bigger than losses." : ""}`} />
         <Stat label="Average trade" value={madeLost(s.avg)} sub={`Over ${plural(s.n, "trade")}.`} />
         <Stat label="Average win" value={s.avgWin === null ? "No win yet" : usd(s.avgWin)} sub={s.avgWin === null ? undefined : `Over ${plural(s.won, "win")}.`} />
-        <Stat label="Average loss" value={s.avgLoss === null ? "No loss yet" : usd(-s.avgLoss)} sub={s.avgLoss === null ? undefined : `Over ${plural(s.lost, "loss", "losses")}. Best kept smaller than the average win.`} />
+        <Stat label="Average loss" value={s.avgLoss === null ? "No loss yet" : usd(-s.avgLoss)} sub={s.avgLoss === null ? undefined : `Over ${plural(s.lost, "loss", "losses")}.${s.avgWin === null ? "" : " Best kept smaller than the average win."}`} />
         <Stat label="Profit factor" value={s.profitFactor === null ? "No loss yet" : s.profitFactor.toFixed(2)} sub={`Dollars won for each dollar lost, over ${plural(s.n, "trade")}. Above 1 makes money.`} />
         <Stat label="Worst fall" value={usd(s.worstFall)} sub={`The deepest drop from a high point, adding ${plural(s.n, "trade")} one by one.`} />
       </div>
@@ -98,7 +98,7 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
               </li>
             ))}
           </ul>
-          <p className="text-muted-foreground text-sm">A stop is the order that sells by itself when the price falls too far.</p>
+          <p className="text-muted-foreground text-sm">The stop order waits at the broker and sells by itself when the price falls too far. The bot can also sell at a loss by its own rules.</p>
         </div>
         <div data-testid="score-costs">
           <h3 className="font-semibold">What trading costs it</h3>
@@ -109,7 +109,7 @@ export function Scorecard({ score: s, daysBack }: { score: Score; daysBack: numb
             sub={s.entryCost === null ? "No trade here says which price the trader saw when it decided." : `Average for each trade, known for ${s.entryCost.n} of ${plural(s.n, "trade")}. Already in the results above.`}
           />
           <p className="mt-2 text-sm">When selling: not known. The price seen at a sale is not kept reliably.</p>
-          {Math.round(s.avg * 100) > 0 ? <p className="mt-1 text-sm">It makes {usd(s.avg)} a trade before fees. Fees and worse prices of that much a trade would wipe it out.</p> : null}
+          {(s.verdict === "making" || s.verdict === "one_trade") && Math.round(s.avg * 100) > 0 ? <p className="mt-1 text-sm">It makes {usd(s.avg)} a trade before fees. Fees and worse prices of that much a trade would wipe it out.</p> : null}
         </div>
       </div>
     </Card>

@@ -58,9 +58,9 @@ const NOT_KNOWN = "Not known";
 function endingName(t: BookedTrade): string {
   switch (t.endedBy) {
     case "stop":
-      return "The stop sold it";
+      return "The stop order sold it";
     case "bot":
-      return `The bot sold it: ${t.exitReason ? words(t.exitReason) : "no reason on file"}`;
+      return t.exitReason ? `The bot sold it, in its words: ${words(t.exitReason)}` : "The bot sold it, no reason on file";
     case "order_service":
       return "Closed by the order service";
     case "mixed":
@@ -125,10 +125,11 @@ function scoreOf(engine: string, trades: readonly BookedTrade[], whole: boolean)
 
 /**
  * A scorecard for each trader with a closed trade in the answer, by name. A closed trade without a price, or a row that
- * cannot be read, may be any trader's, so it takes the verdict from every one of them.
+ * cannot be read, may be any trader's, so it takes the verdict from every one of them. So does a trade still open by the
+ * records: an option that expired worthless has no sale on record and stays there, and it is a whole loss.
  */
 export function scorecards(view: TradesView): Score[] {
-  const whole = view.unpriced === 0 && view.skipped === 0 && view.trades.length + view.skipped < TRADES_LIMIT;
+  const whole = view.open === 0 && view.unpriced === 0 && view.skipped === 0 && view.trades.length + view.skipped < TRADES_LIMIT;
   const by = new Map<string, BookedTrade[]>();
   for (const t of view.trades) by.set(t.engine, [...(by.get(t.engine) ?? []), t]);
   return [...by.keys()].sort().map((e) => scoreOf(e, by.get(e)!, whole));
