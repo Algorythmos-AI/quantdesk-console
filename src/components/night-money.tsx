@@ -20,7 +20,7 @@ const trades = (n: number) => (n === 1 ? "1 trade" : `${n} trades`);
  * The dollars of the night's closed trades, inside the verdict card. In the page's own ink: a loss by the rules is no
  * fault, and the verdict above says whether there was one.
  */
-export function HomeMoney({ money }: { money: NightMoney }) {
+export function HomeMoney({ money, daysBack }: { money: NightMoney; daysBack: number }) {
   return (
     <div data-testid="home-money" className="border-border mt-4 border-t pt-3">
       <p className="text-muted-foreground text-sm font-semibold">Made or lost on closed trades</p>
@@ -29,6 +29,11 @@ export function HomeMoney({ money }: { money: NightMoney }) {
       </p>
       {money.kind === "known" ? (
         <>
+          {money.open > 0 ? (
+            <p data-testid="home-money-open" className="mt-1 font-semibold">
+              {money.open === 1 ? "1 trade has no sale on record and is not counted. If its option expired unsold, that is a loss missing here." : `${money.open} trades have no sale on record and are not counted. If an option expired unsold, that is a loss missing here.`}
+            </p>
+          ) : null}
           <p className="text-muted-foreground mt-1 text-sm">
             {money.session.trades > 0 ? `${trades(money.session.trades)} closed on ` : "On "}
             {nyStamp(money.day)}, before fees.
@@ -37,8 +42,7 @@ export function HomeMoney({ money }: { money: NightMoney }) {
             That week so far: <strong className="font-semibold tabular-nums">{money.week ? figure(money.week) : "Not known"}</strong>
             {money.week === null ? ". This page does not read back to its first day" : money.week.trades > 0 ? `, ${trades(money.week.trades)}` : ""}.
           </p>
-          {money.open > 0 ? <p className="mt-1 text-sm">{money.open === 1 ? "1 trade is" : `${money.open} trades are`} not closed yet by the records, and not counted.</p> : null}
-          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here. This is not the figure the loss limits use: that one also counts open positions and fees.</p>
+          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here. A trade bought more than {daysBack} days ago that has no sale on record is not seen here either. This is not the figure the loss limits use: that one also counts open positions and fees.</p>
         </>
       ) : (
         <p className="text-muted-foreground mt-1 text-sm">{WHY[money.why]}</p>
