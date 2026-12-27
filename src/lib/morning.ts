@@ -309,6 +309,7 @@ function latchHeadline(code: string, over = false): string {
 }
 
 const SEE_LATCH = "Open Today to see the latch and what it holds off.";
+const SEE_LOSSES = "Open Trades to see that session's losses: its loss limit ended with the day.";
 const SEE_DISARM = "Open Today and find out why the desk switched trading off.";
 const SEE_KILL = "Open Today and look at the kill switches.";
 /** One thing that is so now, in a sentence, and what it asks of the owner: his own stop asks nothing. */
@@ -433,7 +434,7 @@ const ordersHeard = (n: number): string => `${plural(n, "order was", "orders wer
 const stillOpen = (a: MorningInput["account"]): string =>
   a.openSeenBeforeClose ? `${positions(a.positionsOpen!)} ${a.positionsOpen === 1 ? "was" : "were"} open when last heard, before the close` : `${positions(a.positionsOpen!)} still open after the close${a.fresh === "yes" ? "" : " when last heard"}`;
 
-/** Every known fault, the most pressing first. Each is something that was read, never something that was not. */
+/** Every known fault, the most pressing first, and while a session runs those of the last one after all that hold now. Each is something that was read, never something that was not. */
 function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, books: Fact): Finding[] {
   const out: Finding[] = [];
   const a = input.account;
@@ -447,7 +448,7 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
   const ofNight = running ? ({ ofNight: true } as const) : {};
-  for (const [headline, over] of new Map(input.latches.map((code) => [latchHeadline(code, running && lastsOneDay(code)), lastsOneDay(code)]))) out.push({ ...(over ? ofNight : {}), headline, todo: SEE_LATCH });
+  for (const [headline, over] of new Map(input.latches.map((code) => [latchHeadline(code, running && lastsOneDay(code)), lastsOneDay(code)]))) out.push({ ...(over ? ofNight : {}), headline, todo: running && over ? SEE_LOSSES : SEE_LATCH });
   // Over only when every one with these words is: one that still holds is never told as past.
   const disarms = new Map<string, boolean>();
   for (const s of input.stops.events) {
@@ -461,7 +462,8 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ ...ofNight, headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
   else if (books === "no") out.push({ ...ofNight, headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
   if (input.pageKnownLost === "yes") out.push({ headline: "An alert to you is known to be lost", todo: "Check that alerts reach you: one could be neither sent nor kept for later." });
-  return out;
+  // What holds now comes before what is of the last session: the first of them has the headline.
+  return [...out.filter((f) => !f.ofNight), ...out.filter((f) => f.ofNight)];
 }
 
 interface Facts {
