@@ -31,7 +31,7 @@ export function HomeMoney({ money, daysBack }: { money: NightMoney; daysBack: nu
         <>
           {money.open > 0 ? (
             <p data-testid="home-money-open" className="mt-1 font-semibold">
-              {money.open === 1 ? "1 trade has no sale on record and is not counted. If its option expired unsold, that is a loss missing here." : `${money.open} trades have no sale on record and are not counted. If an option expired unsold, that is a loss missing here.`}
+              {money.open === 1 ? "1 trade is not fully sold on record and is not counted. It may still be held. If it was an option that expired unsold, that is a loss missing here." : `${money.open} trades are not fully sold on record and are not counted. They may still be held. If one was an option that expired unsold, that is a loss missing here.`}
             </p>
           ) : null}
           <p className="text-muted-foreground mt-1 text-sm">
@@ -42,7 +42,7 @@ export function HomeMoney({ money, daysBack }: { money: NightMoney; daysBack: nu
             That week so far: <strong className="font-semibold tabular-nums">{money.week ? figure(money.week) : "Not known"}</strong>
             {money.week === null ? ". This page does not read back to its first day" : money.week.trades > 0 ? `, ${trades(money.week.trades)}` : ""}.
           </p>
-          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here. A trade bought more than {daysBack} days ago that has no sale on record is not seen here either. This is not the figure the loss limits use: that one also counts open positions and fees.</p>
+          <p className="text-muted-foreground mt-1 text-xs">Counted from the order records received. A record that has not arrived is missing here. A trade bought more than {daysBack} days ago that is not fully sold on record is not seen here either. This is not the figure the loss limits use: that one also counts open positions and fees.</p>
         </>
       ) : (
         <p className="text-muted-foreground mt-1 text-sm">{WHY[money.why]}</p>

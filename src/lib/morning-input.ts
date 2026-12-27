@@ -404,6 +404,7 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
   let allFresh = true;
   let workingOrders = 0;
   let withoutStop = 0;
+  let stopsKnown = true;
   const openSeen: boolean[] = [];
   const byAccount = new Map<string, { listed: Set<string>; broker: Set<number | null> }>();
   for (const engine of r.engines) {
@@ -422,7 +423,10 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
       byAccount.set(row.account_ref, acc);
       for (const p of row.state.positions) {
         acc.listed.add(p.occ ?? p.symbol);
-        if (protectionOf(p) === "bare") withoutStop += 1;
+        const stop = protectionOf(p);
+        if (stop === "bare") withoutStop += 1;
+        // Flagged as protected with no stop order named: Live calls that not confirmed.
+        if (stop === "unconfirmed") stopsKnown = false;
       }
       acc.broker.add(row.account.brokerPositionCount);
       if (row.state.positions.length > 0 || (row.account.brokerPositionCount ?? 0) > 0) openSeen.push(window === null || (madeAt !== null && madeAt >= window.close));
@@ -430,7 +434,6 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
     }
   }
   let open = 0;
-  let stopsKnown = true;
   for (const acc of byAccount.values()) {
     const counts = [...acc.broker].filter((n) => n !== null);
     const broker = counts.length > 0 ? Math.max(...counts) : null;

@@ -472,7 +472,7 @@ test("left open with no new answer, both pages say it as of when it was last rea
     await page.route(/_rsc=/, () => undefined);
     await page.clock.runFor(35_000);
     await expect(page.getByTestId(id).locator('[data-sourced="late"]')).toContainText("late: this may no longer hold");
-    await expect(page.getByTestId(sentence)).toHaveText(late ?? `When last read${current.startsWith("Also: ") ? "," : ":"} ${current[0]!.toLowerCase()}${current.slice(1)} This may no longer hold.`);
+    await expect(page.getByTestId(sentence)).toHaveText(late ?? `When last read${/^(Also|In the last session): /.test(current) ? "," : ":"} ${current[0]!.toLowerCase()}${current.slice(1)} This may no longer hold.`);
     await expect(page.getByTestId("armed-now")).toHaveAttribute("data-armed", "not_known");
     if (path === "/switch") await expect(page.getByTestId("switch-late")).toContainText("Do not count on it being off.");
     await page.unroute(/_rsc=/);
