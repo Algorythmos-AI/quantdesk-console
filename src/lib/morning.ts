@@ -114,7 +114,7 @@ export function tonightOf(days: readonly CalendarDay[], nowMs: number): Tonight 
  */
 export type Stop =
   | { what: "disarm"; by: "owner"; openingRow: boolean; standing: boolean; since?: string }
-  /** `since`: its day, when it is older than the session reported; "not_known" when no read says its day. `ended`: an arming after the session ended it. */
+  /** `since`: its day, when it is older than the session reported; "not_known" when no read says its day. `ended`: an arming has ended it, in the session or after it. */
   | { what: "disarm"; by: "system"; code: string | null; since: string | null; ended?: true }
   /** `engine`: the one engine the switch stops, or null for the switch that stops the whole desk. */
   | { what: "kill"; by: "owner" | "system"; engine: string | null; standing: boolean; since?: string };
@@ -301,9 +301,11 @@ function disarmWords(code: string | null): string {
   const words = wordsFor(DISARM_WORDS, code);
   return words ? `because ${words}` : `(code ${code})`;
 }
-function latchHeadline(code: string): string {
+/** `over`: its day has ended, and the latch with it. */
+function latchHeadline(code: string, over = false): string {
   const words = wordsFor(LATCH_WORDS, latchName(code));
-  return words ? `A safety latch is on: ${words}` : `A latch tripped (${code})`;
+  if (words === null) return `A latch tripped (${code})`;
+  return over ? `A safety latch was on: ${words.replace(/ is on$/, " was on")}` : `A safety latch is on: ${words}`;
 }
 
 const SEE_LATCH = "Open Today to see the latch and what it holds off.";
@@ -419,7 +421,7 @@ function closedFact(a: MorningInput["account"], unaccounted: MorningInput["unacc
 }
 
 interface Finding {
-  /** Of the session reported alone. The rest holds now, or may. */
+  /** Of the session reported alone, while a later one runs. The rest holds now, or may. */
   ofNight?: true;
   headline: string;
   todo: string;
@@ -444,12 +446,20 @@ function faultsOf(input: MorningInput, closed: { fact: Fact; why: ClosedWhy }, b
   if (closed.why === "open") out.push({ headline: stillOpen(a), todo: "Open Live and check the open position at the broker." });
   if (closed.why !== "running" && input.unaccounted.includes("position")) out.push({ headline: "The broker's positions do not agree with the desk's own", todo: "Compare the positions on Live with the broker's own list." });
   if (closed.why !== "running" && input.unaccounted.includes("order")) out.push({ headline: "The broker holds an order the desk did not send", todo: "Check the open orders at the broker." });
-  for (const headline of new Set(input.latches.map(latchHeadline))) out.push({ headline, todo: SEE_LATCH });
-  const disarms = new Set(input.stops.events.flatMap((s) => (s.what === "disarm" && s.by === "system" ? [`${disarmWords(s.code)}${s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : ` on ${nyStamp(s.since)}, and ${s.ended ? "the desk was still off for the whole of this session" : "nothing has armed it since"}`}`] : [])));
-  for (const words of disarms) out.push({ headline: `The desk switched trading off by itself ${words}`, todo: SEE_DISARM });
+  const ofNight = running ? ({ ofNight: true } as const) : {};
+  for (const [headline, over] of new Map(input.latches.map((code) => [latchHeadline(code, running && lastsOneDay(code)), lastsOneDay(code)]))) out.push({ ...(over ? ofNight : {}), headline, todo: SEE_LATCH });
+  // Over only when every one with these words is: one that still holds is never told as past.
+  const disarms = new Map<string, boolean>();
+  for (const s of input.stops.events) {
+    if (s.what !== "disarm" || s.by !== "system") continue;
+    const since = s.since === null ? "" : s.since === "not_known" ? ", on a day this page does not know" : ` on ${nyStamp(s.since)}, and ${s.ended ? `the desk was still off for the whole of ${running ? "that" : "this"} session` : "nothing has armed it since"}`;
+    const words = `${disarmWords(s.code)}${since}`;
+    disarms.set(words, s.ended === true && disarms.get(words) !== false);
+  }
+  for (const [words, over] of disarms) out.push({ ...(over ? ofNight : {}), headline: `The desk switched trading off by itself ${words}`, todo: SEE_DISARM });
   if (input.stops.events.some((s) => s.what === "kill" && s.by === "system")) out.push({ headline: "A kill switch was set, and not by you", todo: SEE_KILL });
-  if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ ofNight: true, headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
-  else if (books === "no") out.push({ ofNight: true, headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
+  if (books === "no" && input.books.state === "read" && input.books.result === NOT_FLAT) out.push({ ...ofNight, headline: "The end-of-day check found a position still held", todo: "Check the open position at the broker before the next session." });
+  else if (books === "no") out.push({ ...ofNight, headline: "The books do not match the broker", todo: "Compare the books with the broker before the next session." });
   if (input.pageKnownLost === "yes") out.push({ headline: "An alert to you is known to be lost", todo: "Check that alerts reach you: one could be neither sent nor kept for later." });
   return out;
 }
@@ -521,8 +531,8 @@ export function morningView(input: MorningInput): MorningView {
   const ordersLeft = closed.why === "orders" ? `Open Live: ${orders(input.account.workingOrders!)} still working at the broker after the close.` : closed.why === "orders_last_heard" ? `Open Live: ${ordersHeard(input.account.workingOrders!)}.` : null;
   const testFailed = about && input.oneContractTest === "failed" ? "The one-contract test failed: its cause must be found and fixed before the next session, and before the desk is switched on again." : null;
   const bare = night.kind === "not_known" && (input.account.withoutStop ?? 0) > 0 ? `Open Live: ${positions(input.account.withoutStop!)} without a stop at the broker when last read.` : null;
-  // Not known must not look like none missing.
-  const unseenStops = night.kind !== "not_known" && night.runningNow && input.account.withoutStop === null ? "Open Live: this page could not see whether every open position has a stop at the broker." : null;
+  // Not known must not look like none missing, and an old row's "none" is not known now.
+  const unseenStops = night.kind !== "not_known" && night.runningNow && (input.account.withoutStop === null || (input.account.withoutStop === 0 && input.account.fresh !== "yes")) ? "Open Live: this page could not see whether every open position has a stop at the broker." : null;
   const now = (input.now ?? []).map(nowWords);
   const extras = [...new Set([bare, unseenStops, ordersLeft, testFailed, autoTodo(input), ...now.map((n) => n.todo)])].filter((x): x is string => x !== null);
 
@@ -581,11 +591,11 @@ export function morningView(input: MorningInput): MorningView {
     const others = faults.slice(1);
     // While a session runs, what was true of the last one is told as that: "it did not arm" must not read as now.
     const running = night.kind !== "not_known" && night.runningNow;
-    const ofNow = others.filter((f) => !(running && f.ofNight)).map((f) => f.headline);
-    const ofNight = [...others.filter((f) => running && f.ofNight).map((f) => f.headline), ...[armed === "no" ? "It did not arm" : null, didNotFinish, stillWorking].filter((x): x is string => x !== null)];
+    const ofNow = others.filter((f) => !f.ofNight).map((f) => f.headline);
+    const ofNight = [...others.filter((f) => f.ofNight).map((f) => f.headline), ...[armed === "no" ? "It did not arm" : null, didNotFinish, stillWorking].filter((x): x is string => x !== null)];
     const line = (lead: string, words: string[]) => (words.length > 0 ? [`${lead}: ${words.map(lowerFirst).join("; ")}.`] : []);
     const rest = running ? [...line("Also", ofNow), ...line("In the last session", ofNight)] : line("Also", [...ofNow, ...ofNight]);
-    verdict = { kind: "red", word: "Problem", headline: faults[0]!.headline, sentence: rest.length > 0 ? rest.join(" ") : "This is a fault. What to do is under Needs you." };
+    verdict = { kind: "red", word: "Problem", headline: faults[0]!.ofNight ? `In the last session: ${lowerFirst(faults[0]!.headline)}` : faults[0]!.headline, sentence: rest.length > 0 ? rest.join(" ") : "This is a fault. What to do is under Needs you." };
     verdict.sentence += stray;
     needsYou = [...new Set(faults.map((f) => f.todo)), ...askBot];
   } else if (missing.length > 0) {
@@ -724,4 +734,4 @@ export function nightWords(night: Night): string {
 }
 
 /** The verdict's headline on the same page: "now" is of the moment it was read. */
-export const lateHeadline = (v: MorningView["verdict"]): string => v.headline;
+export const lateHeadline = (v: MorningView["verdict"]): string => v.headline.replace(/ now$/, " when last read");
