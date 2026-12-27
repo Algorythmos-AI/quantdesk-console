@@ -188,6 +188,61 @@ describe("what the order service really writes on ordinary nights", () => {
     const after = ev(id(1), "protected", "15:05:09", { client_order_id: `${id(1)}-p1` });
     expect(story(list([...bare, after])).bought[0]!.stop).toBe("placed_after_gap");
   });
+  describe("the stop order's last word", () => {
+    const p = (n: number) => ({ client_order_id: `${id(1)}-p${n}`, broker_order_id: `b-${n}` });
+    const mine = (event: string, at: string, over: Record<string, unknown> = {}) => ev(id(1), event, at, over);
+    // `protected` is written once a trade. A raise the broker refuses and the stop it takes after that write neither it nor `rerested`.
+    const refusedRaise = () => [...bought(1), mine("cancel_requested", "15:20:00", p(1)), mine("cancel_confirmed", "15:20:01", p(1)), mine("sent", "15:20:02", { client_order_id: p(2).client_order_id }), mine("rejected", "15:20:03", { client_order_id: p(2).client_order_id, reason_code: "BROKER_REJECTED_422" })];
+    const next = () => [mine("sent", "15:20:04", { client_order_id: p(3).client_order_id }), mine("broker_response", "15:20:05", { ...p(3), broker_status: "new" })];
+    const stop = (rows: ReturnType<typeof bought>) => story(list(rows)).bought[0]!.stop;
+    it.each<[string, () => ReturnType<typeof bought>]>([
+      ["took", () => []],
+      ["took and then filled", () => [mine("fill", "15:40:00", { ...p(3), qty_filled: 1, avg_price: 0.5 })]],
+      ["took and that was withdrawn for a sale", () => [mine("cancel_confirmed", "15:40:00", p(3))]],
+    ])("a refused raise, and then a stop the broker %s: placed again, not refused", (_, more) => {
+      expect(stop([...refusedRaise(), ...next(), ...more()])).toBe("placed_after_gap");
+    });
+    it("one found at the broker after its answer was lost is placed", () => {
+      const lost = [mine("sent", "15:20:04", { client_order_id: p(3).client_order_id }), mine("broker_response", "15:20:05", { client_order_id: p(3).client_order_id, reason_code: "TRANSPORT_UNKNOWN" })];
+      expect(stop([...refusedRaise(), ...lost])).toBe("gap");
+      expect(stop([...refusedRaise(), ...lost, mine("resolved", "15:21:00", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("placed_after_gap");
+    });
+    it("one the broker answered and then refused is refused, though it was found there", () => {
+      expect(stop([...refusedRaise(), ...next(), mine("rejected", "15:20:06", { ...p(3), reason_code: "BROKER_REJECTED" }), mine("resolved", "15:20:07", { ...p(3), reason_code: "FOUND_POLL" })])).toBe("gap");
+    });
+    it("one that never arrived is missing, until it turns up", () => {
+      const never = [...bought(1), mine("cancel_confirmed", "15:20:01", p(1)), mine("sent", "15:20:02", { client_order_id: p(2).client_order_id }), mine("resolved", "15:22:00", { client_order_id: p(2).client_order_id, reason_code: "ABSENT_AFTER_WINDOW" })];
+      expect(stop(never)).toBe("gap");
+      expect(stop([...never, mine("resolved", "15:23:00", { ...p(2), reason_code: "LATE_POLL" })])).toBe("placed_after_gap");
+    });
+    it("a stop of the broker's own making that sold, after it was found missing, did its work", () => {
+      expect(stop([...bought(1), mine("protect_missing", "15:20:00"), mine("fill", "15:30:00", { broker_order_id: "b-9", qty_filled: 1, avg_price: 0.5 })])).toBe("placed_after_gap");
+    });
+    it("a trade not closed was given its stop, and only Live says whether it still rests", () => {
+      const words = "Was placed at the broker. Live says whether it still rests.";
+      const ranOut = mine("rejected", "21:00:00", { ...p(1), reason_code: "BROKER_EXPIRED" });
+      for (const rows of [bought(1), [...bought(1), ranOut], [...bought(1), mine("cancel_confirmed", "15:20:01", p(1))]]) {
+        expect(draw(list(rows), trades([], { open: 1 }))).toContain(words);
+        expect(draw(list(rows), down as ApiResult<TradesView>)).toContain(words);
+      }
+      expect(draw(list([...refusedRaise(), ...next()]), trades([], { open: 1 }))).toContain("Was placed at the broker, after being refused or missing for a time. Live says whether it still rests.");
+      const closed = draw(list(bought(1)), trades([trade(id(1), 5)]));
+      expect(closed).toContain("Placed at the broker");
+      expect(closed).not.toContain("Live says");
+    });
+  });
+  it.each([
+    ["was withdrawn with nothing bought", "cancel_confirmed", { qty_filled: 0 }],
+    ["never arrived", "resolved", { reason_code: "ABSENT_AFTER_WINDOW" }],
+  ])("a buy of an earlier night that %s is no trade worked on", (_, event, over) => {
+    const s = story(list([held("sent", { client_order_id: `${id(7, MON)}-e0`, ts: "2026-12-22T20:59:00Z" }), held(event, { client_order_id: `${id(7, MON)}-e0`, ...over })]));
+    expect(s.held).toBe(0);
+    expect(summaryOf(s)).not.toContain("earlier night");
+  });
+  it("a held trade whose stop was moved, or whose sale was refused, was worked on", () => {
+    for (const over of [{ client_order_id: `${id(7, MON)}-p2` }, { client_order_id: `${id(7, MON)}-x0` }]) expect(story(list([held("sent", over)])).held).toBe(1);
+    expect(story(list([held("protect_missing")])).held).toBe(1);
+  });
   it("a stop that ran out at the close is no refusal", () => {
     expect(story(list([...bought(1), ev(id(1), "rejected", "21:00:00", { client_order_id: `${id(1)}-p1`, reason_code: "BROKER_EXPIRED" })])).bought[0]!.stop).toBe("placed");
   });
