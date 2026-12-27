@@ -286,8 +286,8 @@ describe("what the order service really writes on ordinary nights", () => {
   });
   it.each([
     ["STOP_NOT_RAISED", "The stop was already at or above the asked level, so it stands."],
-    ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once. The order service keeps the new level and tries again."],
-    ["NOT_OPEN", "The trade was already sold, or was being closed, so there was no stop left to move."],
+    ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once. The order service kept the new level to try later, and this record does not say how that ended."],
+    ["NOT_OPEN", "The trade was not open at that moment: still being bought, being closed or already sold. No stop was moved."],
   ])("%s refused nothing: it is no fault, no refusal, and is said in a plain sentence", (code, words) => {
     const rows = list([ev(id(1), "rejected", "15:00:00", { reason_code: code })]);
     const s = story(rows);
