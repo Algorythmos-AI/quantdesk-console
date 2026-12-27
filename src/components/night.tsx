@@ -289,7 +289,7 @@ export function LookCloser() {
 export function MoreLinks() {
   return (
     <ul data-testid="home-more" className="flex flex-wrap gap-x-6">
-      {[["/last-night", "What happened"], ["/trades", "Every closed trade"], ["/today", "Safety switches"]].map(([href, name]) => (
+      {[["/last-night", "What happened"], ["/trades", "Every closed trade"], ["/today", "Disarm and safety switches"]].map(([href, name]) => (
         <li key={href}>
           <Link href={href!} className="text-primary inline-flex min-h-11 items-center font-semibold underline">
             {name}

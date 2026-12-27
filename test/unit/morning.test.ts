@@ -475,12 +475,24 @@ describe("what must not be taken for something else", () => {
     expect(kind({ night: { ...SESSION, runningNow: true }, unaccounted: ["position"] })).toBe("not_known");
   });
 
-  it("while a session runs, what is open or without a stop is that session's, not a fault of the last night", () => {
+  it("while a session runs, what is open is that session's, not a fault of the last night", () => {
     for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
-      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 1, withoutStop: 1 }, unaccounted: ["order"] }));
+      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 1 }, unaccounted: ["order"] }));
       expect(v.verdict.kind).toBe("not_known");
       expect(row(v, "closed").chip.word).toBe("Not known");
     }
+  });
+
+  it("while a session runs, a held position without a stop at the broker is red and leads to Live: this is the front page", () => {
+    for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
+      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 2, withoutStop: 2 } }));
+      expect(v.verdict).toMatchObject({ kind: "red", word: "Problem", headline: "2 positions without a stop at the broker" });
+      expect(v.needsYou[0]).toMatch(/^Open Live now.*for a moment/);
+      // How the night before ended stays not known.
+      expect(row(v, "closed").chip.word).toBe("Not known");
+    }
+    const old = morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1, fresh: "no" } }));
+    expect(old.verdict.headline).toBe("1 position without a stop at the broker when last heard");
   });
 
   it("books that match say nothing of what is still held: a position open after the close is a problem", () => {
