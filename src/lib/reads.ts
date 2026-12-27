@@ -258,6 +258,22 @@ export const readOrdersAll = (engine: string, opts: { since?: string; signal?: A
   pageOrders((beforeId) => (opts.signal?.aborted ? Promise.resolve({ ok: false as const, reason: "unavailable" as const, status: null, code: null }) : readOrders(engine, ORDER_PAGE, beforeId, opts.signal)), { pageSize: ORDER_PAGE, maxPages: ORDER_MAX_PAGES, since: opts.since, dayOf: (e) => intentDay(e.intent_id) });
 
 /**
+ * An engine's order events back to the start of the New York day `day`, for the night of that day. The place to stop is
+ * judged by when an event was written, not by its intent's day: a trade held since an earlier night still writes on this
+ * one, and a page that ends on such a row has not reached back before `day`.
+ */
+export const readOrdersBackTo = (engine: string, day: string) =>
+  pageOrders((beforeId) => readOrders(engine, ORDER_PAGE, beforeId), {
+    pageSize: ORDER_PAGE,
+    maxPages: ORDER_MAX_PAGES,
+    since: day,
+    dayOf: (e) => {
+      const t = Date.parse(e.ts);
+      return Number.isFinite(t) ? nyDate(t) : null;
+    },
+  });
+
+/**
  * Every check entry a body sent, none dropped (rule 7). A status that is not a word core defines reads "unknown"; an
  * entry with no name (or not an object) is kept as "unnamed check N" with status "unknown", so it counts as not OK.
  */

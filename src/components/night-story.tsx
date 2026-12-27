@@ -1,0 +1,123 @@
+import { ScrollText } from "lucide-react";
+import { LocalTime } from "@/components/client/local-time";
+import { NyTime } from "@/components/ny-time";
+import { ReadFailed } from "@/components/panels";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
+import { usd } from "@/lib/format";
+import { summaryOf, type Bought, type EngineStory, type NightStory, type Refused } from "@/lib/night-story";
+import { nyStamp } from "@/lib/ny";
+import { label } from "@/lib/safety";
+
+// The night's story, for Last night: what each trader bought and why, what bought nothing, what was refused, and that
+// what it passed on is not visible here. It only reads and has no control on it.
+
+function At({ iso }: { iso: string }) {
+  return (
+    <>
+      <NyTime iso={iso} />
+      <LocalTime iso={iso} />
+    </>
+  );
+}
+
+/** "1 contract of SPY", "3 shares of AAA", or the count alone while the trade is not booked. */
+function what(b: Bought): string {
+  const n = b.qty === null ? "An amount not known" : String(b.qty);
+  if (b.symbol === null) return n;
+  const unit = b.assetClass === "option" ? "option contract" : b.assetClass === "stock" ? "share" : null;
+  return unit === null ? `${n} of ${b.symbol}` : `${n} ${unit}${b.qty === 1 ? "" : "s"} of ${b.symbol}`;
+}
+
+function result(b: Bought): string {
+  if (b.state === "open") return "Not closed yet by the records";
+  if (b.usd === null) return "Result not known";
+  const cents = Math.round(b.usd * 100);
+  return `${cents > 0 ? "Made" : cents < 0 ? "Lost" : "Flat"} ${usd(Math.abs(cents) / 100)}`;
+}
+
+const STOP: Record<Bought["stop"], string> = {
+  placed: "Placed at the broker",
+  was_missing: "A check found it missing at one point in the trade",
+  not_on_file: "No word of it on file",
+};
+
+function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] gap-x-3">
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function BoughtRow({ b }: { b: Bought }) {
+  return (
+    <li data-testid="story-bought" className="py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <strong className="font-semibold">Bought {what(b)}{b.price === null ? "" : ` at ${usd(b.price)}`}</strong>
+        <span className="font-semibold tabular-nums">{result(b)}</span>
+      </div>
+      <dl className="mt-1 space-y-1 text-sm">
+        <Fact name="When">{b.at === null ? "Not on file" : <At iso={b.at} />}</Fact>
+        <Fact name="Why: its setup">{b.setup ?? "Not known until the trade is closed and booked"}</Fact>
+        <Fact name="Stop order">{STOP[b.stop]}</Fact>
+        {b.closedAt === null ? null : <Fact name="How it ended">{b.ending}, <At iso={b.closedAt} /></Fact>}
+      </dl>
+    </li>
+  );
+}
+
+function RefusedRow({ r }: { r: Refused }) {
+  return (
+    <li data-testid="story-refused" className="py-3">
+      <Badge tone={r.fault ? "bad" : "info"}>{r.fault ? "Fault in the desk" : "A limit did its job"}</Badge>
+      <p className="mt-1">{r.words}</p>
+      <p className="text-muted-foreground text-sm">
+        {r.n === 1 ? "Once" : `${r.n} times, first`}, <At iso={r.first} />
+        {r.n === 1 ? "" : <>, last <At iso={r.last} /></>}.{r.buys === r.n ? (r.n === 1 ? " It was a buy." : " All were buys.") : ""}
+      </p>
+    </li>
+  );
+}
+
+function Trader({ s }: { s: EngineStory }) {
+  const id = `story-${s.engine}`;
+  return (
+    <section aria-labelledby={`${id}-h`} data-testid={id} className="border-border border-t pt-3">
+      <h3 id={`${id}-h`} className="font-semibold">{label(s.engine)}</h3>
+      <p data-testid="story-summary">{summaryOf(s)}</p>
+      <div className="mt-2 space-y-2 empty:hidden">
+        {s.failed ? <ReadFailed what="Orders" r={s.failed} /> : null}
+        {s.orders === "part" ? <p className="text-sm">This list may not be whole: some order messages could not be read, or there are more than this page reads.</p> : null}
+        {s.trades === "unread" ? <p className="text-sm">The closed trades could not be read, so results are not known.</p> : null}
+      </div>
+      {s.bought.length > 0 ? <ul className="divide-border divide-y">{s.bought.map((b) => <BoughtRow key={b.id} b={b} />)}</ul> : null}
+      {s.unfilled > 0 ? <p className="mt-2 text-sm">A buy order never pays more than its price cap. One that is not filled in time is withdrawn, and nothing is spent.</p> : null}
+      {s.refused.length > 0 ? (
+        <>
+          <h4 className="mt-3 text-sm font-semibold">Refused, and why</h4>
+          <ul className="divide-border divide-y">{s.refused.map((r) => <RefusedRow key={r.key} r={r} />)}</ul>
+          <p className="text-muted-foreground text-sm">Every request passes the order service&apos;s checks first. The record does not always say whether a refused request was to buy or to sell. The trader sends a refused sale again until it goes through.</p>
+        </>
+      ) : null}
+      {s.earlier > 0 ? <p data-testid="story-earlier" className="mt-2 text-sm">{s.earlier === 1 ? "1 trade" : `${s.earlier} trades`} bought on an earlier night closed on this day. The day&apos;s dollars count {s.earlier === 1 ? "it" : "them"}; this list does not.</p> : null}
+    </section>
+  );
+}
+
+export function NightStoryCard({ story }: { story: NightStory }) {
+  return (
+    <Card aria-labelledby="story-h" data-testid="night-story" className="space-y-4">
+      <CardTitle id="story-h" icon={ScrollText}>What it did, and why{story.day === null ? "" : `: ${nyStamp(story.day)}`}</CardTitle>
+      {story.day === null ? <p>Which night this is could not be read, so what was done in it is not known.</p> : null}
+      {story.engines.map((s) => <Trader key={s.engine} s={s} />)}
+      <section aria-labelledby="story-passed-h" data-testid="story-passed" className="border-border border-t pt-3">
+        <h3 id="story-passed-h" className="font-semibold">What it looked at and passed on</h3>
+        <p><Badge tone="info" unknown>Not visible here yet</Badge></p>
+        <p className="text-muted-foreground mt-1 text-sm">A trader&apos;s own checks, and why it passed on a trade, are not sent to this page. A refusal above is a different thing: the trader wanted that one.</p>
+      </section>
+      <p className="text-muted-foreground text-xs">Listed by the night a trade was bought, before fees, from the order records received. A setup is the pattern the trader bought on, by its own name for it.</p>
+    </Card>
+  );
+}
