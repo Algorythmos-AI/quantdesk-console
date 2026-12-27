@@ -79,7 +79,7 @@ describe("a buy that is not among the closed trades", () => {
     expect(story(list([...bought(1), sale])).bought[0]!.state).toBe("not_known");
   });
   it("says so when a check found its stop order missing", () => {
-    expect(story(list([...bought(1), ev(id(1), "protect_missing", "15:06:00")])).bought[0]!.stop).toBe("was_missing");
+    expect(story(list([...bought(1), ev(id(1), "protect_missing", "15:06:00")])).bought[0]!.stop).toBe("gap");
   });
 });
 
@@ -102,7 +102,7 @@ describe("orders that bought nothing", () => {
     ]);
   });
   it("does not call a buy that filled on its second order refused", () => {
-    const s = story(list([ev(id(1), "rejected", "15:04:00", { client_order_id: `${id(1)}-e1`, reason_code: "SIZE_ZERO" }), ...bought(1)]));
+    const s = story(list([ev(id(1), "rejected", "15:04:00", { client_order_id: `${id(1)}-e0`, reason_code: "SIZE_ZERO" }), ...bought(1)]));
     expect(s.refused).toEqual([]);
     expect(s.bought).toHaveLength(1);
   });
@@ -135,7 +135,7 @@ describe("the words", () => {
     expect(summaryOf(s)).toBe("Bought once. 1 request was refused.");
   });
   it("mention a message with nothing after it when nothing else happened", () => {
-    expect(summaryOf(story(list([ev(id(1), "intent_received", "15:00:00")])))).toBe("1 message from the trader is on file, and nothing of what became of it.");
+    expect(summaryOf(story(list([ev(id(1), "intent_received", "15:00:00")])))).toBe("No buy order is on file. 1 request is, and this page cannot say what became of it.");
   });
   it("always say that what it passed on is not visible here, and never ask for a trade by hand", () => {
     for (const text of [draw(list([])), draw(list(bought(1)), trades([], { open: 1 }))]) {
@@ -153,5 +153,58 @@ describe("the words", () => {
     const text = renderToStaticMarkup(h(NightStoryCard, { story: { day: null, engines: [] } }));
     expect(text).toContain("Which night this is could not be read");
     expect(text).not.toContain("No order");
+  });
+});
+
+describe("what the order service really writes on ordinary nights", () => {
+  const MON = "20261222";
+  const held = (event: string, over: Record<string, unknown> = {}) => ev(id(7, MON), event, "15:30:00", over);
+
+  it("a trade held from an earlier night and sold: the sale's own request is no mystery, and the night is not empty", () => {
+    const s = story(list([ev(id(1), "intent_received", "15:29:00"), held("sent", { client_order_id: `${id(7, MON)}-x0` }), held("fill", { client_order_id: `${id(7, MON)}-x0`, qty_filled: 1, avg_price: 1 })]), trades([trade(id(7, MON), 5)]));
+    expect(s).toMatchObject({ held: 1, earlier: 1, bought: [] });
+    expect(summaryOf(s)).toBe("No buy order is on file. It worked on 1 trade bought on an earlier night.");
+  });
+  it("a held trade's stop that sold, with no request at all, is not a night without orders", () => {
+    const text = summaryOf(story(list([held("fill", { broker_order_id: "b-s", qty_filled: 1, avg_price: 1 })])));
+    expect(text).toContain("It worked on 1 trade");
+    expect(text).not.toContain("may not have run");
+  });
+  it("an order the broker never had is an order that did not get through, not one with no end", () => {
+    const e0 = { client_order_id: `${id(1)}-e0` };
+    const s = story(list([ev(id(1), "intent_received", "15:00:00"), ev(id(1), "sent", "15:00:01", e0), ev(id(1), "broker_response", "15:00:02", { ...e0, reason_code: "TRANSPORT_UNKNOWN" }), ev(id(1), "pending_unresolved", "15:00:03", e0), ev(id(1), "resolved", "15:01:00", { ...e0, reason_code: "ABSENT_AFTER_WINDOW" })]));
+    expect(s).toMatchObject({ absent: 1, unsettled: 0, unfilled: 0 });
+    expect(summaryOf(s)).toBe("1 buy order did not get through: the broker has no such order.");
+  });
+  it("one found late at the broker is not counted as absent", () => {
+    const e0 = { client_order_id: `${id(1)}-e0` };
+    expect(story(list([ev(id(1), "sent", "15:00:01", e0), ev(id(1), "resolved", "15:01:00", { ...e0, reason_code: "ABSENT_AFTER_WINDOW" }), ev(id(1), "resolved", "15:02:00", { ...e0, reason_code: "LATE_POLL" })]))).toMatchObject({ absent: 0, unsettled: 1 });
+  });
+  it("a stop order the broker refused is said in words, and so is one placed after it", () => {
+    const no = ev(id(1), "rejected", "15:05:05", { client_order_id: `${id(1)}-p0`, reason_code: "BROKER_REFUSED" });
+    const bare = [...bought(1).slice(0, 3), no];
+    expect(story(list(bare)).bought[0]!.stop).toBe("gap");
+    expect(draw(list(bare))).toContain("Refused or missing when last on file");
+    const after = ev(id(1), "protected", "15:05:09", { client_order_id: `${id(1)}-p1` });
+    expect(story(list([...bare, after])).bought[0]!.stop).toBe("placed_after_gap");
+  });
+  it("a stop that ran out at the close is no refusal", () => {
+    expect(story(list([...bought(1), ev(id(1), "rejected", "21:00:00", { client_order_id: `${id(1)}-p1`, reason_code: "BROKER_EXPIRED" })])).bought[0]!.stop).toBe("placed");
+  });
+  it("a sale the broker refused is told with its trade", () => {
+    expect(draw(list([...bought(1), ev(id(1), "rejected", "16:00:00", { client_order_id: `${id(1)}-x0`, reason_code: "BROKER_REFUSED" })]))).toContain("1 sale order was refused");
+  });
+  it("an order withdrawn after buying a part of it is a buy", () => {
+    const e0 = { client_order_id: `${id(1)}-e0` };
+    const s = story(list([ev(id(1), "sent", "15:00:00", e0), ev(id(1), "cancel_confirmed", "15:10:00", { ...e0, qty_filled: 1 })]));
+    expect(s.unfilled).toBe(0);
+    expect(s.bought[0]).toMatchObject({ qty: 1, price: null });
+  });
+  it("a stop already as high as asked is not called a fault", () => {
+    expect(story(list([ev(id(1), "rejected", "15:00:00", { reason_code: "STOP_NOT_RAISED" })])).refused[0]!.fault).toBe(false);
+  });
+  it("a count from a list that may not be whole is a least count, and no promise is made of a refused sale", () => {
+    expect(summaryOf(story(list(bought(1), { older: true })))).toBe("Bought at least once.");
+    expect(draw(list([ev(id(1), "rejected", "15:00:00", { reason_code: "SPREAD_TOO_WIDE" })]))).not.toContain("until it goes through");
   });
 });
