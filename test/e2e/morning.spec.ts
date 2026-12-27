@@ -184,9 +184,9 @@ test("every closed trade priced: the dollars are a word and a figure, for the se
 
 test("Last night carries what the verdict points to, and says itself that the calendar failed", async ({ page, scenario }) => {
   await page.goto("/");
-  const needs = await page.getByTestId("morning-needs").innerText();
+  const needs = await seen(page, "morning-needs").innerText();
   await page.goto("/last-night");
-  await expect(page.getByTestId("morning-needs")).toHaveText(needs.replace(/\s+/g, " ").trim(), { useInnerText: true });
+  await expect(seen(page, "morning-needs")).toHaveText(needs.replace(/\s+/g, " ").trim(), { useInnerText: true });
   await scenario("down");
   await page.goto("/last-night");
   await expect(page.getByTestId("read-failed").filter({ hasText: "Session calendar: unknown." })).toHaveCount(1);
