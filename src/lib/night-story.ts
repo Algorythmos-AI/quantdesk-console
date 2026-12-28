@@ -175,7 +175,10 @@ function stopsEnded(events: readonly OrderEvent[]): boolean {
     if (cid === null) return stops.at(-1)!.client_order_id !== null;
     const mine = stops.filter((e) => e.client_order_id === cid);
     const answer = mine.filter((e) => e.event === "resolved").at(-1);
-    return mine.some((e) => e.event === "cancel_confirmed" || e.event === "rejected" || e.event === "protect_missing") || (answer !== undefined && neverArrived(answer));
+    // One that was missing and rests after all has not ended.
+    const missing = mine.findLastIndex((e) => e.event === "protect_missing");
+    const back = mine.findLastIndex((e) => e.event === "rerested");
+    return mine.some((e) => e.event === "cancel_confirmed" || e.event === "rejected") || missing > back || (answer !== undefined && neverArrived(answer));
   });
 }
 
@@ -187,12 +190,15 @@ function heldStopOf(all: readonly OrderEvent[], day: string, booked: BookedTrade
   // Missing and placed again on an earlier day only: that is the earlier night's story.
   const ofDay = events.some((e) => dayOf(e.ts) === day && (e.event === "protect_missing" || e.event === "rerested" || (legOf(e.client_order_id) === "protect" && (turnedDown(e) || neverArrived(e)))));
   const gap = word === "gap" || (word === "placed_after_gap" && ofDay);
-  // A stop is withdrawn before every sale: once all is sold, only a gap is told. A stop's row after the last sale says
-  // that a part is still held.
+  // A stop is withdrawn before every sale: once all is sold, only a gap is told. A stop that
+  // comes after the last sale, or had not ended by then, says that a part is still held.
   const isSale = (e: OrderEvent) => isFill(e) && legOf(e.client_order_id) !== "entry";
   const lastSale = events.findLastIndex(isSale);
   const stopAfter = lastSale >= 0 && events.slice(lastSale + 1).some((e) => e.event === "sent" || e.event === "protected" || e.event === "rerested" || e.event === "protect_missing");
-  const sold = booked !== undefined ? dayOf(booked.closedAt) <= day : lastSale >= 0 && !stopAfter;
+  const cid = lastSale >= 0 ? events[lastSale]!.client_order_id : null;
+  // The stop that sold is the sale itself, and none that rests beside it.
+  const beside = events.slice(0, Math.max(lastSale, 0)).filter((e) => e.client_order_id !== null && e.client_order_id !== cid && (legOf(e.client_order_id) === "protect" || e.event === "rerested"));
+  const sold = booked !== undefined ? dayOf(booked.closedAt) <= day : lastSale >= 0 && !stopAfter && (beside.length === 0 || stopsEnded(beside));
   if (sold) return gap ? "gap_then_sold" : null;
   if (word === "gap" || word === "no_answer") return word;
   if (stopsEnded(events)) return "ended";
@@ -315,7 +321,7 @@ function heldWords(s: EngineStory): string | null {
   if (s.held === 0) return null;
   const told = (Object.keys(HELD_STOP) as HeldStop[]).filter((k) => s.heldStops[k] > 0);
   const stops = told.length === 0 ? null : s.held === 1 ? `Its ${told[0] === "ended" ? "last " : ""}stop was ${HELD_STOP[told[0]!]}.` : `Of their stops: ${told.map((k) => `${s.heldStops[k]} ${s.heldStops[k] === 1 ? "was" : "were"} ${HELD_STOP[k]}`).join("; ")}.`;
-  const since = s.heldClosedSince === 0 ? null : s.held === 1 ? "That trade has been closed since." : `${many(s.heldClosedSince, "trade")} of them ${s.heldClosedSince === 1 ? "has" : "have"} been closed since.`;
+  const since = s.heldClosedSince === 0 ? null : s.held === 1 ? "That trade has been closed since." : `${s.heldClosedSince} of them ${s.heldClosedSince === 1 ? "has" : "have"} been closed since.`;
   const look = s.heldLook ? "Live says whether there is a stop now." : null;
   return [`It worked on ${many(s.held, "trade")} bought on an earlier night.`, stops, since, look].filter((x) => x !== null).join(" ");
 }

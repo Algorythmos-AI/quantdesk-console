@@ -301,6 +301,8 @@ describe("what the order service really writes on ordinary nights", () => {
       ["was the broker's own first, and then ours was withdrawn", () => [held("protected", { client_order_id: null }), held("sent", p(1)), held("protected", p(1)), held("cancel_confirmed", p(1))], ENDED],
       ["went missing after a part of it was sold", () => [held("protected", p(0)), held("cancel_confirmed", p(0)), sale(), held("sent", p(1)), held("rerested", p(1)), held("protect_missing", p(1))], GAP],
       ["was withdrawn after a part of it was sold", () => [held("protected", p(0)), held("cancel_confirmed", p(0)), sale(), held("sent", p(1)), held("rerested", p(1)), held("cancel_confirmed", p(1))], ENDED],
+      ["was withdrawn after a part sale, and was placed before that sale", () => [held("protected", p(0)), held("cancel_confirmed", p(0)), held("sent", p(1)), held("rerested", p(1)), sale(), held("cancel_confirmed", p(1))], ENDED],
+      ["was missing, and the same one was found to rest after all", () => [held("protected", p(0)), held("protect_missing", p(0)), held("sent", p(1)), held("rejected", { ...p(1), reason_code: "BROKER_REJECTED_403" }), held("rerested", p(0))], "Its stop was refused or missing for a time, and one was placed after that."],
       ["was missing the night before and on none since", () => [on("2026-12-22", "protect_missing"), held("sent", { client_order_id: `${id(7, MON)}-x0` })], GAP],
     ])("that %s is told, with where to look", (_, rows, words) => {
       expect(told(rows())).toBe(`No buy order is on file. ${HELD} ${words} ${LOOK}`);
