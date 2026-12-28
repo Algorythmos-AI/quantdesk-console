@@ -119,7 +119,7 @@ describe("a radar edition from the api", () => {
   it("reads every edition the browser tests serve as good, so none of them passes by being refused", () => {
     const day = "2027-01-13";
     const now = Date.parse("2027-01-13T16:00:00Z");
-    for (const mode of ["default", "sparse", "hostile", "empty", "many"] as const) {
+    for (const mode of ["default", "sparse", "hostile", "empty", "many", "wide"] as const) {
       setRadar({ mode });
       expect(parseRadar(radarEdition(day, day, now).body, day), mode).not.toBeNull();
     }

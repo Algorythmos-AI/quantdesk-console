@@ -123,7 +123,7 @@ export function radarStatus({ day, today, nowMs, read, session }: { day: string;
   const unsaid = session === "not_known" ? " The calendar here does not say whether New York trades on this day." : "";
   const check = nyInstant(day, ...CHECK_AT);
   if (made < check - CHECK_MAX_AGE_H * 3_600_000) return say("too_early", "warn", "Too old", `It was made more than 6 hours before 08:55 New York. The options clone's check at that time fails an edition this old and warns the owner.${unsaid}`);
-  if (made <= first) return say("on_time", unsaid ? "info" : "good", "Made on time", `It was made before the options clone first looks for it, at 06:45 New York.${unsaid}`);
+  if (made <= first) return say("on_time", unsaid ? "info" : "good", unsaid ? "Made by 06:45" : "Made on time", `It was made before the options clone first looks for it, at 06:45 New York.${unsaid}`);
   if (made <= last) return say("late", "warn", "Made late", `It was made after 06:45 New York, when the options clone first looks, and before 07:45, when it stops looking. ${EARLIER}${unsaid}`);
   return say("too_late", "bad", "Made too late", `It was made after 07:45 New York, when the options clone stops looking for it. ${EARLIER}${unsaid}`);
 }

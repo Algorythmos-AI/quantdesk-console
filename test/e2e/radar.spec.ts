@@ -170,6 +170,21 @@ test("a long list of names stays inside the page", async ({ page }) => {
   await noSideways(page);
 });
 
+test("on the narrowest phone the longest figures are never cut off: the names pan, and the keyboard reaches them", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await hold({ mode: "wide" });
+  await page.goto("/radar");
+  const box = page.getByRole("region", { name: "The radar's names" });
+  await expect(box).toContainText("999999.99");
+  await expect(box).toContainText(/9,?999\.99%/);
+  await noSideways(page);
+  // Every figure's own text lies inside the box's scrolled width, so it can be panned to.
+  expect(await box.evaluate((b) => [...b.querySelectorAll("td")].every((c) => c.scrollWidth <= c.clientWidth + 1 && c.getBoundingClientRect().right <= b.getBoundingClientRect().left - b.scrollLeft + b.scrollWidth + 1))).toBe(true);
+  await box.focus();
+  await expect(box).toBeFocused();
+  expect(await scan(page)).toEqual([]);
+});
+
 test("an older day is opened by its date, marked as older, and drawn from that day's edition alone", async ({ page }) => {
   await page.goto("/radar");
   const form = page.getByTestId("radar-days").locator("form");

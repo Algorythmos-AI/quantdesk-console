@@ -56,7 +56,7 @@ describe("today's edition", () => {
   it("draws only an edition in time in green, and each state in its own word", () => {
     const rows: [RadarRead, number, Partial<Parameters<typeof radarStatus>[0]>, string, string, string][] = [
       [got(5, 36), at(9, 0), {}, "on_time", "good", "Made on time"],
-      [got(5, 36), at(9, 0), { session: "not_known" }, "on_time", "info", "Made on time"],
+      [got(5, 36), at(9, 0), { session: "not_known" }, "on_time", "info", "Made by 06:45"],
       [got(7, 0), at(9, 0), {}, "late", "warn", "Made late"],
       [got(8, 0), at(9, 0), {}, "too_late", "bad", "Made too late"],
       [got(1, 0), at(9, 0), {}, "too_early", "warn", "Too old"],

@@ -7,7 +7,7 @@ const NAMES = ["Alder Robotics", "Birch Freight", "Cedar Bank", "Dune Energy", "
 
 export interface RadarSetup {
   /** default: an edition for today and for every weekday before it. */
-  mode?: "default" | "none_today" | "bare_404" | "wrong_date" | "wrong_kind" | "off_contract" | "sparse" | "hostile" | "empty" | "many" | "fails";
+  mode?: "default" | "none_today" | "bare_404" | "wrong_date" | "wrong_kind" | "off_contract" | "sparse" | "hostile" | "empty" | "many" | "wide" | "fails";
   /** When today's edition says it was made; the usual 05:36 New York when it is past, else a minute ago. */
   as_of?: string | null;
   /** What the calendar says of today, whatever weekday the test runs on. */
@@ -47,6 +47,9 @@ export function radarEdition(day: string, today: string, nowMs: number): { statu
       return { status: 200, body: radarAnswer(day, { ...doc, gauges: [], tickers: [], lists: [], avoid: [], calendar: [], scorecard: [] }) };
     case "many":
       return { status: 200, body: radarAnswer(day, { ...doc, tickers: Array.from({ length: 26 }, (_, i) => ({ symbol: `${"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i]}QZ`, company: NAMES[i % NAMES.length], price: 20 + i * 7.35, change_pct: ((i % 7) - 3) * 0.55, support: 19 + i * 7, resistance: 21 + i * 7.6, stance: i % 3 ? "Watch" : "Ready", why: "An invented reason, in one sentence." })) }) };
+    case "wide":
+      // The longest figures the page draws, in rows with nothing in them that takes the keyboard.
+      return { status: 200, body: radarAnswer(day, { ...doc, tickers: [{ symbol: "WIDE", price: 999999.99, change_pct: -9999.99, support: 999999.99, resistance: 999999.99 }, { symbol: "NEXT", price: 1234.56, change_pct: -12.34 }] }) };
     case "hostile": {
       // Everything a document could try, inside what its contract lets through.
       const script = `<img src=x onerror="window.__owned=1"><script>window.__owned=1</script>`;
