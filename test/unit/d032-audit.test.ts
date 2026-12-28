@@ -37,6 +37,42 @@ describe("a refusal's Fault mark: only the explained limit codes are not faults"
     expect(refused(["SIZE_ZERO", "MAX_POSITIONS"]).fault).toBe(false);
     expect(refused([]).fault).toBe(true);
   });
+
+  describe("the one buy of an automatic night (research QD-DEC-0007)", () => {
+    const CAP = "AUTO_FIRST_NIGHT_ONE_ENTRY";
+    const other = intentId("options_clone", NOW - 7_200_000, 3);
+    const row = (intent: string, n: number, minutesAgo: number, over: Record<string, unknown>) => orderEvent("options_clone", NOW - minutesAgo * 60_000, 1, n, { intent_id: intent, seq: 2, ...over }) as unknown as OrderEvent;
+    const refusal = (codes: string[]) => row(id, 7, 60, { event: "rejected", client_order_id: null, reason_code: codes[0], reason_codes: codes });
+    const buy = (minutesAgo: number, intent = other, event = "sent") => row(intent, 3, minutesAgo, { event, client_order_id: `${intent}-e1` });
+    const last = (rows: OrderEvent[]) => funnel(rows, DAY).refusals.at(-1)!;
+
+    it("says it in a plain sentence, and claims no purchase the code does not prove", () => {
+      const w = last([refusal([CAP])]).words;
+      expect(w).toBe("Your limit is one buy a night, and the order service counted that night's as used. No earlier buy by this trader is on file here. Another trader may have bought first, or the order service could not read its own records.");
+      expect(last([buy(90), refusal([CAP])]).words).toBe("Your limit is one buy a night, and the order service counted that night's as used.");
+    });
+    it("after an earlier buy order of that day it is refused by the owner's limit, not a fault", () => {
+      expect(last([buy(90), refusal([CAP])])).toMatchObject({ fault: false, nightLimit: true });
+      expect(last([buy(90), refusal(["NOT_ARMED", CAP])])).toMatchObject({ fault: false, nightLimit: true });
+    });
+    it("with no earlier buy order on file it stays a fault: the service sends the same code when it cannot read its files", () => {
+      for (const rows of [[], [buy(30)], [buy(90, id)], [buy(90, other, "rejected")], [row(other, 3, 90, { event: "sent", client_order_id: `${other}-p1` })]]) expect(last([...rows, refusal([CAP])])).toMatchObject({ fault: true, nightLimit: false });
+    });
+    it("holds for rows in any order, and beside the codes the service adds to it", () => {
+      expect(last([refusal([CAP]), buy(90)])).toMatchObject({ fault: false, nightLimit: true });
+      expect(last([buy(90), refusal([CAP, "SIZE_ZERO"])])).toMatchObject({ fault: false, nightLimit: true, codes: [CAP, "SIZE_ZERO"] });
+      for (const code of ["KILL_1", "RESULT_UNKNOWN"]) expect(last([buy(90), refusal([CAP, code])])).toMatchObject({ fault: true, nightLimit: false });
+    });
+    it("a buy of the day before is no buy of this night", () => {
+      const before = intentId("options_clone", NOW - 86_400_000, 3);
+      expect(last([buy(1440, before), refusal([CAP])])).toMatchObject({ fault: true, nightLimit: false });
+    });
+    it("beside a fault it is a fault, and no other refusal is given the owner's limit", () => {
+      expect(last([buy(90), refusal([CAP, "ENV_MISMATCH"])])).toMatchObject({ fault: true, nightLimit: false });
+      expect(last([buy(90), refusal(["MAX_POSITIONS"])])).toMatchObject({ fault: false, nightLimit: false });
+      expect(LIMIT_CODES.has(CAP)).toBe(false);
+    });
+  });
 });
 
 describe("arming is offered only on a current PAPER or LIVE, by the badge's own function", () => {

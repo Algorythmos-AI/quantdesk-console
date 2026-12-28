@@ -241,6 +241,7 @@ export function LiveDecisions({ seed, decisions }: { seed: Seed; decisions: ApiR
                     <time className="text-muted-foreground font-mono text-xs tabular-nums">{x.time}</time>
                     <Badge tone="bad">Refused{x.leg ? `, ${x.leg}` : ""}</Badge>
                     {x.fault ? <span data-testid="refusal-fault"><Badge tone="warn">Fault</Badge></span> : null}
+                    {x.nightLimit ? <span data-testid="refusal-night-limit"><Badge tone="info">Refused by your limit</Badge></span> : null}
                     {x.codes.map((c) => (
                       <code key={c} className="text-xs" data-testid="refusal-code">{c}</code>
                     ))}

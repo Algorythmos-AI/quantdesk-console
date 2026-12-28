@@ -61,6 +61,7 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   OUTSIDE_ENTRY_WINDOW: "Outside the entry window.",
   EXPIRY_NO_OPENINGS: `Expiry day: no new openings after ${beforeClose("16:00", L.optionNoOpenBeforeCloseMin)} (earlier on a half day).`,
   ORDER_RATE: "Too many orders in the last minute.",
+  AUTO_FIRST_NIGHT_ONE_ENTRY: "Your limit is one buy a night, and the order service counted that night's as used.",
   MAX_POSITIONS: "The most positions at once were already open.",
   CONCENTRATION: "Too much of the gross limit in one name.",
   STOP_NOT_RAISED: "The stop was already at or above the asked level, so it stands.",
@@ -87,6 +88,17 @@ export function isFault(code: string | null): boolean {
   return code === null || !LIMIT_CODES.has(code);
 }
 
+/**
+ * The one buy of an automatic night. Research explains it only after an earlier entry of that night (QD-DEC-0007),
+ * since the order service sends the same code when it cannot read its own trade files. So it is not in `LIMIT_CODES`.
+ */
+const NIGHT_LIMIT = "AUTO_FIRST_NIGHT_ONE_ENTRY";
+/** Why that code is a fault here. The limit is one for all traders, and this list is of one. */
+const NO_BUY_SEEN = "No earlier buy by this trader is on file here. Another trader may have bought first, or the order service could not read its own records.";
+
+/** Whether a buy order of another request went out before `e`: without one on file, the night's limit is not shown to be reached. */
+const buyBefore = (rows: readonly OrderFacts[], e: OrderFacts) => rows.some((x) => x.event === "sent" && legOf(x.client_order_id) === "entry" && x.intent_id !== e.intent_id && Date.parse(x.ts) < Date.parse(e.ts));
+
 export function refusalWords(code: string | null): string {
   if (!code) return "No reason code was given.";
   if (REFUSAL_WORDS[code]) return REFUSAL_WORDS[code]!;
@@ -105,6 +117,8 @@ export interface Refusal {
   words: string;
   /** Any of its codes is not an explained limit (or it has none): a fault in the desk, shown with the fault icon and word. */
   fault: boolean;
+  /** No fault, and the night's one buy is among its codes: the owner's limit. Which night it was is not known here, so it is no all-clear. */
+  nightLimit: boolean;
 }
 
 /** The codes of a refusal: `reason_codes` when execution sent them, else `reason_code` alone; empty when neither. */
@@ -142,14 +156,17 @@ export function funnel(events: readonly OrderFacts[], day: string): Funnel {
       .sort((a, b) => a.seq - b.seq)
       .map((e) => {
         const codes = codesOf(e);
+        const limitReached = codes.includes(NIGHT_LIMIT) && buyBefore(ev, e);
+        const fault = codes.length === 0 || codes.some((c) => isFault(c) && !(c === NIGHT_LIMIT && limitReached));
         return {
           id: `${e.intent_id}-${e.seq}`,
           time: nyTime(e.ts),
           leg: legOf(e.client_order_id),
           code: codes[0] ?? null,
           codes,
-          words: codes.length === 0 ? refusalWords(null) : codes.map(refusalWords).join(" "),
-          fault: codes.length === 0 || codes.some(isFault),
+          words: codes.length === 0 ? refusalWords(null) : [...codes.map(refusalWords), ...(codes.includes(NIGHT_LIMIT) && !limitReached ? [NO_BUY_SEEN] : [])].join(" "),
+          fault,
+          nightLimit: limitReached && !fault,
         };
       }),
   };
