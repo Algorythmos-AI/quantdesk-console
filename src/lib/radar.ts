@@ -141,7 +141,7 @@ const RIGHT_TO_LEFT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u{10800}-\u{10FF
 export function plain(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v
-    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+    .replace(/\r\n?|[\u000B\u000C\u0085\u2028\u2029]/g, "\n")
     .replace(/\t/g, " ")
     .split("\n").map((l) => l.replace(UNSEEN, "").replace(RIGHT_TO_LEFT, "\uFFFD")).join("\n")
     .replace(/(\p{M}{2})\p{M}+/gu, "$1")

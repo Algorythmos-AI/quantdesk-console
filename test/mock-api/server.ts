@@ -696,8 +696,13 @@ const server = createServer((req, res) => {
         // A contract that expires today is only held on a session day, so today is one whatever day the test runs on.
         const today = date.replaceAll("-", "") === nyDay8(Date.now());
         const weekday = (wd !== 0 && wd !== 6) || (today && (scenario === "options_trade" || scenario === "expiry_half_day"));
-        const open = today && radarToday() ? radarToday() === "open" : weekday;
+        const open = today && radarToday() ? radarToday() !== "closed" : weekday;
         const half = today && scenario === "expiry_half_day";
+        // A session that has already closed, at whatever minute the test runs.
+        if (today && radarToday() === "over") {
+          days.push({ date, open: iso(Date.now() - 7_200_000), close: iso(Date.now() - 60_000), half_day: false });
+          continue;
+        }
         days.push({ date, open: open ? iso(nyInstant(date, 9, 30)) : null, close: open ? iso(nyInstant(date, half ? 13 : 16, 0)) : null, half_day: half });
       }
       return send(res, 200, { schema: "quantdesk/calendar@1", as_of: iso(Date.now() - 60_000), from, to, days });

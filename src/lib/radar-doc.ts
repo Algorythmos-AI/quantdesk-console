@@ -1,5 +1,5 @@
 import type { PreMarketRadarEditionPublishedByTheStocksdeltaRadarAfterEachRun as RadarDoc } from "@/gen/ingest_radar";
-import { price, signed } from "./format";
+import { docPrice, signed } from "./format";
 import { nyInstant } from "./ny";
 import { figure, isDay, PCT_BELOW, plain } from "./radar";
 import { isRadarDoc } from "./schemas";
@@ -124,15 +124,15 @@ function viewOf(d: RadarDoc): RadarView {
     };
     const pct = (n: number) => `${signed(n)}%`;
     const two = (n: number) => n.toFixed(2);
-    add("Before the open", cost(t.premarket_price), price);
-    add("Support 2", cost(t.support_2), price);
+    add("Before the open", cost(t.premarket_price), docPrice);
+    add("Support 2", cost(t.support_2), docPrice);
     add("To support", move(t.to_support_pct), pct);
     add("To resistance", move(t.to_resistance_pct), pct);
-    add("52-week high", cost(t.high_52w), price);
+    add("52-week high", cost(t.high_52w), docPrice);
     add("From the high", move(t.off_high_pct), pct);
-    add("Moving average (10)", cost(t.ma10), price);
-    add("Moving average (20)", cost(t.ma20), price);
-    add("Moving average (40)", cost(t.ma40), price);
+    add("Moving average (10)", cost(t.ma10), docPrice);
+    add("Moving average (20)", cost(t.ma20), docPrice);
+    add("Moving average (40)", cost(t.ma40), docPrice);
     add("Moving averages it is above", num(t.above_mas), String);
     add("Relative strength (13)", num(t.rs13), two);
     add("Relative strength (26)", num(t.rs26), two);

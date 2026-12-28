@@ -80,6 +80,10 @@ describe("a radar edition from the api", () => {
     expect(v.names!.rows[0]!.lists).toMatchObject({ cut: 8 });
     expect(v.names!.rows[0]!.lists.rows).toHaveLength(12);
   });
+  it("never draws a price under a cent as nothing", () => {
+    const more = parse({ tickers: [{ symbol: "AAA", premarket_price: 0.004 }] })!.names!.rows[0]!.more;
+    expect(more).toEqual([{ label: "Before the open", text: "under 0.01" }]);
+  });
   it("counts a bad figure wherever it stands", () => {
     expect(parse({ tickers: [{ symbol: "AAA", premarket_price: 0, rs13: 1e9 }], gauges: [{ label: "G", value: "1", change: 1e9 }], scorecard: [{ list: "L", benchmark_move_pct: 1e9 }] })!.badFigures).toBe(4);
   });

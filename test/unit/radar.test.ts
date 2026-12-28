@@ -180,6 +180,9 @@ describe("a document's figures", () => {
 });
 
 describe("a document's words", () => {
+  it("keeps two figures apart whatever breaks the line between them", () => {
+    for (const c of ["\n", "\r\n", "\u000B", "\u000C", "\u0085", "\u2028", "\u2029"]) expect(plain(`10${c}12`)).toBe("10\n12");
+  });
   it("cannot reorder the figures beside them, or hide", () => {
     expect(plain("\u05D0\u05D1 10 - 12")).toBe("\uFFFD\uFFFD 10 - 12");
     expect(plain("\u0627 3 of 5")).toBe("\uFFFD 3 of 5");

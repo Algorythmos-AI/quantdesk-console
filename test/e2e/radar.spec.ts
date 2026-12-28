@@ -82,6 +82,15 @@ test("a day without a session: none is due, and the next one is named", async ({
   await expect(seen(page, "radar-next")).toContainText("Its radar is due by");
 });
 
+test("once today's session has closed the page says so and names the next one", async ({ page }) => {
+  await hold({ today: "over" });
+  await page.goto("/radar");
+  await expect(seen(page, "radar-next")).toContainText("Today's session has closed. The next session is");
+  await hold({ mode: "none_today", today: "closed" });
+  await page.goto("/radar");
+  await expect(seen(page, "radar-next")).not.toContainText("has closed");
+});
+
 for (const mode of ["bare_404", "fails", "wrong_date", "wrong_kind", "off_contract"] as const) {
   test(`an answer that cannot be trusted (${mode}) is not known, and nothing of it is drawn`, async ({ page }) => {
     await hold({ mode });

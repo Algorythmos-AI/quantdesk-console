@@ -4,12 +4,13 @@ import { AgedWords, LiveAge, Sourced } from "@/components/client/ages";
 import { LocalTime } from "@/components/client/local-time";
 import { PendingMark } from "@/components/client/pending-mark";
 import { NyTime } from "@/components/ny-time";
+import { ScrollBox } from "@/components/scroll-box";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { Explain } from "@/components/ui/explain";
 import type { ApiResult } from "@/lib/api";
 import { failureWords } from "@/lib/failure-words";
-import { DASH, price, signed } from "@/lib/format";
+import { DASH, docPrice, signed } from "@/lib/format";
 import { duration, freshnessOf } from "@/lib/freshness";
 import { nyInstant, nyStamp } from "@/lib/ny";
 import { ageAtCheckS, CHECK_MAX_AGE_H, dayWords, FIRST_READ, isDay, madeAt, type RadarStatus } from "@/lib/radar";
@@ -37,7 +38,7 @@ const NotGiven = () => (
     <span className="sr-only">not given</span>
   </>
 );
-const Price = ({ v }: { v: number | null }) => (v === null ? <NotGiven /> : <>{v < 0.01 ? "under 0.01" : price(v)}</>);
+const Price = ({ v }: { v: number | null }) => (v === null ? <NotGiven /> : <>{docPrice(v)}</>);
 const Move = ({ v, tail = "%" }: { v: number | null; tail?: string }) => (v === null ? <NotGiven /> : <>{signed(v)}{tail}</>);
 
 /** The year of a date that is not in the edition's own year: a day and a month alone would read as this year's. */
@@ -138,7 +139,7 @@ export function RadarBody({ view, today }: { view: RadarView; today: string }) {
   return (
     <div data-testid="radar-body" className="space-y-4">
       <p className="text-muted-foreground text-xs">
-        From here down the words and figures are the radar&apos;s own, for {dayWords(view.day, today)}. This page does not check them, and they do not move with the market. The options clone compares some of the prices at 08:55 New York; what it found is not shown here.
+        From here down the words and figures are the radar&apos;s own, for {dayWords(view.day, today)}. This page does not check them, and they do not move with the market. On a session day the options clone compares some of the prices at 08:55 New York; what it found is not shown here.
       </p>
       <p data-testid="radar-prices" className="text-sm [overflow-wrap:anywhere]">{view.pricesAsOf ? `Its prices, in its own words: “${view.pricesAsOf}”` : "It does not say when its prices are from."}</p>
       {view.title ? <p data-testid="radar-title" className="text-sm font-semibold [overflow-wrap:anywhere]">{view.title}</p> : null}
@@ -214,7 +215,8 @@ function Names({ names }: { names: Part<RadarName> }) {
       {n === 0 ? (
         <None>It lists no names.</None>
       ) : (
-        <div className="border-border mt-3 overflow-x-auto rounded-md border">
+        <div className="mt-3">
+        <ScrollBox label="The radar's names">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">The radar&apos;s names with the prices it gives</caption>
             <thead className="bg-muted text-xs">
@@ -229,6 +231,7 @@ function Names({ names }: { names: Part<RadarName> }) {
             </thead>
             {keyed(names.rows).map(([key, t]) => <NameRows key={key} t={t} />)}
           </table>
+        </ScrollBox>
         </div>
       )}
       <Cut n={names.cut} />

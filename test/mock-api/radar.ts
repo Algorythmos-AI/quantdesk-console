@@ -11,7 +11,7 @@ export interface RadarSetup {
   /** When today's edition says it was made; the usual 05:36 New York when it is past, else a minute ago. */
   as_of?: string | null;
   /** What the calendar says of today, whatever weekday the test runs on. */
-  today?: "open" | "closed";
+  today?: "open" | "closed" | "over";
 }
 let setup: RadarSetup = {};
 export const setRadar = (s: RadarSetup): RadarSetup => (setup = s);
