@@ -57,6 +57,15 @@ describe("a refusal's Fault mark: only the explained limit codes are not faults"
     it("with no earlier buy order on file it stays a fault: the service sends the same code when it cannot read its files", () => {
       for (const rows of [[], [buy(30)], [buy(90, id)], [buy(90, other, "rejected")], [row(other, 3, 90, { event: "sent", client_order_id: `${other}-p1` })]]) expect(last([...rows, refusal([CAP])])).toMatchObject({ fault: true, nightLimit: false });
     });
+    it("holds for rows in any order, and beside the codes the service adds to it", () => {
+      expect(last([refusal([CAP]), buy(90)])).toMatchObject({ fault: false, nightLimit: true });
+      expect(last([buy(90), refusal([CAP, "SIZE_ZERO"])])).toMatchObject({ fault: false, nightLimit: true, codes: [CAP, "SIZE_ZERO"] });
+      for (const code of ["KILL_1", "RESULT_UNKNOWN"]) expect(last([buy(90), refusal([CAP, code])])).toMatchObject({ fault: true, nightLimit: false });
+    });
+    it("a buy of the day before is no buy of this night", () => {
+      const before = intentId("options_clone", NOW - 86_400_000, 3);
+      expect(last([buy(1440, before), refusal([CAP])])).toMatchObject({ fault: true, nightLimit: false });
+    });
     it("beside a fault it is a fault, and no other refusal is given the owner's limit", () => {
       expect(last([buy(90), refusal([CAP, "ENV_MISMATCH"])])).toMatchObject({ fault: true, nightLimit: false });
       expect(last([buy(90), refusal(["MAX_POSITIONS"])])).toMatchObject({ fault: false, nightLimit: false });
