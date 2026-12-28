@@ -54,6 +54,9 @@ export interface Refused {
 /** Requests that were neither refused nor done at once, for the same reason: a stop move that waits, or had nothing to do. */
 export type NotDone = Pick<Refused, "key" | "words" | "n" | "first" | "last">;
 
+/** A word on a stop that must be told: refused or missing, that and then one placed, or sent and not answered. */
+type PoorStop = Extract<Bought["stop"], "gap" | "placed_after_gap" | "no_answer">;
+
 export interface EngineStory {
   engine: string;
   orders: ReadState;
@@ -73,6 +76,8 @@ export interface EngineStory {
   unanswered: number;
   /** Trades of an earlier night with an order message written on this day. */
   held: number;
+  /** Of them, those whose stop the rows give a poor word of. One with no word, or only placed, is in none of these. */
+  heldStops: Record<PoorStop, number>;
   /** Trades bought on an earlier night that closed on this day. */
   earlier: number;
 }
@@ -92,7 +97,7 @@ const turnedDown = (e: OrderEvent) => e.event === "rejected" && e.reason_code !=
 const neverArrived = (e: OrderEvent) => e.event === "resolved" && e.reason_code?.startsWith("ABSENT") === true;
 /** The answer to an order was lost, or is still looked for. */
 const noAnswer = (e: OrderEvent) => e.event === "pending_unresolved" || (e.event === "broker_response" && e.reason_code === "TRANSPORT_UNKNOWN");
-/** The service writes these as refusals, but nothing was turned down: the stop stands, the move waits, or nothing is left to move. */
+/** The service writes these as refusals, but nothing was turned down: nothing was to be raised, the move waits, or nothing is left to move. None says that a stop rests. */
 const NOT_REFUSALS: ReadonlySet<string> = new Set(["STOP_NOT_RAISED", "STOP_MOVE_DEFERRED", "NOT_OPEN"]);
 /** A row that only a trade that bought something has: a fill, or an order to protect or to sell what it holds. */
 const ofTrade = (e: OrderEvent) => isFill(e) || (e.qty_filled ?? 0) > 0 || ["protected", "protect_missing", "rerested"].includes(e.event) || ["protect", "exit", "flatten"].includes(legOf(e.client_order_id) ?? "");
@@ -208,7 +213,7 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   const byIntent = new Map<string, OrderEvent[]>([...booked.keys()].map((id) => [id, []]));
   for (const e of rows) if (intentDay(e.intent_id) === day) byIntent.set(e.intent_id, [...(byIntent.get(e.intent_id) ?? []), e]);
 
-  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], notDone: [], absent: 0, unanswered: 0, held: 0, earlier: 0 };
+  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], notDone: [], absent: 0, unanswered: 0, held: 0, heldStops: { gap: 0, placed_after_gap: 0, no_answer: 0 }, earlier: 0 };
   const refused = new Map<string, Refused>();
   const notDone = new Set<string>();
   for (const [id, events] of byIntent) {
@@ -233,13 +238,18 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   s.notDone = [...refused.values()].filter((r) => notDone.has(r.key));
   s.refused = [...refused.values()].filter((r) => !notDone.has(r.key)).sort((a, b) => Number(b.fault) - Number(a.fault) || b.n - a.n);
   const traded = new Set(rows.filter(ofTrade).map((e) => e.intent_id));
-  s.held = new Set(
+  const held = new Set(
     rows.flatMap((e) => {
       const from = intentDay(e.intent_id);
       const at = Date.parse(e.ts);
       return from !== null && from < day && traded.has(e.intent_id) && Number.isFinite(at) && nyDate(at) === day ? [e.intent_id] : [];
     }),
-  ).size;
+  );
+  s.held = held.size;
+  for (const id of held) {
+    const stop = stopOf(rows.filter((e) => e.intent_id === id));
+    if (stop in s.heldStops) s.heldStops[stop as PoorStop] += 1;
+  }
   s.earlier = own.filter((x) => {
     const closed = Date.parse(x.closedAt);
     const from = intentDay(x.intentId);
@@ -251,6 +261,22 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
+const HELD_STOP: readonly [PoorStop, string][] = [
+  ["gap", "refused or missing when last on file"],
+  ["no_answer", "sent, and no answer is on file"],
+  ["placed_after_gap", "refused or missing for a time, and one was placed after that"],
+];
+
+/** The trades of an earlier night it worked on, and what must be told of their stops. Silent where the rows are. */
+function heldWords(s: EngineStory): string | null {
+  if (s.held === 0) return null;
+  const stops = HELD_STOP.filter(([k]) => s.heldStops[k] > 0).map(([k, words]) => {
+    const n = s.heldStops[k];
+    return `${s.held === 1 ? "Its stop was" : n === 1 ? "The stop of 1 of them was" : `The stops of ${n} of them were`} ${words}.`;
+  });
+  return [`It worked on ${many(s.held, "trade")} bought on an earlier night.`, ...stops].join(" ");
+}
+
 /** The night in a sentence or two. That nothing happened is said only from a whole read, and never why. */
 export function summaryOf(s: EngineStory): string {
   const said = [
@@ -259,9 +285,9 @@ export function summaryOf(s: EngineStory): string {
     s.unsettled > 0 ? `${many(s.unsettled, "buy order")} went out and how it ended is not on file.` : null,
     s.absent > 0 ? `${many(s.absent, "buy order")} did not get through: the broker has no such order.` : null,
     s.refused.length > 0 ? `${many(s.refused.reduce((a, r) => a + r.n, 0), "request was", "requests were")} refused.` : null,
-    s.notDone.length > 0 ? `${many(s.notDone.reduce((a, r) => a + r.n, 0), "request")} changed nothing when ${s.notDone.length === 1 && s.notDone[0]!.n === 1 ? "it was" : "they were"} made.` : null,
+    s.notDone.length > 0 ? `${many(s.notDone.reduce((a, r) => a + r.n, 0), "request")} ${s.notDone.length === 1 && s.notDone[0]!.n === 1 ? "was" : "were"} not done when asked.` : null,
   ].filter((x) => x !== null);
-  const held = s.held > 0 ? `It worked on ${many(s.held, "trade")} bought on an earlier night.` : null;
+  const held = heldWords(s);
   if (said.length > 0) return [...said, held].filter((x) => x !== null).join(" ");
   const none = s.orders === "whole" ? "No buy order is on file. " : "";
   if (held !== null) return `${none}${held}`;

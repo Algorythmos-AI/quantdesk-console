@@ -273,6 +273,31 @@ describe("what the order service really writes on ordinary nights", () => {
     for (const over of [{ client_order_id: `${id(7, MON)}-p2` }, { client_order_id: `${id(7, MON)}-x0` }]) expect(story(list([held("sent", over)])).held).toBe(1);
     expect(story(list([held("protect_missing")])).held).toBe(1);
   });
+  describe("the stop of a trade held from an earlier night", () => {
+    const p = (n: number) => ({ client_order_id: `${id(7, MON)}-p${n}` });
+    const HELD = "It worked on 1 trade bought on an earlier night.";
+    it.each<[string, () => ReturnType<typeof held>[], string]>([
+      ["was found missing", () => [held("protect_missing")], "Its stop was refused or missing when last on file."],
+      ["was refused by the broker", () => [held("rejected", { ...p(1), reason_code: "BROKER_REFUSED" })], "Its stop was refused or missing when last on file."],
+      ["was sent with no answer", () => [held("sent", p(2))], "Its stop was sent, and no answer is on file."],
+      ["was missing and then placed again", () => [held("protect_missing"), held("rerested", p(3))], "Its stop was refused or missing for a time, and one was placed after that."],
+    ])("that %s is told", (_, rows, words) => {
+      expect(summaryOf(story(list(rows())))).toBe(`No buy order is on file. ${HELD} ${words}`);
+    });
+    it("is told beside a request that was not done, which must not read as if all is well", () => {
+      const text = draw(list([held("protect_missing"), ev(id(1), "rejected", "15:31:00", { reason_code: "STOP_NOT_RAISED" })]));
+      expect(text).toContain(`${HELD} Its stop was refused or missing when last on file.`);
+      expect(text).not.toContain("it stands");
+    });
+    it("is not spoken of when it was only placed, or when the rows hold no word of it", () => {
+      for (const rows of [[held("sent", { client_order_id: `${id(7, MON)}-x0` })], [held("protected", p(1))]]) expect(summaryOf(story(list(rows)))).toBe(`No buy order is on file. ${HELD}`);
+    });
+    it("is counted when more than one trade was held", () => {
+      const other = id(6, MON);
+      const rows = [held("protect_missing"), ev(other, "sent", "15:30:00", { client_order_id: `${other}-x0` })];
+      expect(summaryOf(story(list(rows)))).toBe("No buy order is on file. It worked on 2 trades bought on an earlier night. The stop of 1 of them was refused or missing when last on file.");
+    });
+  });
   it("a stop that ran out at the close is no refusal", () => {
     expect(story(list([...bought(1), ev(id(1), "rejected", "21:00:00", { client_order_id: `${id(1)}-p1`, reason_code: "BROKER_EXPIRED" })])).bought[0]!.stop).toBe("placed");
   });
@@ -286,18 +311,18 @@ describe("what the order service really writes on ordinary nights", () => {
     expect(s.bought[0]).toMatchObject({ qty: 1, price: null });
   });
   it.each([
-    ["STOP_NOT_RAISED", "The stop was already at or above the asked level, so it stands."],
-    ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once. The order service kept the new level to try later, and this record does not say how that ended."],
+    ["STOP_NOT_RAISED", "The asked level was not above the stop's own level, so nothing was moved."],
+    ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once, and the old stop may already have been withdrawn. The order service kept the new level to try later, and this record does not say how that ended."],
     ["NOT_OPEN", "The trade was not open at that moment: still being bought, being closed or already sold. No stop was moved."],
   ])("%s refused nothing: it is no fault, no refusal, and is said in a plain sentence", (code, words) => {
     const rows = list([ev(id(1), "rejected", "15:00:00", { reason_code: code })]);
     const s = story(rows);
     expect(s.refused).toEqual([]);
     expect(s).toMatchObject({ notDone: [{ words, n: 1 }] });
-    expect(summaryOf(s)).toBe("1 request changed nothing when it was made.");
+    expect(summaryOf(s)).toBe("1 request was not done when asked.");
     const text = draw(rows);
     expect(text).toContain(words);
-    expect(text).toContain("Not refused, but nothing changed at that moment");
+    expect(text).toContain("Not refused, and not done when asked");
     expect(text).not.toMatch(/Fault in the desk|A limit did its job|Refused, and why|no plain sentence/);
   });
   it("one that carries a real fault beside it stays a refusal", () => {

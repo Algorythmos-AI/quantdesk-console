@@ -63,8 +63,8 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   ORDER_RATE: "Too many orders in the last minute.",
   MAX_POSITIONS: "The most positions at once were already open.",
   CONCENTRATION: "Too much of the gross limit in one name.",
-  STOP_NOT_RAISED: "The stop was already at or above the asked level, so it stands.",
-  STOP_MOVE_DEFERRED: "The stop could not be moved up at once. The order service kept the new level to try later, and this record does not say how that ended.",
+  STOP_NOT_RAISED: "The asked level was not above the stop's own level, so nothing was moved.",
+  STOP_MOVE_DEFERRED: "The stop could not be moved up at once, and the old stop may already have been withdrawn. The order service kept the new level to try later, and this record does not say how that ended.",
   NOT_OPEN: "The trade was not open at that moment: still being bought, being closed or already sold. No stop was moved.",
   DNE_REFUSED: "The broker refused the do-not-exercise instruction.",
   // Execution #48: a latch file it could not read. A fault in the desk, not a loss limit reached (that is LATCH_<name>).

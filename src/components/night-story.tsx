@@ -119,7 +119,7 @@ function Trader({ s, day }: { s: EngineStory; day: string }) {
       ) : null}
       {s.notDone.length > 0 ? (
         <>
-          <h4 className="mt-3 text-sm font-semibold">Not refused, but nothing changed at that moment</h4>
+          <h4 className="mt-3 text-sm font-semibold">Not refused, and not done when asked</h4>
           <ul className="divide-border divide-y">{s.notDone.map((r) => <NotDoneRow key={r.key} r={r} day={day} />)}</ul>
         </>
       ) : null}
