@@ -1,10 +1,12 @@
 import Ajv2020 from "ajv/dist/2020";
 import orderEventSchema from "@contracts/order_event.schema.json";
 import optionsEditionSchema from "@contracts/ingest_options_edition.schema.json";
+import radarSchema from "@contracts/ingest_radar.schema.json";
 import snapshotSchema from "@contracts/snapshot.schema.json";
 import snapshotV1Schema from "@contracts/snapshot_v1.schema.json";
 import calendarSchema from "@contracts/calendar.schema.json";
 import type { MarketCalendar as Calendar } from "@/gen/calendar";
+import type { PreMarketRadarEditionPublishedByTheStocksdeltaRadarAfterEachRun as RadarDoc } from "@/gen/ingest_radar";
 import type { OrderEvent } from "@/gen/order_event";
 import type { AccountRef, Delivery, DeskSnapshot, EngineState } from "@/gen/snapshot";
 import type { DeskSnapshot as DeskSnapshotV1 } from "@/gen/snapshot_v1";
@@ -16,6 +18,7 @@ ajv.addSchema(snapshotSchema);
 ajv.addSchema(snapshotV1Schema);
 
 const editionCheck = ajv.compile(optionsEditionSchema);
+const radarCheck = ajv.compile<RadarDoc>(radarSchema);
 const orderEventCheck = ajv.compile<OrderEvent>(orderEventSchema);
 const engineStateCheck = ajv.getSchema<EngineState>(`${snapshotSchema.$id}#/$defs/engine_state`);
 if (!engineStateCheck) throw new Error("engine_state is missing from the snapshot contract");
@@ -53,3 +56,5 @@ export const isCalendarDoc = (v: unknown): v is Calendar => calendarCheck(v) ===
 
 /** An options edition as the routine sends it (the vendored ingest contract). */
 export const isEditionDoc = (v: unknown): boolean => editionCheck(v) === true;
+/** A radar edition as the routine sends it (the vendored ingest contract). */
+export const isRadarDoc = (v: unknown): v is RadarDoc => radarCheck(v) === true;

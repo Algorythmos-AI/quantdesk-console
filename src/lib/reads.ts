@@ -5,6 +5,7 @@ import { apiGet, type ApiResult } from "./api";
 import { calendarKeepMs } from "./config";
 import { findDenied } from "./denylist";
 import { intentDay, nyDate } from "./ny";
+import { parseRadar } from "./radar-doc";
 import { stampNow } from "./stamp";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent, snapshotEnv } from "./schemas";
@@ -425,6 +426,8 @@ export function parseEdition(b: unknown): EditionView | null {
   return { session: b.session, tickers };
 }
 export const readEdition = (day: string) => read(`/api/edition/${encodeURIComponent(day)}`, { kind: "options" }, parseEdition);
+/** The radar edition of a day (radar-doc.ts): refused unless the answer and the document in it are both that day's. */
+export const readRadar = (day: string) => read(`/api/edition/${encodeURIComponent(day)}`, { kind: "radar" }, (b) => parseRadar(b, day));
 
 /**
  * The api's own readiness (`GET /readyz`): 200 is ready, 503 is not ready, and anything else (the route missing, a

@@ -2,7 +2,7 @@ import { expect, scan, test } from "./fixtures";
 
 // Five places, then the pages of the place the reader is in, where it has more than one.
 const PLACES: [string, string, string[]][] = [
-  ["Home", "/", []],
+  ["Home", "/", ["Home", "Radar"]],
   ["Last night", "/last-night", []],
   ["Scorecard", "/trades", []],
   ["Controls", "/switch", ["Switch", "Live", "Today", "Risk"]],
@@ -31,7 +31,7 @@ test.describe("the five places", () => {
     for (const [place, , pages] of PLACES) {
       for (const label of pages) {
         const name = label.replace("next phase", "");
-        await page.goto(`/${name.toLowerCase().replace(" ", "-")}`);
+        await page.goto(name === "Home" ? "/" : `/${name.toLowerCase().replace(" ", "-")}`);
         const nav = page.getByRole("navigation", { name: "Sections" });
         await expect(nav.getByTestId("nav-sections").getByRole("link", { name: place, exact: true })).toHaveAttribute("aria-current", "true");
         await expect(nav.getByTestId("nav-pages").getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("aria-current", "page");

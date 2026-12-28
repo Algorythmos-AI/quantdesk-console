@@ -12,6 +12,7 @@ import { consoleUnreachable, drawIfReachable } from "./reach";
 /** The pages, in order, each under its place. Today was at the front address before Home; Morning's leads to Home. */
 export const NAV = [
   { href: "/", label: "Home", group: "Home" },
+  { href: "/radar", label: "Radar", group: "Home" },
   { href: "/last-night", label: "Last night", group: "Last night" },
   { href: "/trades", label: "Trades", group: "Scorecard" },
   { href: "/switch", label: "Switch", group: "Controls" },

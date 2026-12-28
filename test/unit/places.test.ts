@@ -20,6 +20,10 @@ describe("the five places", () => {
   it("put what can stop trading under Controls: the switch, the live desk, the safety switches and the limits", () => {
     expect(NAV.filter((n) => n.group === "Controls").map((n) => n.label)).toEqual(["Switch", "Live", "Today", "Risk"]);
   });
+  it("keep the radar one tap from Home", () => {
+    expect(NAV.filter((n) => n.group === "Home").map((n) => n.href)).toEqual(["/", "/radar"]);
+    expect(activeHref(NAV, "/radar")).toBe("/radar");
+  });
   it("mark Home on the front address only", () => {
     expect(activeHref(NAV, "/")).toBe("/");
     expect(activeHref(NAV, "/last-night")).toBe("/last-night");
