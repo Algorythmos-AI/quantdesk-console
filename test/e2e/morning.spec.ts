@@ -164,7 +164,9 @@ test("the old Morning address leads to Home, and Today is still there under Cont
   await expect(page).toHaveURL(/:\d+\/$/);
   await expect(page.locator("h1")).toHaveText("Home");
   const nav = page.getByRole("navigation", { name: "Sections" });
-  await expect(nav.getByTestId("nav-sections").getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+  // Home has a page beside it (Radar), so its place is current and its page is the one marked.
+  await expect(nav.getByTestId("nav-sections").getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(nav.getByTestId("nav-pages").getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goto("/today");
   await expect(page.locator("h1")).toHaveText("Today");
   await expect(nav.getByTestId("nav-pages").getByRole("link", { name: "Today", exact: true })).toHaveAttribute("aria-current", "page");

@@ -37,6 +37,11 @@ export const SOURCES = {
     sender: "the owner's cloud routines, through the api's ingest route (live since 21 Dec 2026)",
     phase: "when the routines run each session day, before the clone freezes its focus at 09:25 New York",
   },
+  radar: {
+    what: "the pre-market radar",
+    sender: "the owner's cloud routines, through the api's ingest route",
+    phase: "when the routine runs on each session day, before the options clone first looks for it at 06:45 New York",
+  },
   tca: {
     what: "execution-quality (TCA) reports",
     sender: "quantdesk-research, which today runs with no network and writes files only: no sender or ingest job exists yet",

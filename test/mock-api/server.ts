@@ -7,7 +7,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync } from "node:fs";
 import { ACCOUNT, buildFixtures, engineState, ENGINES, intentId, iso, nyDay8, orderEvent, todayMs, type Fixtures } from "../fixtures/data.ts";
 import { autoAnswer } from "./auto.ts";
-import { nyInstant } from "../../src/lib/ny.ts";
+import { radarEdition, radarToday, setRadar, type RadarSetup } from "./radar.ts";
+import { nyDate, nyInstant } from "../../src/lib/ny.ts";
 import committedReadiness from "../../src/data/readiness.json" with { type: "json" };
 
 const port = Number(process.env.MOCK_API_PORT ?? 8100);
@@ -108,6 +109,7 @@ const log: { method: string; path: string; headers: Record<string, string>; body
 
 function reset(): void {
   scenario = "default";
+  setRadar({});
   fx = buildFixtures(Date.now());
   auditSeq = 1;
   auto = undefined;
@@ -580,6 +582,7 @@ const server = createServer((req, res) => {
       auto = ((JSON.parse(await readBody(req)) as { auto?: Record<string, unknown> | null }).auto ?? undefined) as Record<string, unknown> | undefined;
       return send(res, 200, { auto: auto ?? null });
     }
+    if (path === "/__radar" && req.method === "POST") return send(res, 200, setRadar(JSON.parse(await readBody(req)) as RadarSetup));
     if (path === "/__auto_report" && req.method === "POST") {
       // The order service's next report comes in: what it said last, received now. Only the time of its last report moves.
       // To the millisecond: a yes is dated to the second it was given in, and a report of that same second is not after it.
@@ -692,8 +695,14 @@ const server = createServer((req, res) => {
         const wd = new Date(t).getUTCDay();
         // A contract that expires today is only held on a session day, so today is one whatever day the test runs on.
         const today = date.replaceAll("-", "") === nyDay8(Date.now());
-        const open = (wd !== 0 && wd !== 6) || (today && (scenario === "options_trade" || scenario === "expiry_half_day"));
+        const weekday = (wd !== 0 && wd !== 6) || (today && (scenario === "options_trade" || scenario === "expiry_half_day"));
+        const open = today && radarToday() ? radarToday() !== "closed" : weekday;
         const half = today && scenario === "expiry_half_day";
+        // A session that has already closed, at whatever minute the test runs.
+        if (today && radarToday() === "over") {
+          days.push({ date, open: iso(Date.now() - 7_200_000), close: iso(Date.now() - 60_000), half_day: false });
+          continue;
+        }
         days.push({ date, open: open ? iso(nyInstant(date, 9, 30)) : null, close: open ? iso(nyInstant(date, half ? 13 : 16, 0)) : null, half_day: half });
       }
       return send(res, 200, { schema: "quantdesk/calendar@1", as_of: iso(Date.now() - 60_000), from, to, days });
@@ -706,6 +715,10 @@ const server = createServer((req, res) => {
     }
     if (path.startsWith("/api/edition/")) {
       const day = path.slice("/api/edition/".length);
+      if (url.searchParams.get("kind") === "radar") {
+        const a = radarEdition(day, nyDate(Date.now()), Date.now());
+        return send(res, a.status, a.body);
+      }
       return day === (f.edition as { session: string }).session ? send(res, 200, f.edition) : send(res, 404, { error: "NO_EDITION", codes: ["NO_EDITION"] });
     }
     {

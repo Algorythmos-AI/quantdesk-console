@@ -28,6 +28,8 @@ export function usdSigned(v: number | null | undefined): string {
 export function price(v: number | null | undefined): string {
   return isNum(v) ? v.toFixed(2) : DASH;
 }
+/** A price a document gives: one under a cent says so, where two decimals would draw it as nothing at all. */
+export const docPrice = (v: number): string => (v < 0.01 ? "under 0.01" : price(v));
 export function words(code: string): string {
   return code.replaceAll("_", " ").toLowerCase();
 }
