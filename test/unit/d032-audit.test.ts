@@ -48,7 +48,8 @@ describe("a refusal's Fault mark: only the explained limit codes are not faults"
 
     it("says it in a plain sentence, and claims no purchase the code does not prove", () => {
       const w = last([refusal([CAP])]).words;
-      expect(w).toBe("One buy a night is the owner's limit, and the order service counted tonight's as used.");
+      expect(w).toBe("Your limit is one buy a night, and the order service counted that night's as used. No earlier buy by this trader is on file here: another trader may have bought first, or the order service could not read its own records.");
+      expect(last([buy(90), refusal([CAP])]).words).toBe("Your limit is one buy a night, and the order service counted that night's as used.");
     });
     it("after an earlier buy order of that day it is refused by the owner's limit, not a fault", () => {
       expect(last([buy(90), refusal([CAP])])).toMatchObject({ fault: false, nightLimit: true });
