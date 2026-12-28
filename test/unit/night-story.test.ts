@@ -279,16 +279,23 @@ describe("what the order service really writes on ordinary nights", () => {
     const p = (n: number) => ({ client_order_id: `${id(7, MON)}-p${n}` });
     const on = (day: string, event: string, over: Record<string, unknown> = {}) => ({ ...held(event, over), ts: `${day}T15:30:00Z` });
     const told = (rows: ReturnType<typeof held>[], t?: ApiResult<TradesView>) => summaryOf(story(list(rows), t));
-    const GAP = "Its stop was refused or missing when last on file.";
-    const ENDED = "Its last stop was withdrawn or ran out, and no newer one is on file.";
+    const GAP = "Its stop was refused or missing when last on file that night.";
+    const ENDED = "Its last stop was withdrawn or ran out, and no newer one was on file that night.";
+    const LOST = "Its stop was sent, and no answer was on file that night, so it may not have been in place.";
+    const SOLD = "Its stop was refused or missing for a time before a sale.";
+    const sale = () => held("fill", { client_order_id: `${id(7, MON)}-x0`, qty_filled: 1, avg_price: 0.5 });
     it.each<[string, () => ReturnType<typeof held>[], string]>([
       ["was found missing", () => [held("protect_missing")], GAP],
       ["was refused by the broker", () => [held("rejected", { ...p(1), reason_code: "BROKER_REFUSED" })], GAP],
-      ["was sent with no answer", () => [held("sent", p(2))], "Its stop was sent, and no answer is on file, so it may not be in place."],
+      ["was sent with no answer", () => [held("sent", p(2))], LOST],
       ["was missing and then placed again", () => [held("protect_missing"), held("rerested", p(3))], "Its stop was refused or missing for a time, and one was placed after that."],
       ["was withdrawn, with none after it", () => [held("protected", p(0)), held("cancel_requested", p(0)), held("cancel_confirmed", p(0))], ENDED],
       ["ran out at the close, with none after it", () => [held("protected", p(0)), held("rejected", { ...p(0), reason_code: "BROKER_EXPIRED" })], ENDED],
       ["was missing, placed again, and then withdrawn", () => [held("protect_missing"), held("sent", p(1)), held("rerested", p(1)), held("cancel_confirmed", p(1))], ENDED],
+      ["had no answer, was found withdrawn, and the lost answer came last", () => [held("sent", p(1)), held("broker_response", { ...p(1), reason_code: "TRANSPORT_UNKNOWN" }), held("cancel_confirmed", p(1)), held("resolved", { ...p(1), reason_code: "FOUND_CANCELED" })], ENDED],
+      ["was found late after all, and then withdrawn", () => [held("sent", p(0)), held("resolved", { ...p(0), reason_code: "ABSENT_AFTER_WINDOW" }), held("sent", p(1)), held("rejected", { ...p(1), reason_code: "BROKER_REFUSED" }), held("resolved", { ...p(0), reason_code: "LATE_FOUND" }), held("cancel_confirmed", p(0))], ENDED],
+      ["ran out that night, with one placed the day after", () => [held("protected", p(0)), held("rejected", { ...p(0), reason_code: "BROKER_EXPIRED" }), on("2026-12-24", "sent", p(1)), on("2026-12-24", "protected", p(1))], ENDED],
+      ["was missing for a time, before a sale whose trade is not among the closed ones", () => [held("protect_missing"), sale()], SOLD],
       ["was missing the night before and on none since", () => [on("2026-12-22", "protect_missing"), held("sent", { client_order_id: `${id(7, MON)}-x0` })], GAP],
     ])("that %s is told, with where to look", (_, rows, words) => {
       expect(told(rows())).toBe(`No buy order is on file. ${HELD} ${words} ${LOOK}`);
@@ -301,20 +308,27 @@ describe("what the order service really writes on ordinary nights", () => {
     it.each<[string, () => ReturnType<typeof held>[]]>([
       ["it was only placed", () => [held("protected", p(1))]],
       ["the rows hold no word of it", () => [held("sent", { client_order_id: `${id(7, MON)}-x0` })]],
+      ["it was withdrawn for a sale, and the sale is on file", () => [held("protected", p(0)), held("cancel_confirmed", p(0)), sale()]],
+      ["one of two was withdrawn and the other rests", () => [held("protected", p(0)), held("sent", p(1)), held("broker_response", p(1)), held("cancel_confirmed", p(1))]],
+      ["the old one's end came after the newer one was placed", () => [held("protected", p(0)), held("sent", p(1)), held("broker_response", p(1)), held("cancel_confirmed", p(0))]],
       ["one was withdrawn and a newer one placed", () => [held("protected", p(0)), held("cancel_confirmed", p(0)), held("sent", p(1)), held("broker_response", p(1))]],
       ["it was missing and placed again on the night before only", () => [on("2026-12-22", "protect_missing"), on("2026-12-22", "rerested", p(1)), held("sent", { client_order_id: `${id(7, MON)}-x0` })]],
       ["it went missing only on the day after", () => [held("protected", p(1)), on("2026-12-24", "protect_missing")]],
     ])("is not spoken of when %s", (_, rows) => {
       expect(told(rows())).toBe(`No buy order is on file. ${HELD}`);
     });
-    it("of a trade that is closed since is told as before the close, and only a gap is", () => {
-      const closed = trades([trade(id(7, MON), 5)]);
-      expect(told([held("protect_missing")], closed)).toBe(`No buy order is on file. ${HELD} Its stop was refused or missing before the trade was closed.`);
-      expect(told([held("protected", p(0)), held("cancel_confirmed", p(0))], closed)).toBe(`No buy order is on file. ${HELD}`);
+    it("of a trade that is closed by now is told as it was that night, and Live is not named: it has nothing to say of it", () => {
+      const onDay = trades([trade(id(7, MON), 5)]);
+      const later = trades([trade(id(7, MON), 5, { closedAt: "2026-12-24T18:00:00Z" })]);
+      const ended = () => [held("protected", p(0)), held("cancel_confirmed", p(0))];
+      expect(told([held("protect_missing"), held("rerested", p(1))], onDay)).toBe(`No buy order is on file. ${HELD} ${SOLD}`);
+      expect(told(ended(), onDay)).toBe(`No buy order is on file. ${HELD}`);
+      expect(told(ended(), later)).toBe(`No buy order is on file. ${HELD} ${ENDED}`);
+      expect(told([held("protect_missing")], later)).toBe(`No buy order is on file. ${HELD} ${GAP}`);
     });
     it("is counted when more than one trade was held, each stop once", () => {
       const other = id(6, MON);
-      expect(told([held("protect_missing"), ev(other, "sent", "15:30:00", { client_order_id: `${other}-p0` })])).toBe(`No buy order is on file. It worked on 2 trades bought on an earlier night. Of their stops: 1 was refused or missing when last on file; 1 was sent, and no answer is on file, so it may not be in place. ${LOOK}`);
+      expect(told([held("protect_missing"), ev(other, "sent", "15:30:00", { client_order_id: `${other}-p0` })])).toBe(`No buy order is on file. It worked on 2 trades bought on an earlier night. Of their stops: 1 was refused or missing when last on file that night; 1 was sent, and no answer was on file that night, so it may not have been in place. ${LOOK}`);
     });
   });
   it("a stop that ran out at the close is no refusal", () => {
@@ -330,7 +344,7 @@ describe("what the order service really writes on ordinary nights", () => {
     expect(s.bought[0]).toMatchObject({ qty: 1, price: null });
   });
   it.each([
-    ["STOP_NOT_RAISED", "The asked level was not above the stop's own level, so nothing was moved."],
+    ["STOP_NOT_RAISED", "The trader asked for a stop no higher than the level this trade already had, so nothing was moved."],
     ["STOP_MOVE_DEFERRED", "The stop could not be moved up at once, and the old stop may already have been withdrawn. The order service kept the new level to try later, and this record does not say how that ended. Live says whether a stop rests now."],
     ["NOT_OPEN", "The trade was not open at that moment: still being bought, being closed or already sold. No stop was moved."],
   ])("%s refused nothing: it is no fault, no refusal, and is said in a plain sentence", (code, words) => {
