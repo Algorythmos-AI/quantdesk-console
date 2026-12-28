@@ -80,6 +80,8 @@ export interface EngineStory {
   heldStops: Record<HeldStop, number>;
   /** One of those is not known to be closed by now, so Live may still say something of it. */
   heldLook: boolean;
+  /** Of those told as held at the end of that night, how many are closed by now. */
+  heldClosedSince: number;
   /** Trades bought on an earlier night that closed on this day. */
   earlier: number;
 }
@@ -167,10 +169,13 @@ function stopOf(events: readonly OrderEvent[]): Bought["stop"] {
 /** Stops are on file, and each one of them has ended: withdrawn, run out, turned down, or never at the broker. */
 function stopsEnded(events: readonly OrderEvent[]): boolean {
   const stops = events.filter((e) => legOf(e.client_order_id) === "protect" || e.event === "protected" || e.event === "rerested");
-  return stops.length > 0 && [...new Set(stops.map((e) => e.client_order_id))].every((cid) => {
-    const mine = stops.filter((e) => cid !== null && e.client_order_id === cid);
+  const ids = [...new Set(stops.map((e) => e.client_order_id))];
+  return ids.length > 0 && ids.every((cid) => {
+    // The broker's own first stop has no id of ours: a newer one of ours takes its place.
+    if (cid === null) return stops.at(-1)!.client_order_id !== null;
+    const mine = stops.filter((e) => e.client_order_id === cid);
     const answer = mine.filter((e) => e.event === "resolved").at(-1);
-    return mine.some((e) => e.event === "cancel_confirmed" || e.event === "rejected") || (answer !== undefined && neverArrived(answer));
+    return mine.some((e) => e.event === "cancel_confirmed" || e.event === "rejected" || e.event === "protect_missing") || (answer !== undefined && neverArrived(answer));
   });
 }
 
@@ -182,8 +187,12 @@ function heldStopOf(all: readonly OrderEvent[], day: string, booked: BookedTrade
   // Missing and placed again on an earlier day only: that is the earlier night's story.
   const ofDay = events.some((e) => dayOf(e.ts) === day && (e.event === "protect_missing" || e.event === "rerested" || (legOf(e.client_order_id) === "protect" && (turnedDown(e) || neverArrived(e)))));
   const gap = word === "gap" || (word === "placed_after_gap" && ofDay);
-  // A stop is withdrawn before every sale: once one is on file, only a gap is told.
-  const sold = (booked !== undefined && dayOf(booked.closedAt) <= day) || events.some((e) => isFill(e) && legOf(e.client_order_id) !== "entry");
+  // A stop is withdrawn before every sale: once all is sold, only a gap is told. A stop's row after the last sale says
+  // that a part is still held.
+  const isSale = (e: OrderEvent) => isFill(e) && legOf(e.client_order_id) !== "entry";
+  const lastSale = events.findLastIndex(isSale);
+  const stopAfter = lastSale >= 0 && events.slice(lastSale + 1).some((e) => e.event === "sent" || e.event === "protected" || e.event === "rerested" || e.event === "protect_missing");
+  const sold = booked !== undefined ? dayOf(booked.closedAt) <= day : lastSale >= 0 && !stopAfter;
   if (sold) return gap ? "gap_then_sold" : null;
   if (word === "gap" || word === "no_answer") return word;
   if (stopsEnded(events)) return "ended";
@@ -241,7 +250,7 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
   const byIntent = new Map<string, OrderEvent[]>([...booked.keys()].map((id) => [id, []]));
   for (const e of rows) if (intentDay(e.intent_id) === day) byIntent.set(e.intent_id, [...(byIntent.get(e.intent_id) ?? []), e]);
 
-  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], notDone: [], absent: 0, unanswered: 0, held: 0, heldStops: { gap: 0, no_answer: 0, ended: 0, placed_after_gap: 0, gap_then_sold: 0 }, heldLook: false, earlier: 0 };
+  const s: EngineStory = { engine, orders: !orders.ok ? "unread" : whole ? "whole" : "part", failed: orders.ok ? null : orders, trades: tradesState, bought: [], unfilled: 0, unsettled: 0, refused: [], notDone: [], absent: 0, unanswered: 0, held: 0, heldStops: { gap: 0, no_answer: 0, ended: 0, placed_after_gap: 0, gap_then_sold: 0 }, heldLook: false, heldClosedSince: 0, earlier: 0 };
   const refused = new Map<string, Refused>();
   const notDone = new Set<string>();
   for (const [id, events] of byIntent) {
@@ -280,6 +289,7 @@ export function engineStory(engine: string, day: string, orders: ApiResult<Order
     if (stop === null) continue;
     s.heldStops[stop] += 1;
     s.heldLook ||= booked === undefined;
+    if (booked !== undefined && stop !== "gap_then_sold") s.heldClosedSince += 1;
   }
   s.earlier = own.filter((x) => {
     const closed = Date.parse(x.closedAt);
@@ -305,8 +315,9 @@ function heldWords(s: EngineStory): string | null {
   if (s.held === 0) return null;
   const told = (Object.keys(HELD_STOP) as HeldStop[]).filter((k) => s.heldStops[k] > 0);
   const stops = told.length === 0 ? null : s.held === 1 ? `Its ${told[0] === "ended" ? "last " : ""}stop was ${HELD_STOP[told[0]!]}.` : `Of their stops: ${told.map((k) => `${s.heldStops[k]} ${s.heldStops[k] === 1 ? "was" : "were"} ${HELD_STOP[k]}`).join("; ")}.`;
+  const since = s.heldClosedSince === 0 ? null : s.held === 1 ? "That trade has been closed since." : `${many(s.heldClosedSince, "trade")} of them ${s.heldClosedSince === 1 ? "has" : "have"} been closed since.`;
   const look = s.heldLook ? "Live says whether there is a stop now." : null;
-  return [`It worked on ${many(s.held, "trade")} bought on an earlier night.`, stops, look].filter((x) => x !== null).join(" ");
+  return [`It worked on ${many(s.held, "trade")} bought on an earlier night.`, stops, since, look].filter((x) => x !== null).join(" ");
 }
 
 /** The night in a sentence or two. That nothing happened is said only from a whole read, and never why. */
