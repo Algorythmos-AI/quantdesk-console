@@ -33,9 +33,9 @@ test("today's edition: its day, its time and every part of it", async ({ page })
   await expect(head.getByRole("heading", { name: `Today's radar for ${nyStamp(day)}` })).toBeVisible();
   await expect(head).not.toContainText("Older radar");
   await expect(seen(page, "radar-made")).toContainText("ago");
-  await expect(seen(page, "radar-prices")).toHaveText("Close of the session before, invented");
+  await expect(seen(page, "radar-prices")).toContainText("“Close of the session before, invented”");
   await expect(page.getByText("it places no order and changes nothing")).toBeVisible();
-  await expect(seen(page, "radar-body")).toContainText("The desk has not checked them");
+  await expect(seen(page, "radar-body")).toContainText("This page does not check them");
   await expect(seen(page, "radar-summary")).toContainText("An invented summary of an invented morning.");
   await expect(seen(page, "radar-mood")).toContainText("Neutral");
   await expect(seen(page, "radar-names").getByRole("heading")).toHaveText("Names (5)");
@@ -90,6 +90,7 @@ for (const mode of ["bare_404", "fails", "wrong_date", "wrong_kind", "off_contra
     await expect(seen(page, "radar-head")).toContainText("Not known");
     await expect(seen(page, "radar-body")).toHaveCount(0);
     await expect(page.getByText("An invented summary")).toHaveCount(0);
+    await expect(seen(page, "radar-head")).not.toContainText("has nothing");
   });
 }
 
@@ -110,6 +111,7 @@ test("a page left open without being drawn again stops saying on time", async ({
   await page.route("**/radar*", (r) => r.abort());
   await page.clock.fastForward(180_000);
   await expect(seen(page, "radar-head").locator('[data-sourced="late"]')).toContainText("this may no longer hold");
+  await expect(seen(page, "radar-sentence")).toContainText("Load it again");
 });
 
 test("an edition with only its date: every missing part is named", async ({ page }) => {
@@ -119,7 +121,7 @@ test("an edition with only its date: every missing part is named", async ({ page
   await expect(lacks).toContainText("Not in this radar:");
   for (const part of ["summary", "names", "calendar", "scorecard"]) await expect(lacks).toContainText(part);
   await expect(seen(page, "radar-names")).toHaveCount(0);
-  await expect(seen(page, "radar-prices")).toHaveText("It does not say when its prices are from");
+  await expect(seen(page, "radar-prices")).toHaveText("It does not say when its prices are from.");
 });
 
 test("parts that are there and empty say so", async ({ page }) => {
@@ -146,7 +148,7 @@ test("a hostile document is only words: no script, no link, no picture, no stret
   const html = await page.content();
   expect(html).not.toContain("report-7f3a");
   expect(html).not.toContain(radarSchema.properties.report_url.pattern.replace(/[\\^]/g, "").replace("https://", ""));
-  await expect(seen(page, "radar-lacks")).toContainText("2 figures could not be");
+  await expect(seen(page, "radar-lacks")).toContainText("2 figures in it cannot be right");
   await noSideways(page);
   expect(outside).toEqual([]);
   if (isMobile) expect(await scan(page)).toEqual([]);

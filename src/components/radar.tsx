@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LiveAge, Sourced } from "@/components/client/ages";
+import { AgedWords, LiveAge, Sourced } from "@/components/client/ages";
 import { LocalTime } from "@/components/client/local-time";
 import { PendingMark } from "@/components/client/pending-mark";
 import { NyTime } from "@/components/ny-time";
@@ -26,6 +26,10 @@ const WORDS = "whitespace-pre-line [overflow-wrap:anywhere]";
 export const radarHref = (day: string) => `/radar?day=${day}`;
 const LINK = "text-primary inline-flex min-h-11 items-center text-sm font-semibold underline";
 
+// "Blocks nothing" is true while options-clone leaves its radar_avoid and radar_risk gates unset (universe.py): change
+// the sentence with them.
+const AVOID_WORDS = "The radar's opinion. This list blocks nothing on the desk.";
+
 /** A figure the document does not give, or that could not be read: a dash, and said in words to a screen reader. */
 const NotGiven = () => (
   <>
@@ -33,8 +37,11 @@ const NotGiven = () => (
     <span className="sr-only">not given</span>
   </>
 );
-const Price = ({ v }: { v: number | null }) => (v === null ? <NotGiven /> : <>{price(v)}</>);
+const Price = ({ v }: { v: number | null }) => (v === null ? <NotGiven /> : <>{v < 0.01 ? "under 0.01" : price(v)}</>);
 const Move = ({ v, tail = "%" }: { v: number | null; tail?: string }) => (v === null ? <NotGiven /> : <>{signed(v)}{tail}</>);
+
+/** The year of a date that is not in the edition's own year: a day and a month alone would read as this year's. */
+const OtherYear = ({ of, day }: { of: string | null; day: string }) => (of === null || of.slice(0, 4) === day.slice(0, 4) ? null : <strong> · in {of.slice(0, 4)}</strong>);
 
 function Cut({ n }: { n: number }) {
   return n > 0 ? <p data-testid="radar-cut" className="text-warn mt-2 text-xs font-semibold">{n} more in the document {n === 1 ? "is" : "are"} not drawn here.</p> : null;
@@ -57,6 +64,7 @@ export function RadarHead({ day, today, nowMs, stamp, status, read, before, next
   const view = read.ok ? read.data : null;
   const made = view ? madeAt(view.asOf, nowMs) : null;
   const atCheck = made === null ? null : ageAtCheckS(day, made);
+  const drawn = freshnessOf({ ageS: 0, lateAfterS: DRAW_LATE_AFTER_S });
   const badge = <Badge tone={status.tone} unknown={status.unknown} size="md">{status.word}</Badge>;
   const nextDue = next === null ? null : new Date(nyInstant(next, ...FIRST_READ)).toISOString();
   return (
@@ -64,24 +72,26 @@ export function RadarHead({ day, today, nowMs, stamp, status, read, before, next
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="radar-h" className="text-base font-semibold">{isToday ? "Today's radar" : "Radar"} for {dayWords(day, today)}</h2>
         {isToday ? null : <Badge tone="warn" size="md">{day < today ? "Older radar, not today's" : "A day to come"}</Badge>}
-        {isToday ? <Sourced f={freshnessOf({ ageS: 0, lateAfterS: DRAW_LATE_AFTER_S })} stamp={stamp} lateAfterS={DRAW_LATE_AFTER_S}>{badge}</Sourced> : badge}
+        {isToday ? <Sourced f={drawn} stamp={stamp} lateAfterS={DRAW_LATE_AFTER_S}>{badge}</Sourced> : badge}
       </div>
-      <p data-testid="radar-sentence" className="mt-2 text-sm">{status.sentence}{!read.ok && status.state === "not_known" && read.code !== "NO_EDITION" ? ` ${failureWords(read)}` : ""}</p>
+      <p data-testid="radar-sentence" className="mt-2 text-sm">
+        <AgedWords f={isToday ? drawn : null} stamp={stamp} lateAfterS={DRAW_LATE_AFTER_S} late="This page has not been drawn again for over a minute, so what it says of today may no longer hold. Load it again.">
+          {status.sentence}{!read.ok && status.state === "not_known" && read.code !== "NO_EDITION" ? ` ${read.reason === "not_found" ? "The api answered, but not in the way it says it holds none." : failureWords(read)}` : ""}
+        </AgedWords>
+      </p>
 
       {view ? (
         <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">Made</dt>
           <dd data-testid="radar-made">
-            {made === null ? <Badge tone="warn" unknown>Not known</Badge> : <><NyTime iso={view.asOf!} /><LocalTime iso={view.asOf!} />, <LiveAge ageS={Math.max(0, Math.round((nowMs - made) / 1000))} stamp={stamp} /></>}
+            {made === null ? <Badge tone="warn" unknown>Not known</Badge> : <><NyTime iso={new Date(made).toISOString()} /><LocalTime iso={new Date(made).toISOString()} />, <LiveAge ageS={Math.max(0, Math.round((nowMs - made) / 1000))} stamp={stamp} /></>}
           </dd>
-          {atCheck !== null && atCheck >= 0 ? (
+          {atCheck !== null && atCheck >= 0 && status.state !== "closed_day" ? (
             <>
               <dt className="text-muted-foreground">Age at the 08:55 check</dt>
               <dd>{duration(atCheck)}; the check allows {CHECK_MAX_AGE_H} h</dd>
             </>
           ) : null}
-          <dt className="text-muted-foreground">Its prices, in its words</dt>
-          <dd data-testid="radar-prices" className="[overflow-wrap:anywhere]">{view.pricesAsOf ?? "It does not say when its prices are from"}</dd>
         </dl>
       ) : status.state === "missing" || status.state === "awaited" ? (
         <p className="text-muted-foreground mt-2 text-sm">{sourceWords(SOURCES.radar)}</p>
@@ -111,7 +121,7 @@ function Lacks({ view }: { view: RadarView }) {
   const rows = [
     list ? `Not in this radar: ${list}. That does not mean there was nothing to say.` : null,
     view.repeated.length > 0 ? `Listed more than once, so check which row you read: ${view.repeated.slice(0, 10).join(", ")}${view.repeated.length > 10 ? " and more" : ""}.` : null,
-    view.badFigures > 0 ? `${view.badFigures} ${view.badFigures === 1 ? "figure" : "figures"} could not be a price or a percentage, and ${view.badFigures === 1 ? "is" : "are"} drawn as a dash.` : null,
+    view.badFigures > 0 ? `${view.badFigures} ${view.badFigures === 1 ? "figure in it cannot be right and is" : "figures in it cannot be right and are"} not shown.` : null,
   ].filter((x): x is string => x !== null);
   return rows.length === 0 ? null : (
     <ul data-testid="radar-lacks" className="border-warn/70 bg-warn-bg/30 rounded-card mt-3 space-y-1 border border-dashed p-3 text-sm [overflow-wrap:anywhere]">
@@ -128,14 +138,15 @@ export function RadarBody({ view, today }: { view: RadarView; today: string }) {
   return (
     <div data-testid="radar-body" className="space-y-4">
       <p className="text-muted-foreground text-xs">
-        From here down the words and figures are the radar&apos;s own, for {dayWords(view.day, today)}. The desk has not checked them, and they do not move with the market.
+        From here down the words and figures are the radar&apos;s own, for {dayWords(view.day, today)}. This page does not check them, and they do not move with the market. The options clone compares some of the prices at 08:55 New York; what it found is not shown here.
       </p>
+      <p data-testid="radar-prices" className="text-sm [overflow-wrap:anywhere]">{view.pricesAsOf ? `Its prices, in its own words: “${view.pricesAsOf}”` : "It does not say when its prices are from."}</p>
+      {view.title ? <p data-testid="radar-title" className="text-sm font-semibold [overflow-wrap:anywhere]">{view.title}</p> : null}
       {view.summary !== null || mood || view.gauges !== null ? (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:items-start">
           {view.summary !== null ? (
             <Card aria-labelledby="radar-sum-h" data-testid="radar-summary">
               <CardTitle id="radar-sum-h">Summary</CardTitle>
-              {view.title ? <p className="text-muted-foreground mt-1 text-sm [overflow-wrap:anywhere]">{view.title}</p> : null}
               <p className={cn("mt-2 max-w-prose text-sm leading-6", WORDS)}>{view.summary}</p>
             </Card>
           ) : null}
@@ -155,7 +166,7 @@ export function RadarBody({ view, today }: { view: RadarView; today: string }) {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 empty:hidden lg:grid-cols-2 lg:items-start">
         {view.lists ? <Lists lists={view.lists} /> : null}
         {view.avoid ? <Avoid avoid={view.avoid} /> : null}
-        {view.calendar ? <Events calendar={view.calendar} /> : null}
+        {view.calendar ? <Events calendar={view.calendar} day={view.day} /> : null}
         {view.scorecard ? <Scorecard view={view} scorecard={view.scorecard} /> : null}
       </div>
       {view.footnote || view.namesReport ? (
@@ -174,7 +185,7 @@ function Gauges({ gauges }: { gauges: NonNullable<RadarView["gauges"]> }) {
     <>
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {gauges.rows.map((g, i) => {
-          const good = g.change === null || g.change === 0 || g.better === null ? null : g.change > 0 === (g.better === "up");
+          const good = g.change === null || Math.abs(g.change) < 0.005 || g.better === null ? null : g.change > 0 === (g.better === "up");
           return (
             <div key={i} className="bg-inset border-border rounded-card min-w-0 border p-2 [overflow-wrap:anywhere]">
               <dt className="eyebrow">{g.label}</dt>
@@ -199,24 +210,24 @@ function Names({ names }: { names: Part<RadarName> }) {
   return (
     <Card aria-labelledby="radar-names-h" data-testid="radar-names">
       <CardTitle id="radar-names-h">Names ({n})</CardTitle>
-      <p className="text-muted-foreground mt-1 text-sm">A name here is not a trade and not an order. The options clone chooses its own names.</p>
+      <p className="text-muted-foreground mt-1 text-sm">A name here is not a trade and not an order. The options clone does not trade from this list: it takes its names from the options edition.</p>
       {n === 0 ? (
         <None>It lists no names.</None>
       ) : (
-        <div className="border-border mt-3 overflow-hidden rounded-md border">
+        <div className="border-border mt-3 overflow-x-auto rounded-md border">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">The radar&apos;s names with the prices it gives</caption>
             <thead className="bg-muted text-xs">
               <tr>
                 <th scope="col" className="p-2">Name</th>
-                <th scope="col" className="p-2 text-right">Price then</th>
+                <th scope="col" className="p-2 text-right">Its price</th>
                 <th scope="col" className="p-2 text-right">Change</th>
                 <th scope="col" className={cn("p-2 text-right", WIDE)}>Support</th>
                 <th scope="col" className={cn("p-2 text-right", WIDE)}>Resistance</th>
                 <th scope="col" className={cn("p-2", WIDE)}>Stance</th>
               </tr>
             </thead>
-            {names.rows.map((t, i) => <NameRows key={i} t={t} />)}
+            {keyed(names.rows).map(([key, t]) => <NameRows key={key} t={t} />)}
           </table>
         </div>
       )}
@@ -225,8 +236,18 @@ function Names({ names }: { names: Part<RadarName> }) {
   );
 }
 
+/** Each name's own key, its symbol: a newer edition may order them anew, and an opened row must stay that name's. */
+function keyed(rows: RadarName[]): [string, RadarName][] {
+  const seen = new Map<string, number>();
+  return rows.map((t) => {
+    const n = (seen.get(t.symbol) ?? 0) + 1;
+    seen.set(t.symbol, n);
+    return [`${t.symbol} ${n}`, t];
+  });
+}
+
 function NameRows({ t }: { t: RadarName }) {
-  const rest = t.more.length > 0 || t.notes.rows.length > 0 || t.lists.length > 0;
+  const rest = t.more.length > 0 || t.notes.rows.length > 0 || t.lists.rows.length > 0;
   return (
     <tbody data-testid="radar-name" className="border-border border-t">
       <tr>
@@ -251,7 +272,8 @@ function NameRows({ t }: { t: RadarName }) {
           {t.why ? <p className={cn("max-w-prose text-sm", WORDS)}>{t.why}</p> : null}
           {rest ? (
             <Explain className="mt-1" summary={<>More<span className="sr-only"> on {t.symbol}</span></>}>
-              {t.lists.length > 0 ? <p className="text-sm [overflow-wrap:anywhere]"><span className="text-muted-foreground">On:</span> {t.lists.join(", ")}</p> : null}
+              {t.lists.rows.length > 0 ? <p className="text-sm [overflow-wrap:anywhere]"><span className="text-muted-foreground">On:</span> {t.lists.rows.join(", ")}</p> : null}
+              <Cut n={t.lists.cut} />
               {t.more.length > 0 ? (
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
                   {t.more.map((m) => (
@@ -308,7 +330,7 @@ function Avoid({ avoid }: { avoid: NonNullable<RadarView["avoid"]> }) {
   return (
     <Card aria-labelledby="radar-avoid-h" data-testid="radar-avoid">
       <CardTitle id="radar-avoid-h">Names it says to avoid</CardTitle>
-      <p className="text-muted-foreground mt-1 text-sm">The radar&apos;s opinion. This list blocks nothing on the desk.</p>
+      <p className="text-muted-foreground mt-1 text-sm">{AVOID_WORDS}</p>
       {avoid.rows.length === 0 ? <None>It names none.</None> : null}
       <ul className="divide-border mt-2 divide-y">
         {avoid.rows.map((a, i) => (
@@ -327,7 +349,7 @@ function Avoid({ avoid }: { avoid: NonNullable<RadarView["avoid"]> }) {
 const KIND: Record<string, string> = { macro: "Economy", earnings: "Earnings", holiday: "Holiday", other: "Other" };
 const IMPACT = { high: { tone: "warn", word: "High impact" }, medium: { tone: "info", word: "Medium impact" }, low: { tone: "neutral", word: "Low impact" } } as const;
 
-function Events({ calendar }: { calendar: NonNullable<RadarView["calendar"]> }) {
+function Events({ calendar, day }: { calendar: NonNullable<RadarView["calendar"]>; day: string }) {
   return (
     <Card aria-labelledby="radar-cal-h" data-testid="radar-calendar">
       <CardTitle id="radar-cal-h">What is coming</CardTitle>
@@ -338,6 +360,8 @@ function Events({ calendar }: { calendar: NonNullable<RadarView["calendar"]> }) 
           <li key={i} className="py-2 text-sm [overflow-wrap:anywhere]">
             <p className="text-muted-foreground text-xs">
               {e.at !== null ? <><NyTime iso={e.at} /><LocalTime iso={e.at} /></> : <>{e.day === null ? "Date not readable" : <NyTime iso={e.day} />}, {e.timeUnread ? "time not readable" : "no time given"}</>}
+              <OtherYear of={e.day} day={day} />
+              {e.day !== null && e.day < day ? <strong> · before this radar&apos;s day</strong> : null}
             </p>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold">{e.label}</span>
@@ -357,7 +381,7 @@ function Scorecard({ view, scorecard }: { view: RadarView; scorecard: NonNullabl
     <Card aria-labelledby="radar-score-h" data-testid="radar-scorecard">
       <CardTitle id="radar-score-h">How its lists did</CardTitle>
       <p className="text-muted-foreground mt-1 text-sm">
-        The radar marking itself{view.scorecardDay ? <>, for <NyTime iso={view.scorecardDay} /></> : ", for a session it does not name"}. These are not the desk&apos;s trades.
+        The radar marking itself{view.scorecardDay ? <>, for <NyTime iso={view.scorecardDay} /><OtherYear of={view.scorecardDay} day={view.day} /></> : view.scorecardDayUnread ? ", for a session whose date cannot be read" : ", for a session it does not name"}. These are not the desk&apos;s trades.
       </p>
       {scorecard.rows.length === 0 ? <None>It scores no lists.</None> : null}
       <ul className="divide-border mt-2 divide-y">
@@ -410,7 +434,7 @@ export function OtherDays({ day, today, older }: { day: string; today: string; o
       <form action="/radar" method="get" className="mt-3 flex flex-wrap items-end gap-3">
         <label className="text-sm">
           <span className="text-muted-foreground block">Any day</span>
-          <input type="date" name="day" required max={today} defaultValue={isDay(day) && day <= today ? day : today} className="border-border bg-card mt-1 min-h-11 rounded-md border px-3" />
+          <input type="date" name="day" required max={today} defaultValue={isDay(day) && day <= today ? day : today} className="border-border bg-card mt-1 min-h-11 rounded-md border px-3 dark:[color-scheme:dark]" />
         </label>
         <button type="submit" className="border-border bg-card hover:bg-muted min-h-11 rounded-md border px-4 text-sm font-medium">Open</button>
       </form>

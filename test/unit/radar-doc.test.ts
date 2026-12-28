@@ -66,6 +66,27 @@ describe("a radar edition from the api", () => {
     expect(v.names!.rows).toHaveLength(200);
     expect(v.names!.cut).toBe(250);
   });
+  it("leaves names out, and counts them, before their notes weigh too much to draw", () => {
+    const v = parse({ tickers: Array.from({ length: 180 }, (_, i) => ({ symbol: `A${i}`, notes: Array.from({ length: 12 }, () => ({ text: "n".repeat(1500) })) })) })!;
+    expect(v.names!.rows.length + v.names!.cut).toBe(180);
+    expect(JSON.stringify(v).length).toBeLessThan(600_000);
+    expect(v.names!.rows.length).toBeGreaterThan(10);
+  });
+  it("names a repeated symbol even when its second row is left out", () => {
+    expect(parse({ tickers: [...Array.from({ length: 249 }, (_, i) => ({ symbol: `S${i}` })), { symbol: "S0" }] })!.repeated).toEqual(["S0"]);
+  });
+  it("cuts a name's own lists too, and says how many were left out", () => {
+    const v = parse({ tickers: [{ symbol: "AAA", lists: Array.from({ length: 20 }, (_, i) => `LIST ${i}`) }] })!;
+    expect(v.names!.rows[0]!.lists).toMatchObject({ cut: 8 });
+    expect(v.names!.rows[0]!.lists.rows).toHaveLength(12);
+  });
+  it("counts a bad figure wherever it stands", () => {
+    expect(parse({ tickers: [{ symbol: "AAA", premarket_price: 0, rs13: 1e9 }], gauges: [{ label: "G", value: "1", change: 1e9 }], scorecard: [{ list: "L", benchmark_move_pct: 1e9 }] })!.badFigures).toBe(4);
+  });
+  it("tells a scorecard day that is no date from one that is not given", () => {
+    expect(parse({ scorecard_session: "2027-02-31" })).toMatchObject({ scorecardDay: null, scorecardDayUnread: true });
+    expect(parse()).toMatchObject({ scorecardDay: null, scorecardDayUnread: false });
+  });
   it("cleans every word it hands on", () => {
     const evil = "ok\u202Eevil\u200B";
     const v = parse({

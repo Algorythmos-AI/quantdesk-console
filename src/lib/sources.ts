@@ -40,7 +40,7 @@ export const SOURCES = {
   radar: {
     what: "the pre-market radar",
     sender: "the owner's cloud routines, through the api's ingest route",
-    phase: "each session day, before the options clone first looks for it at 06:45 New York",
+    phase: "when the routine runs on each session day, before the options clone first looks for it at 06:45 New York",
   },
   tca: {
     what: "execution-quality (TCA) reports",

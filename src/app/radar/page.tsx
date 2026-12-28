@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CALENDAR_BACK_DAYS } from "@/lib/morning-input";
 import { nyDate, nyDayBefore } from "@/lib/ny";
-import { dayParam, nextSession, olderDays, radarStatus, sessionOf } from "@/lib/radar";
+import { dayParam, nextSession, olderDays, radarStatus, sessionOf, sessionOver } from "@/lib/radar";
 import { readCalendar, readCalendarAhead, readRadar } from "@/lib/reads";
 import { isNoneYet } from "@/lib/sources";
 import { stampNow } from "@/lib/stamp";
@@ -45,10 +45,9 @@ export default async function RadarPage({ searchParams }: { searchParams: Promis
             {([read, [ahead = null, back = null]]) => {
               const session = sessionOf([ahead, back], day);
               const status = radarStatus({ day, today, nowMs, session, read: read.ok ? { kind: "here", asOf: read.data.asOf } : isNoneYet(read) ? { kind: "none" } : { kind: "failed" } });
-              const close = ahead?.days.find((d) => d.date === today)?.close ?? null;
               return (
                 <div className="space-y-4">
-                  <RadarHead day={day} today={today} nowMs={nowMs} stamp={nowMs} status={status} read={read} before={olderDays(back, day)?.[0] ?? null} next={nextSession(ahead, nowMs)} over={close !== null && nowMs >= Date.parse(close)} />
+                  <RadarHead day={day} today={today} nowMs={nowMs} stamp={nowMs} status={status} read={read} before={olderDays(back, day)?.[0] ?? null} next={nextSession(ahead, nowMs)} over={sessionOver(ahead, today, nowMs)} />
                   {read.ok ? <RadarBody view={read.data} today={today} /> : null}
                 </div>
               );

@@ -1,6 +1,7 @@
 import type { PreMarketRadarEditionPublishedByTheStocksdeltaRadarAfterEachRun as RadarDoc } from "@/gen/ingest_radar";
+import { price, signed } from "./format";
 import { nyInstant } from "./ny";
-import { figure, isDay, plain } from "./radar";
+import { figure, isDay, PCT_BELOW, plain } from "./radar";
 import { isRadarDoc } from "./schemas";
 
 // A radar edition as the page may draw it. The document comes from an outside routine and is not trusted: it is held
@@ -28,7 +29,7 @@ export interface RadarName {
   resistance: number | null;
   tag: "new" | "risk" | null;
   stance: string | null;
-  lists: string[];
+  lists: Part<string>;
   why: string | null;
   /** The other figures the edition gives for the name, labelled; one it does not give is not here. */
   more: { label: string; text: string }[];
@@ -63,16 +64,20 @@ export interface RadarView {
   avoid: Part<{ symbols: string | null; price: string | null; why: string | null }> | null;
   calendar: Part<RadarEvent> | null;
   scorecardDay: string | null;
+  /** The scorecard names a session, and it is no date that exists. */
+  scorecardDayUnread: boolean;
   scorecard: Part<{ list: string; avg: number | null; benchmark: string | null; benchmarkMove: number | null; hits: { n: number; of: number } | null; hitLabel: string | null }> | null;
   /** The parts this edition does not carry, which is not the same as carrying them empty. */
   absent: string[];
   /** Symbols with more than one row among the names. */
   repeated: string[];
-  /** Figures that were given and cannot be a price or a percentage: drawn as a dash. */
+  /** Figures that were given and cannot be right: a dash in a column, left out elsewhere. */
   badFigures: number;
 }
 
 export const NAMES_AT_MOST = 200;
+/** Characters of names and notes together: the page is drawn again every few seconds, so it may not weigh megabytes. */
+const NAMES_TEXT_AT_MOST = 500_000;
 const ROWS_AT_MOST = 60;
 const NOTES_AT_MOST = 12;
 
@@ -91,8 +96,8 @@ export function parseRadar(b: unknown, day: string): RadarView | null {
 
 function viewOf(d: RadarDoc): RadarView {
   let badFigures = 0;
-  const num = (v: number | null | undefined): number | null => {
-    const n = figure(v);
+  const num = (v: number | null | undefined, below?: number): number | null => {
+    const n = figure(v, below);
     if (n === null && v != null) badFigures += 1;
     return n;
   };
@@ -102,38 +107,48 @@ function viewOf(d: RadarDoc): RadarView {
     badFigures += 1;
     return null;
   };
+  const move = (v: number | null | undefined) => num(v, PCT_BELOW);
   const line = (v: unknown): string | null => plain(v)?.replace(/\n+/g, " ") ?? null;
 
+  /** "3 of 5"; more hits than there were names is a fault, counted as one. */
+  const hitsOf = (n: number | null | undefined, of: number | null | undefined) => {
+    if (n == null || of == null) return null;
+    if (n <= of) return { n, of };
+    badFigures += 1;
+    return null;
+  };
   const nameOf = (t: NonNullable<RadarDoc["tickers"]>[number]): RadarName => {
     const more: RadarName["more"] = [];
-    const add = (label: string, n: number | null, digits: number, tail = "") => {
-      if (n !== null) more.push({ label, text: `${n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}${tail}` });
+    const add = (label: string, n: number | null, text: (n: number) => string) => {
+      if (n !== null) more.push({ label, text: text(n) });
     };
-    add("Before the open", cost(t.premarket_price), 2);
-    add("Support 2", cost(t.support_2), 2);
-    add("To support", num(t.to_support_pct), 2, "%");
-    add("To resistance", num(t.to_resistance_pct), 2, "%");
-    add("52-week high", cost(t.high_52w), 2);
-    add("From the high", num(t.off_high_pct), 2, "%");
-    add("MA 10", cost(t.ma10), 2);
-    add("MA 20", cost(t.ma20), 2);
-    add("MA 40", cost(t.ma40), 2);
-    add("Averages it is above", num(t.above_mas), 0);
-    add("RS 13", num(t.rs13), 2);
-    add("RS 26", num(t.rs26), 2);
-    add("Volume ratio", num(t.volume_ratio), 2);
-    add("Evidence grade (1 to 3)", num(t.evidence_grade), 0);
-    add("Chart grade (1 to 3)", num(t.chart_grade), 0);
+    const pct = (n: number) => `${signed(n)}%`;
+    const two = (n: number) => n.toFixed(2);
+    add("Before the open", cost(t.premarket_price), price);
+    add("Support 2", cost(t.support_2), price);
+    add("To support", move(t.to_support_pct), pct);
+    add("To resistance", move(t.to_resistance_pct), pct);
+    add("52-week high", cost(t.high_52w), price);
+    add("From the high", move(t.off_high_pct), pct);
+    add("Moving average (10)", cost(t.ma10), price);
+    add("Moving average (20)", cost(t.ma20), price);
+    add("Moving average (40)", cost(t.ma40), price);
+    add("Moving averages it is above", num(t.above_mas), String);
+    add("Relative strength (13)", num(t.rs13), two);
+    add("Relative strength (26)", num(t.rs26), two);
+    add("Volume ratio", num(t.volume_ratio), two);
+    add("Evidence grade (1 to 3)", num(t.evidence_grade), String);
+    add("Chart grade (1 to 3)", num(t.chart_grade), String);
     return {
       symbol: line(t.symbol) ?? NO_NAME,
       company: line(t.company),
       price: cost(t.price),
-      changePct: num(t.change_pct),
+      changePct: move(t.change_pct),
       support: cost(t.support),
       resistance: cost(t.resistance),
       tag: t.tag ?? null,
       stance: line(t.stance),
-      lists: (t.lists ?? []).slice(0, NOTES_AT_MOST).flatMap((x) => line(x) ?? []),
+      lists: part(t.lists, NOTES_AT_MOST, (x) => line(x) ?? NO_NAME) ?? { rows: [], cut: 0 },
       why: plain(t.why),
       more,
       notes: part(t.notes, NOTES_AT_MOST, (n) => ({ label: line(n.label), text: plain(n.text), source: line(n.source), date: line(n.date), confidence: n.confidence ?? null })) ?? { rows: [], cut: 0 },
@@ -157,11 +172,19 @@ function viewOf(d: RadarDoc): RadarView {
   const order = (e: RadarEvent) => `${e.day ?? "9999-99-99"} ${e.time ?? "99:99"}`;
 
   const names = part(d.tickers, NAMES_AT_MOST, nameOf);
+  if (names) {
+    let left = NAMES_TEXT_AT_MOST;
+    const fits = names.rows.findIndex((n) => (left -= JSON.stringify(n).length) < 0);
+    if (fits >= 0) names.cut += names.rows.splice(fits).length;
+  }
   const calendar = part(d.calendar, ROWS_AT_MOST, eventOf);
   calendar?.rows.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   const seen = new Set<string>();
   const repeated = new Set<string>();
-  for (const n of names?.rows ?? []) (seen.has(n.symbol) ? repeated : seen).add(n.symbol);
+  for (const t of d.tickers ?? []) {
+    const s = line(t.symbol) ?? NO_NAME;
+    (seen.has(s) ? repeated : seen).add(s);
+  }
 
   const parts = {
     summary: plain(d.summary),
@@ -171,10 +194,10 @@ function viewOf(d: RadarDoc): RadarView {
     avoid: part(d.avoid, ROWS_AT_MOST, (a) => ({ symbols: line(a.symbols), price: line(a.price), why: plain(a.why) })),
     scorecard: part(d.scorecard, ROWS_AT_MOST, (s) => ({
       list: line(s.list) ?? NO_NAME,
-      avg: num(s.avg_move_pct),
+      avg: move(s.avg_move_pct),
       benchmark: line(s.benchmark),
-      benchmarkMove: num(s.benchmark_move_pct),
-      hits: s.hits != null && s.total != null && s.hits <= s.total ? { n: s.hits, of: s.total } : null,
+      benchmarkMove: move(s.benchmark_move_pct),
+      hits: hitsOf(s.hits, s.total),
       hitLabel: line(s.hit_label),
     })),
   };
@@ -202,6 +225,7 @@ function viewOf(d: RadarDoc): RadarView {
     names,
     calendar,
     scorecardDay: d.scorecard_session != null && isDay(d.scorecard_session) ? d.scorecard_session : null,
+    scorecardDayUnread: d.scorecard_session != null && !isDay(d.scorecard_session),
     absent,
     repeated: [...repeated],
     badFigures,
