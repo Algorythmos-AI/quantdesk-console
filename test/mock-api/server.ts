@@ -29,7 +29,7 @@ try {
   process.exit(1);
 }
 
-type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "scorecard" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "trades_priced" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread" | "armed_snapshots_down";
+type Scenario = "default" | "down" | "stale" | "latched" | "unprotected" | "few_trades" | "scorecard" | "kill_unaudited" | "bad_rows" | "flag_no_stop_id" | "no_edition" | "first_live" | "options_trade" | "readiness_api" | "aging" | "old_mark" | "control_old" | "bad_budget" | "hang" | "slow" | "pane_fault" | "many_orders" | "overnight" | "held" | "mixed_protection" | "two_accounts" | "other_account_only" | "bad_account_row" | "no_readable_row" | "huge_limits" | "zero_budget" | "zero_caps" | "stale_service" | "reconcile_down" | "tape_headroom_low" | "no_tape_headroom" | "calendar_stale" | "unlisted_failing" | "status_only_degraded" | "unknown_status_check" | "duplicate_check" | "unnamed_checks" | "no_events_today" | "env_paper" | "env_v1" | "env_paper_late" | "env_mismatch" | "oto_stop_fill" | "refusal_codes" | "closed_today" | "one_engine_funded" | "disarmed_held" | "disarmed_holding" | "disarm_not_taken_up" | "disarmed_control_old" | "trades_unlisted" | "trades_priced" | "night_story" | "expiry_half_day" | "expiry_no_calendar" | "unprotected_killed" | "delivered" | "partly_protected" | "snapshots_down" | "trades_skipped" | "over_limit_unread" | "armed_snapshots_down";
 let scenario: Scenario = "default";
 let fx: Fixtures = buildFixtures(Date.now());
 let auditSeq = 1;
@@ -385,6 +385,40 @@ function view(): Fixtures {
     ];
     t.open = 1;
     t.unpriced = 0;
+  }
+  if (scenario === "night_story") {
+    // The last finished session of the clone, whatever day the tests run: two trades, one buy that got nothing, and three
+    // refusals, one of them a fault. The other trader sent nothing.
+    const now2 = Date.now();
+    const weekday = (d: string) => ![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay());
+    const today = nyDay8(now2).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+    let day = today;
+    while (!weekday(day) || (day === today && now2 < nyInstant(day, 16, 0))) day = new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    let seq = 0;
+    const events: Record<string, unknown>[] = [];
+    const ev = (n: number, hh: number, mm: number, o: Record<string, unknown>) => {
+      const id = intentId("options_clone", nyInstant(day, 12, 0), n);
+      const leg = typeof o.leg === "string" ? `${id}-${o.leg}` : null;
+      const { leg: _, ...rest } = o;
+      events.push(orderEvent("options_clone", nyInstant(day, hh, mm) + seq * 1000, 7000 + seq++, n, { intent_id: id, client_order_id: leg, ...rest }));
+      return id;
+    };
+    const buy = (n: number, hh: number, mm: number, price: number) => {
+      ev(n, hh, mm, { event: "intent_received" });
+      ev(n, hh, mm, { event: "sent", leg: "e1", broker_order_id: `b-n${n}` });
+      ev(n, hh, mm, { event: "fill", leg: "e1", broker_order_id: `b-n${n}`, broker_status: "filled", qty_filled: 1, avg_price: price });
+      return ev(n, hh, mm, { event: "protected", leg: "p1", broker_order_id: `b-s${n}` });
+    };
+    const won = buy(0xa1, 10, 5, 0.8);
+    ev(0xa2, 10, 40, { event: "rejected", reason_code: "SPREAD_TOO_WIDE" });
+    const lost = buy(0xa3, 11, 15, 0.75);
+    ev(0xa4, 12, 30, { event: "sent", leg: "e1", broker_order_id: "b-na4" });
+    ev(0xa4, 12, 45, { event: "cancel_confirmed", leg: "e1", broker_order_id: "b-na4", broker_status: "canceled" });
+    ev(0xa5, 13, 20, { event: "rejected", reason_code: "SPREAD_TOO_WIDE" });
+    ev(0xa6, 14, 10, { event: "rejected", reason_code: "ACCOUNT_UNREADABLE" });
+    f.orders = events.map((event, i) => ({ id: i + 1, event })).reverse();
+    const row = (intent_id: string, entry: number, usd: number, hh: number, o: Record<string, unknown>) => ({ intent_id, engine: "options_clone", asset_class: "option", symbol: "SPY", side: "buy", qty: 1, entry_avg: entry, exit_avg: Math.round((entry + usd / 100) * 100) / 100, realised_usd: usd, max_loss_usd: 20, r: usd / 20, closed_at: iso(nyInstant(day, hh, 50)), entry_seen: entry, ...o });
+    Object.assign(f.trades as object, { trades: [row(lost, 0.75, -20, 11, { ended_by: "stop", exit_reason: null, entry_reason: "ENTRY_MADE_UP" }), row(won, 0.8, 18, 10, { ended_by: "bot", exit_reason: "EXIT_INVENTED", entry_reason: "ENTRY_INVENTED" })], open: 0, unpriced: 0, unfilled: 1 });
   }
   if (scenario === "no_edition") f.focus = { ...f.focus, session: "2020-01-02" };
   if (scenario === "options_trade" || scenario === "expiry_half_day" || scenario === "expiry_no_calendar" || scenario === "old_mark" || scenario === "overnight" || scenario === "oto_stop_fill" || scenario === "refusal_codes") {

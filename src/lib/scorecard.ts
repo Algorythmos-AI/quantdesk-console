@@ -59,7 +59,7 @@ export interface EntryCost {
 }
 
 const NOT_KNOWN = "Not known";
-function endingName(t: BookedTrade): string {
+export function endingName(t: BookedTrade): string {
   switch (t.endedBy) {
     case "stop":
       return "The stop order sold it";
@@ -74,7 +74,7 @@ function endingName(t: BookedTrade): string {
   }
 }
 /** The setup's name is only ever the bot's own code, read from the data: no name or explanation of one stands in this code. */
-function setupName(t: BookedTrade): string {
+export function setupName(t: BookedTrade): string {
   // One trader writes ENTRY_ before the setup, another the setup alone; ENTRY by itself names none.
   const code = (t.entryReason ?? "").replace(/^ENTRY(_|$)/, "");
   const w = words(code).trim();
