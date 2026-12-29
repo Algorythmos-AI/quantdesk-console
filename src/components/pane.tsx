@@ -122,7 +122,7 @@ export async function controlLists(desk: Promise<Desk>) {
   const [d, deliveries] = await Promise.all([desk, deliveryList()]);
   // D-032: each account's environment from its latest snapshot, for the arm dialog.
   const envs = envByAccount(Object.values(d.snapshots).flatMap((r) => (r.ok ? r.data.rows : [])));
-  return { accounts: accountsOf(d), engines: d.engines, deliveries, envs };
+  return { accounts: accountsOf(d), engines: d.engines, deliveries, envs, kills: d.control.ok ? (d.control.data.killsOnFile ?? null) : null };
 }
 
 /**
@@ -134,7 +134,7 @@ export function Controls({ lists }: { lists: ReturnType<typeof controlLists> }) 
     <div data-testid="controls">
       <ControlBarHost />
       <Late name="The lists of the owner controls">
-        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} envs={l.envs} stamp={stampNow()} />}</When>
+        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} envs={l.envs} kills={l.kills} stamp={stampNow()} />}</When>
       </Late>
     </div>
   );

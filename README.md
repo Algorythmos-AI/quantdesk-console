@@ -83,11 +83,13 @@ kill 1/2/3, kill clear (with a reason code and a one-time step-up code), disarm,
   whose answers were in when the clear was sent. A kill still on its way then, or sent while the clear was out, keeps its
   line when that clear is done: which of the two the api took second is not known. A kill is sent with `keepalive`, so a reload or a
   closed tab does not cancel it, and the browser asks before leaving the page while any call is out.
-- Known gap: a clear and a kill on the same scope can be out at the same time, and the api applies them in the order it
-  gets them, with no check that the kill file is the one the clear was meant for. If the clear is taken second, the kill
-  is off again and both answers say done. The console marks both lines ("A clear was in flight when this kill was sent
-  … check the kill line") and draws the page again with each answer, so the top line shows what is so. Refusing the
-  clear when the kill file changed is a change to the api's contract and is not in this console.
+- A clear names the kill its dialog showed (`seen`: the state and the `id` of that one kill file, from `kill_files` in the
+  control state). The dialog holds on to what it first showed. When a later read has another kill there, the same level set
+  again included, it says so, sends nothing (no one-time code is used up) and waits for "show this one". The api compares
+  again, under the lock of the kill folder: any other kill stays, and the answer says which is in force and whether the
+  code was used. An api that serves no `kill_files`, or a file it cannot name, means no clear is sent: the host command is
+  the way then. A clear and a kill can still be out at the same time; the two marked lines ("A clear was in flight when
+  this kill was sent … check the kill line") stay, though a clear can no longer take off a kill it did not show.
 - A kill or a clear is sent to the scope its dialog shows. Both open on "Every engine" each time, whatever an earlier dialog
   was left on. If the engine picked leaves the engines list while the dialog is open, it is shown as "no longer listed",
   never as "Every engine", and nothing is sent for it; "Every engine" can always be picked. The last-resort screen's kills

@@ -322,6 +322,9 @@ function view(): Fixtures {
   const k = (f.control as { kill: { root: { state: number | null }; engines: Record<string, { state: number | null; source: string | null }> } }).kill;
   // "unprotected_killed": the owner's root kill 1 is set while a position has no stop at the broker.
   if (scenario === "unprotected_killed") k.root.state = 1;
+  // Each kill file by itself, before the merge below, named as the api names it (control.kill_looks).
+  const onFile = (where: string, state: number | null) => ({ ...killOf(where, state), unreadable: false, actor: state === null ? null : "owner" });
+  Object.assign(f.control as object, { kill_files: { root: onFile("root", k.root.state), engines: Object.fromEntries(Object.entries(k.engines).map(([e, own]) => [e, onFile(e, own.state)])) } });
   for (const [e, own] of Object.entries(k.engines)) {
     const r = k.root.state;
     const merged = Math.max(r ?? 0, own.state ?? 0) || null;
@@ -467,6 +470,15 @@ function view(): Fixtures {
   return f;
 }
 
+// Which kill is in each file: every one that is set is another, the same level again included.
+let killsSet = 0;
+const killMade: Record<string, { n: number; ts: string; reason_code: string }> = {};
+const killOf = (where: string, state: number | null) => {
+  const made = state === null ? undefined : killMade[where];
+  return { state, id: state === null ? "none" : (made?.n ?? 0).toString(16).padStart(32, "0"), ts: made?.ts ?? null, reason_code: made?.reason_code ?? null };
+};
+const killIsMade = (where: string, reason: unknown) => (killMade[where] = { n: (killsSet += 1), ts: iso(Date.now()), reason_code: String(reason) });
+
 async function control(req: IncomingMessage, res: ServerResponse, action: string): Promise<void> {
   const body = await readBody(req);
   const h = req.headers;
@@ -514,19 +526,26 @@ async function control(req: IncomingMessage, res: ServerResponse, action: string
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
     target.state = doc.state;
+    killIsMade(doc.scope === "engine" ? String(doc.engine) : "root", doc.reason_code);
     endYes("kill", doc.reason_code);
     emit("snapshot");
     return send(res, 200, { record: { type: "kill", state: doc.state, scope: doc.scope }, audit: entry() });
   }
   if (action === "kill_clear") {
+    if (doc.seen === undefined) return send(res, 422, { error: "KILL_NOT_NAMED", codes: ["KILL_NOT_NAMED"] });
     const code = String(h["x-qd-step-up"] ?? "");
     if (!code) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_MISSING"] });
     if (code !== STEP_UP) return send(res, 403, { error: "STEP_UP_REFUSED", codes: ["STEP_UP_INVALID"] });
     if (typeof doc.reason_code !== "string" || !/^[A-Z0-9_]{2,32}$/.test(doc.reason_code)) return send(res, 422, { error: "INVALID", codes: ["INVALID"] });
     const target = doc.scope === "engine" ? ctl.kill.engines[String(doc.engine)] : ctl.kill.root;
     if (!target) return send(res, 422, { error: "UNKNOWN_ENGINE", codes: ["UNKNOWN_ENGINE"] });
+    const where = doc.scope === "engine" ? String(doc.engine) : "root";
+    const there = killOf(where, target.state as number | null);
+    const seen = doc.seen as { state: unknown; id: unknown };
+    if (seen.id !== there.id || seen.state !== there.state) return send(res, 422, { error: "KILL_CLEAR_REFUSED", codes: ["KILL_CHANGED", there.state === null ? "NO_KILL_IN_FORCE" : `KILL_${there.state}_IN_FORCE`] });
     const lowered = doc.lower_to === 1 || doc.lower_to === 2 ? doc.lower_to : null;
     target.state = lowered;
+    if (lowered !== null) killIsMade(where, doc.reason_code);
     endYes("kill_clear", doc.reason_code);
     return send(res, 200, { record: { type: "kill_clear", scope: doc.scope }, lowered_to: lowered, audit: entry() });
   }

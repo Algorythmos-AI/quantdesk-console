@@ -8,7 +8,7 @@ import { intentDay, nyDate } from "./ny";
 import { stampNow } from "./stamp";
 import { COMMITTED_READINESS, parseReadiness, type ReadinessDoc } from "./readiness";
 import { isAccountRef, isCalendarDoc, isDelivery, isEditionDoc, isEngineState, isOrderEvent, snapshotEnv } from "./schemas";
-import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, OrderEvent, Report, SnapshotRow } from "./types";
+import type { ArmRecord, AuditRow, Calendar, ControlState, Counted, DecisionsView, DeliveriesView, EditionView, Focus, HealthCheck, HealthView, TradesView, KillFile, KillOnFile, KillsOnFile, OrderEvent, Report, SnapshotRow } from "./types";
 
 // Typed reads of quantdesk-api. Each checks what came back against its shape and the data-class denylist; a response
 // that does not fit is a failed read ("invalid"), which every page draws as unknown.
@@ -43,6 +43,25 @@ function killFile(v: unknown): (KillFile & { source: string | null }) | null {
   if (!isObj(v) || typeof v.unreadable !== "boolean") return null;
   if (!(v.state === null || (isNum(v.state) && v.state >= 1 && v.state <= 3))) return null;
   return { state: v.state as number | null, unreadable: v.unreadable, source: isStr(v.source) ? v.source : null };
+}
+
+function killOnFile(v: unknown): KillOnFile | null {
+  const f = killFile(v);
+  if (!f || !isObj(v) || !(v.id === null || (isStr(v.id) && /^(none|[0-9a-f]{32})$/.test(v.id)))) return null;
+  const word = (x: unknown): string | null => (isStr(x) ? x : null);
+  return { state: f.state, id: v.id as string | null, unreadable: f.unreadable, actor: word(v.actor), reason_code: word(v.reason_code), ts: word(v.ts) };
+}
+
+/** What each kill file holds and is named by, whole or not at all: it is only for clearing, and the kill line needs none of it. */
+function killsOnFile(v: unknown): KillsOnFile | null {
+  if (!isObj(v) || !isObj(v.engines)) return null;
+  const out: KillsOnFile = {};
+  for (const [where, f] of [["root", v.root] as const, ...Object.entries(v.engines)]) {
+    const k = killOnFile(f);
+    if (!k) return null;
+    out[where] = k;
+  }
+  return out;
 }
 
 const isUsd = (v: unknown): v is number => isNum(v) && Number.isFinite(v) && v >= 0;
@@ -93,7 +112,7 @@ export function parseControlState(b: unknown): ControlState | null {
   }
   const h = b.audit_head;
   if (!isNum(h.seq) || !isStr(h.hash)) return null;
-  return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, audit_head: { seq: h.seq, hash: h.hash } };
+  return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, killsOnFile: killsOnFile(b.kill_files), audit_head: { seq: h.seq, hash: h.hash } };
 }
 
 /**
