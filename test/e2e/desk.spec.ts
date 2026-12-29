@@ -243,8 +243,10 @@ test.describe("owner controls: kill 1/2/3, disarm, arm with step-up", () => {
     await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "kill", { timeout: 15_000 });
     release();
     await expect(result).not.toContainText("Sending");
-    // The clear came second here: the kill is off again, the top line says what is so now, and the warning is still there.
-    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "armed", { timeout: 15_000 });
+    // The clear came second here and named what its dialog had shown: this kill was not there then, so it stays on.
+    await expect(result).toContainText("Not cleared: look again");
+    await expect(result).toContainText("In force now: kill 3");
+    await expect(page.getByTestId("desk-banner")).toHaveAttribute("data-state", "kill", { timeout: 15_000 });
     await expect(page.getByTestId("clear-race")).toHaveCount(2);
     // A later call does not take the warned kill's line away.
     await page.getByRole("button", { name: /^Kill 1/ }).click();

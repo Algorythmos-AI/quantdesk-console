@@ -44,6 +44,20 @@ export interface KillFile {
   /** True when the file could not be read: treated as in force (state 1). */
   unreadable: boolean;
 }
+/** One kill file by itself (`kill_files`), never the merge of root and engine: what a clear of it must name. */
+export interface KillOnFile {
+  state: number | null;
+  /** Stands for that very file: the same level set again has another. "none": no file. null: it cannot be named. */
+  id: string | null;
+  unreadable: boolean;
+  actor: string | null;
+  reason_code: string | null;
+  ts: string | null;
+  /** No kill file here, and yet the kill line has one for every engine that no kill file holds. */
+  otherwiseInForce?: boolean;
+}
+/** By where it applies: "root", or an engine. */
+export type KillsOnFile = Record<string, KillOnFile>;
 export interface ArmRecord {
   account_ref: string;
   budgets: { engine: string; usd: number }[];
@@ -67,6 +81,8 @@ export interface ControlState {
   as_of: string;
   arms: ArmState[];
   kill: { root: KillFile; engines: Record<string, KillFile & { source: string | null }> };
+  /** null or absent: the api does not serve it (an older one), or it could not be read. No clear is sent then. */
+  killsOnFile?: KillsOnFile | null;
   audit_head: { seq: number; hash: string };
 }
 

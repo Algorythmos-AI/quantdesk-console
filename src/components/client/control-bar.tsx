@@ -5,6 +5,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { armExpiry, armProblems as armProblemsOf, CLEAR_RACE_WORDS, CONTROL_CALL_HEADERS, controlKey, controlLabel, isKept, isSending, KILL_EFFECT, KILL_WORDS, killBody, pickAccount, postControl, sendRefusal, sentNow } from "@/lib/control-form";
+import { clearRefusal, killOnFileWords } from "@/lib/clear-seen";
 import { armEndProblem, armLengthHint } from "@/lib/arm-end";
 import { usd } from "@/lib/format";
 import { askConsole } from "./reach";
@@ -13,6 +14,7 @@ import { beginControlPost, controlCallsNow, dismissControlCall, endControlPost, 
 import { nyStamp } from "@/lib/ny";
 import { envGate, type EnvView } from "@/lib/desk-env";
 import { envWords } from "@/lib/env";
+import type { KillOnFile, KillsOnFile } from "@/lib/types";
 
 /**
  * The owner's controls: kill 1/2/3, clear a kill (with the step-up code), disarm, arm, and close a delivered position. Every call goes to the console's own `/api/control/*`, which carries
@@ -48,6 +50,8 @@ export interface ControlBarProps {
   listsAge?: React.ReactNode;
   /** Each account's environment from its latest snapshot (D-032); an account not in it is unknown. */
   envs?: Record<string, EnvView>;
+  /** Each kill file as last read; a clear names the one it showed. null or absent: not known, and no clear is sent. */
+  kills?: KillsOnFile | null;
 }
 
 type Pending =
@@ -59,7 +63,7 @@ type Pending =
 
 const field = "border-border bg-background min-h-11 w-full rounded-md border px-3 text-sm";
 
-export function ControlBar({ accounts, engines, deliveries = null, listsLate = false, listsAge = null, envs = {} }: ControlBarProps) {
+export function ControlBar({ accounts, engines, deliveries = null, listsLate = false, listsAge = null, envs = {}, kills = null }: ControlBarProps) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -74,6 +78,12 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   // Each step-up code has its own field: one typed for clearing a kill is never found filled in when arming.
   const [form, setForm] = useState({ scope: "root", reason: "OWNER", account: "", hours: "", armCode: "", clearCode: "", trade: "", day: "", week: "", positions: "", gross: "", clearReason: "", lowerTo: "", deliveryRef: "", deliveryQty: "" });
   const [budgets, setBudgets] = useState<Record<string, string>>({});
+  // The kill the clear dialog shows. It is taken once, when it is first shown for a scope, and does not follow later reads:
+  // what is sent names what the owner looked at. A read that differs is said, and only the owner's press on "show this one" takes it.
+  const [shown, setShown] = useState<{ scope: string; kill: KillOnFile } | null>(null);
+  const killNow = kills?.[form.scope] ?? null;
+  if (pending?.kind === "kill_clear" && killNow !== null && shown?.scope !== form.scope) setShown({ scope: form.scope, kill: killNow });
+  const killShown = shown?.scope === form.scope ? shown.kill : null;
   // Read against the current list on every draw: an account that is no longer listed is no longer picked.
   const account = pickAccount(form.account, accounts);
   // D-032: the picked account's environment, from its current snapshots, by the strip badge's own function. Arming is
@@ -84,6 +94,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
   const open = (p: Pending) => {
     // Every kill and every clear opens on "every engine": where an earlier dialog was left is never carried over.
     setForm((f) => ({ ...f, scope: "root" }));
+    setShown(null);
     setPending(p);
     setReview(false);
     dialog.current?.showModal();
@@ -133,6 +144,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     // Never a call naming no account, and never a close picked from a list that is late or no longer holds it: asked
     // again here, against the lists as they are now.
     if (refusalOf(pending) !== null) return;
+    if (pending.kind === "kill_clear" && clearRefusal(killShown, killNow) !== null) return;
     // Never an arming on an environment that is not known and current now (D-032).
     if (pending.kind === "arm" && envBlocks) return;
     // Never an arming the api would refuse for when it ends: the clock has moved since the review. Back to the form,
@@ -153,7 +165,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
     } else if (pending.kind === "disarm") {
       body = { account_ref: account };
     } else if (pending.kind === "kill_clear") {
-      const lower = form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) };
+      const lower = { ...(form.lowerTo === "" ? {} : { lower_to: Number(form.lowerTo) }), seen: { state: killShown?.state ?? null, id: killShown?.id } };
       body = form.scope === "root" ? { scope: "root", reason_code: form.clearReason.trim(), ...lower } : { scope: "engine", engine: form.scope, reason_code: form.clearReason.trim(), ...lower };
       headers["x-qd-step-up"] = form.clearCode.trim();
     } else if (pending.kind === "close_delivery") {
@@ -174,6 +186,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
 
   const problems = pending?.kind === "arm" ? armProblems(formNow) : [];
   const refusal = pending ? refusalOf(pending) : null;
+  const clearBlock = pending?.kind === "kill_clear" ? clearRefusal(killShown, killNow) : null;
   const noAccount = refusal === "no_account";
   const pickOne = refusal === "pick_account";
   // The engine picked for a kill or a clear is no longer in the list: it is shown as that, never as "every engine".
@@ -332,6 +345,18 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
                   </select>
                 </label>
                 {goneScopeLine}
+                {killShown ? <p className="text-sm" data-testid="clear-shown">{killOnFileWords(killShown)}</p> : null}
+                {clearBlock === "not_known" ? (
+                  <p className="text-bad text-sm" data-testid="clear-not-known">
+                    Which kill is set here is not known, so nothing can be cleared from here now. It opens when the kill is read. On the host: sudo qd-kill clear.
+                  </p>
+                ) : null}
+                {clearBlock === "changed" && killNow ? (
+                  <div className="text-bad space-y-2 text-sm" role="alert" data-testid="clear-changed">
+                    <p>This has changed since you opened it, so nothing is sent. Now: {killOnFileWords(killNow)}</p>
+                    <Button type="button" variant="outline" onClick={() => setShown({ scope: form.scope, kill: killNow })}>I have read it: show this one</Button>
+                  </div>
+                ) : null}
                 <label className="block text-sm">
                   Reason code (required: why it is safe to clear)
                   <input className={field} value={form.clearReason} onChange={set("clearReason")} pattern="[A-Z0-9_]{2,32}" required />
@@ -464,7 +489,7 @@ export function ControlBar({ accounts, engines, deliveries = null, listsLate = f
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={close}>Cancel</Button>
               {pending.kind === "arm" && review ? <Button type="button" variant="outline" onClick={() => setReview(false)}>Back</Button> : null}
-              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null || (pending.kind === "arm" && envBlocks)}>
+              <Button type="submit" variant={pending.kind === "kill" || pending.kind === "close_delivery" ? "danger" : "default"} disabled={out || refusal !== null || clearBlock !== null || (pending.kind === "arm" && envBlocks)}>
                 {pending.kind === "kill" ? `Set kill ${pending.state}` : pending.kind === "disarm" ? "Disarm" : pending.kind === "kill_clear" ? "Clear the kill" : pending.kind === "close_delivery" ? "Close it" : review ? "Arm with these limits" : "Review"}
               </Button>
             </div>
