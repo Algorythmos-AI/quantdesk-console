@@ -49,7 +49,10 @@ function span(trades: readonly BookedTrade[], from: string, to: string): Realise
 
 /** Booked trades closed on the New York day of `nowMs`, and in its ISO week up to that day. Summed in cents. */
 export function realisedOf(trades: readonly BookedTrade[], nowMs: number): Realised {
-  const day = nyDate(nowMs);
+  return realisedOn(trades, nyDate(nowMs));
+}
+/** The same for a New York day that is given: `today` is that day, and `week` its ISO week up to it. */
+export function realisedOn(trades: readonly BookedTrade[], day: string): Realised {
   return { day, today: span(trades, day, day), week: span(trades, nyWeekStart(day), day) };
 }
 

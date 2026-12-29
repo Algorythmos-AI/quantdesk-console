@@ -80,7 +80,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const market = marketRead(stamp);
   const env = envRead();
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable} max-sm:scroll-pb-20`}>
       <body className="min-h-screen">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-2">
           Skip to the page
@@ -95,7 +95,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </div>
         </header>
         <DeskBanner read={desk} market={market} env={env} stamp={stamp} />
-        <main id="main" className="mx-auto max-w-6xl space-y-4 px-4 py-4">
+        <main id="main" className="mx-auto max-w-6xl space-y-4 px-4 py-4 max-sm:pb-24">
           {children}
         </main>
       </body>

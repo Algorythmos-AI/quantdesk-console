@@ -7,7 +7,7 @@ import { expect, test } from "./fixtures";
 
 test("an engine the arming gives no budget is not a dispute: the tile says Armed and which engine has no budget", async ({ page, scenario }) => {
   await scenario("one_engine_funded");
-  await page.goto("/");
+  await page.goto("/today");
   const arming = page.getByTestId("tile-arm-live-main");
   await expect(arming).toContainText("Armed");
   await expect(arming).toHaveAttribute("data-on", "true");

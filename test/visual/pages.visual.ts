@@ -48,7 +48,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
 }
 
-const nameOf = (path: string) => (path === "/" ? "today" : path.slice(1));
+const nameOf = (path: string) => (path === "/" ? "home" : path.slice(1));
 
 test.describe("every page on the seeded desk", () => {
   for (const path of PAGES) {
@@ -57,6 +57,23 @@ test.describe("every page on the seeded desk", () => {
       await shot(page, nameOf(path));
     });
   }
+});
+
+test("Home with the night's dollars known", async ({ page, scenario }) => {
+  await scenario("trades_priced");
+  await open(page, "/");
+  // One trade closed on the Tuesday, one on the Monday of that week.
+  await expect(page.getByTestId("home-money-figure")).toHaveText("Made US$0.20");
+  await expect(page.getByTestId("home-money-week")).toHaveText("That week so far: Made US$1.25, 2 trades.");
+  await shot(page, "home-money");
+});
+
+test("Home while a session runs and a held position has no stop", async ({ page, scenario }) => {
+  await scenario("unprotected");
+  await open(page, "/");
+  await expect(page.getByTestId("morning-verdict")).toHaveAttribute("data-verdict", "red");
+  await expect(page.getByTestId("morning-verdict")).toContainText("1 position without a stop at the broker now");
+  await shot(page, "home-unprotected");
 });
 
 test("the clocks stand at the frozen instant", async ({ page }) => {
@@ -70,7 +87,7 @@ test.describe("Today when the desk is not all clear", () => {
   for (const name of ["latched", "unprotected", "stale", "down"]) {
     test(name, async ({ page, scenario }) => {
       await scenario(name);
-      await open(page, "/");
+      await open(page, "/today");
       await shot(page, `today-${name}`);
     });
   }
@@ -81,7 +98,7 @@ test.describe("the environment", () => {
   for (const name of ["env_paper", "env_v1"]) {
     test(`strip ${name}`, async ({ page, scenario }) => {
       await scenario(name);
-      await open(page, "/");
+      await open(page, "/today");
       await shot(page, `today-${name.replace("_", "-")}`);
     });
   }
@@ -155,7 +172,7 @@ test.describe("the switch on the PAPER account", () => {
 
 test.describe("dark", () => {
   test.use({ colorScheme: "dark" });
-  for (const path of ["/", "/live", "/options"]) {
+  for (const path of ["/", "/last-night", "/today", "/live", "/options"]) {
     test(`${path}`, async ({ page }) => {
       await open(page, path);
       await shot(page, `${nameOf(path)}-dark`);

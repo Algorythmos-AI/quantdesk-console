@@ -323,7 +323,13 @@ describe("stops, kills and latches", () => {
   const T9 = (time: string) => at(`2027-02-09T${time}:00-05:00`);
   it("a kill or a disarm during the session is one, though it has ended since", () => {
     const during = audit([auditRow(1, T9("09:00"), "arm"), auditRow(2, T9("11:00"), "kill", ROOT), auditRow(3, T9("11:10"), "kill_clear", ROOT), auditRow(4, T9("11:30"), "disarm", { actor: "execution" }), auditRow(5, T9("12:00"), "arm")]);
-    expect(morningInput(reads(AFTER_CLOSE, { audit: during })).stops).toEqual({ read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }, { what: "disarm", by: "system", code: null, since: null }] });
+    expect(morningInput(reads(AFTER_CLOSE, { audit: during })).stops).toEqual({ read: "yes", events: [{ what: "kill", by: "owner", engine: null, standing: false }, { what: "disarm", by: "system", code: null, since: null, ended: true }] });
+  });
+  it("one the desk made and that was ended in the session does not hide a later one that still holds", () => {
+    const desk = { actor: "execution" };
+    const a = audit([auditRow(1, T9("09:00"), "arm"), auditRow(2, T9("11:00"), "disarm", desk), auditRow(3, T9("11:30"), "arm"), auditRow(4, T9("13:00"), "disarm", desk), auditRow(5, T9("13:05"), "disarm")]);
+    const c = control(AFTER_CLOSE, (x) => (x.arms = [{ account_ref: ACCOUNT, armed: false, record: null, seq: 5, disarm: { reason_code: "OWNER", ts: iso(T9("13:05")) } }]));
+    expect(morningInput(reads(AFTER_CLOSE, { audit: a, control: c })).stops.events).toContainEqual({ what: "disarm", by: "system", code: null, since: null });
   });
   it("a stop set before the open that lasted into the session is one", () => {
     const kill = audit([auditRow(1, T9("07:50"), "arm"), auditRow(2, T9("08:00"), "kill", ROOT), auditRow(3, T9("16:20"), "kill_clear", ROOT)]);
@@ -742,7 +748,7 @@ describe("stops, kills and latches", () => {
       });
       it("a row made on the night's own day is the night's, however late it is read; the week's and the standing latches are not placed, so they stay a problem", () => {
         const late = (r: SnapshotRow) => Object.assign(r, { as_of: iso(D(8, "15:00")), age_s: 64_800, stale: true });
-        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "A safety latch is on: the loss limit for the day is on" });
+        expect(good(reads(MORNING, { snapshots: latched(MORNING, ["DAY"], late), trades: QUIET })).verdict).toMatchObject({ kind: "red", headline: "By an old report, a safety latch is on: the loss limit for the day is on" });
         for (const code of ["WEEK", "UNPROTECTED", "STOP_SLIPPAGE", "SOMETHING_NEW"]) expect(good(reads(MORNING, { snapshots: latched(MORNING, [code]), trades: QUIET })).verdict.kind, code).toBe("red");
         // Of the same day, before and after the close, it is that night's too.
         expect(good(reads(AFTER_CLOSE, { snapshots: latched(AFTER_CLOSE, ["DAY"]) })).verdict.kind).toBe("red");
@@ -947,7 +953,15 @@ describe("stops, kills and latches", () => {
         const without = pageAt(rows.filter((x) => !after.includes(x)), t).view.verdict;
         // His disarm on top of the desk's takes its cause out of the control state: the cause is then not shown.
         const plain = (v: typeof without) => ({ kind: v.kind, word: v.word, headline: v.headline.replace(/ (because a safety latch tripped|and this page does not show why)/, "") });
-        expect(plain(view.verdict), `another day's stop changed ${day} at ${iso(t)}\n${name}`).toEqual(plain(without));
+        // One that the owner did not make and that still holds has the headline over a fault of the last session, and over
+        // nothing else: the word stays, and that fault is told right below it.
+        const overIt = without.headline.startsWith("In the last session: ") && !view.verdict.headline.startsWith("In the last session: ");
+        if (overIt) {
+          expect(after.some((x) => x.actor !== "owner"), name).toBe(true);
+          expect(view.verdict.headline, name).toMatch(/still on$|nothing has armed it since$/);
+          expect({ kind: view.verdict.kind, word: view.verdict.word }, name).toEqual({ kind: without.kind, word: without.word });
+          expect(view.verdict.sentence, name).toMatch(/^In the last session: /);
+        } else expect(plain(view.verdict), `another day's stop changed ${day} at ${iso(t)}\n${name}`).toEqual(plain(without));
       }
     }
     // The weeks reach what is asked of them.
@@ -1020,6 +1034,8 @@ describe("stops, kills and latches", () => {
     };
     const input = morningInput(reads(AFTER_CLOSE, { snapshots }));
     expect(input.latches).toEqual(["LATCH_SELL_REFUSED", "DAY_LOSS"]);
+    // One that a current row lists too is known now; the other only from the old row.
+    expect(input.latchesLate).toEqual(["DAY_LOSS"]);
     expect(morningView(input).verdict.kind).toBe("red");
   });
 });
@@ -1031,6 +1047,12 @@ describe("everything closed is read from the snapshots, fresh, with execution's 
     expect(account(withGap(holding, brokerHolds(1)))).toMatchObject({ positionsOpen: 1, withoutStop: 0 });
     expect(account(withGap((r) => (holding(r), (r.state.positions = [{ ...HELD, protected_at_broker: false, stop_order_ids: [] }])), brokerHolds(1)))).toMatchObject({ positionsOpen: 1, withoutStop: 1 });
     expect(kindOf(reads(AFTER_CLOSE, withGap(holding, brokerHolds(1))))).toBe("red");
+  });
+  it("a stop flagged with no order id is not confirmed: the count is not known, unless another is known to have none", () => {
+    const unconfirmed = { ...HELD, protected_at_broker: true, stop_order_ids: [] };
+    expect(account(withGap((r) => (holding(r), (r.state.positions = [unconfirmed])), brokerHolds(1)))).toMatchObject({ positionsOpen: 1, withoutStop: null });
+    const bare = { ...HELD, symbol: "BBB", protected_at_broker: false, stop_order_ids: [] };
+    expect(account(withGap((r) => (holding(r), (r.state.positions = [unconfirmed, bare])))).withoutStop).toBe(1);
   });
   it("a position the broker holds that no engine lists is open too", () => {
     // The engines list nothing, the broker holds one: it is open, and whether it has a stop is not known.

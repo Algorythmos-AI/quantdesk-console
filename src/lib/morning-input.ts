@@ -325,7 +325,7 @@ function stopsOf(r: MorningReads, night: Night, window: { open: number; close: n
           if (!opensJournal(x)) unplaced.push({ what: "disarm", by: by(x), engine: null, day: dated(t)! });
         } else if (x.actor === DESK) {
           const since = dated(t);
-          if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since)) events.push({ what: "disarm", by: "system", code: null, since, ...(since !== null && ended !== null ? { ended: true } : {}) });
+          if (!events.some((e) => e.what === "disarm" && e.by === "system" && e.since === since && (!e.ended || ended !== null))) events.push({ what: "disarm", by: "system", code: null, since, ...(ended !== null ? { ended: true } : {}) });
         } else if (t <= window.close || (ended === null && !rows.some((y) => y.seq > x.seq && y.action === "disarm" && y.account_ref === x.account_ref && !isLater(ms(y.ts))))) {
           // One made after the close still counts while it holds, as it does when the control state tells of it: here
           // one of a later day is on top of it.
@@ -404,6 +404,7 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
   let allFresh = true;
   let workingOrders = 0;
   let withoutStop = 0;
+  let stopsKnown = true;
   const openSeen: boolean[] = [];
   const byAccount = new Map<string, { listed: Set<string>; broker: Set<number | null> }>();
   for (const engine of r.engines) {
@@ -422,7 +423,10 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
       byAccount.set(row.account_ref, acc);
       for (const p of row.state.positions) {
         acc.listed.add(p.occ ?? p.symbol);
-        if (protectionOf(p) === "bare") withoutStop += 1;
+        const stop = protectionOf(p);
+        if (stop === "bare") withoutStop += 1;
+        // Flagged as protected with no stop order named: Live calls that not confirmed.
+        if (stop === "unconfirmed") stopsKnown = false;
       }
       acc.broker.add(row.account.brokerPositionCount);
       if (row.state.positions.length > 0 || (row.account.brokerPositionCount ?? 0) > 0) openSeen.push(window === null || (madeAt !== null && madeAt >= window.close));
@@ -430,7 +434,6 @@ function accountOf(r: MorningReads, window: { open: number; close: number } | nu
     }
   }
   let open = 0;
-  let stopsKnown = true;
   for (const acc of byAccount.values()) {
     const counts = [...acc.broker].filter((n) => n !== null);
     const broker = counts.length > 0 ? Math.max(...counts) : null;
@@ -495,12 +498,15 @@ function tradesOf(r: MorningReads, night: Night): MorningInput["trades"] {
  * a latch that tripped. The day is the row's own, not the draw's: a loss limit that lasts one day, listed by a row made
  * after the night's day, is that later day's. The week's and the standing latches carry no day, so they stay the night's.
  */
-function latchesOf(r: MorningReads, night: Night): { night: string[]; now: NowItem[] } {
+function latchesOf(r: MorningReads, night: Night): { night: string[]; late: string[]; now: NowItem[] } {
   const end = nightEnd(night);
   const later = (row: SnapshotRow) => end !== null && (ms(row.as_of) ?? -Infinity) >= end;
   const now = new Map<string, NowItem>();
   for (const row of Object.values(r.snapshots).flatMap((s) => (s.ok ? s.data.rows : []))) if (later(row)) for (const code of row.state.latches) if (lastsOneDay(code)) now.set(code, { what: "latch", code, at: row.as_of });
-  return { night: rowCodes(r, (row) => row.state.latches.filter((code) => !(later(row) && lastsOneDay(code)))), now: [...now.values()] };
+  const ofNight = (row: SnapshotRow) => row.state.latches.filter((code) => !(later(row) && lastsOneDay(code)));
+  const current = rowCodes(r, (row) => (freshnessOf({ ageS: row.age_s, stale: row.stale }).state === "fresh" ? ofNight(row) : []));
+  const listed = rowCodes(r, ofNight);
+  return { night: listed, late: listed.filter((code) => !current.includes(code)), now: [...now.values()] };
 }
 
 /**
@@ -539,6 +545,7 @@ export function morningInput(r: MorningReads): MorningInput {
     whyNotArmed: null,
     stops,
     latches: latches.night,
+    ...(latches.late.length > 0 ? { latchesLate: latches.late } : {}),
     ...(now.length > 0 ? { now } : {}),
     engineLimitSeen: engineLimitSeenOf(r, night, window, trades),
     trades,

@@ -3,7 +3,7 @@ import { expect, mockLog, scan, test } from "./fixtures";
 // Stop sits in the strip at the top of every page: the kills only, drawn before any read answers, and needing none.
 test.describe("Stop, from the strip on every page", () => {
   test("is on every page, opens with no level picked, and sends nothing until one is", async ({ page }) => {
-    for (const path of ["/", "/trades", "/calendar"]) {
+    for (const path of ["/", "/last-night", "/today", "/trades", "/calendar"]) {
       await page.goto(path);
       await expect(page.getByTestId("rail-stop")).toBeVisible();
     }
@@ -38,7 +38,7 @@ test.describe("Stop, from the strip on every page", () => {
   });
 
   test("on a page with its own controls, a kill sent from the strip is answered once, in the page's controls", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await page.getByTestId("rail-stop").click();
     const dlg = page.getByTestId("rail-stop-dialog");
     await dlg.getByRole("radio", { name: /^Kill 2/ }).check();
@@ -62,7 +62,7 @@ test.describe("Stop, from the strip on every page", () => {
     await expect(line).toContainText("Done and audited");
   });
 
-  for (const where of ["/trades", "/"]) {
+  for (const where of ["/trades", "/today"]) {
     test(`a kill with no answer stays in view in the strip, scrolled to the foot of ${where}, and is never left blank`, async ({ page }) => {
       await page.route("**/api/control/kill", (r) => r.abort());
       await page.goto(where);
@@ -129,7 +129,7 @@ test.describe("Stop, from the strip on every page", () => {
   test("a list carried over from an earlier page offers engines only while it is current", async ({ page }) => {
     test.slow();
     await page.goto("/live");
-    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Review", exact: true }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Scorecard", exact: true }).click();
     await expect(page).toHaveURL(/\/trades$/);
     await page.getByTestId("rail-stop").click();
     const dlg = page.getByTestId("rail-stop-dialog");

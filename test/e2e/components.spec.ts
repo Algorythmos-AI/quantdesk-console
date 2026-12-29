@@ -38,7 +38,7 @@ for (const scheme of ["light", "dark"] as const) {
     test.use({ colorScheme: scheme });
     test(`the shared parts pass the accessibility scan in ${scheme}`, async ({ page, isMobile }) => {
       test.skip(!isMobile, "phone project only");
-      await page.goto("/");
+      await page.goto("/today");
       await expect(page.locator("h1")).toBeVisible();
       await page.locator("main").evaluate((main, html) => {
         main.innerHTML = `<h1>Parts</h1>${html}`;

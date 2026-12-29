@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lateSentence, morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
+import { lateHeadline, lateSentence, morningView, reportedNight, tonightOf, type Fact, type MorningInput, type Night, type Stop } from "@/lib/morning";
 import { LIMITS_DIFFER_WORDS } from "@/lib/standing-switch";
 import type { Calendar } from "@/lib/types";
 
@@ -475,12 +475,134 @@ describe("what must not be taken for something else", () => {
     expect(kind({ night: { ...SESSION, runningNow: true }, unaccounted: ["position"] })).toBe("not_known");
   });
 
-  it("while a session runs, what is open or without a stop is that session's, not a fault of the last night", () => {
+  it("while a session runs, what is open is that session's, not a fault of the last night", () => {
     for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
-      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 1, withoutStop: 1 }, unaccounted: ["order"] }));
+      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 1 }, unaccounted: ["order"] }));
       expect(v.verdict.kind).toBe("not_known");
       expect(row(v, "closed").chip.word).toBe("Not known");
     }
+  });
+
+  it("while a session runs, a held position without a stop at the broker is red and leads to Live: this is the front page", () => {
+    for (const nightOf of [{ ...SESSION, runningNow: true }, { ...WEEKEND, runningNow: true }] as Night[]) {
+      const v = morningView(night({ night: nightOf, account: { ...flat, positionsOpen: 2, withoutStop: 2 } }));
+      expect(v.verdict).toMatchObject({ kind: "red", word: "Problem", headline: "2 positions without a stop at the broker now" });
+      expect(v.needsYou[0]).toMatch(/^Open Live now.*Just after a purchase, or while a sale is being sent, there can be none for a moment\.$/);
+      // How the night before ended stays not known.
+      expect(row(v, "closed").chip.word).toBe("Not known");
+    }
+    const old = morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1, fresh: "no" } }));
+    expect(old.verdict.headline).toBe("1 position without a stop at the broker when last heard");
+  });
+
+  it("while a session runs, what is told of the last one is told as that, and what holds now is not", () => {
+    const running = { night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1 }, armRecordInControl: { fact: "no" as Fact, day: "2027-02-09" } };
+    const v = morningView(night(running)).verdict;
+    expect(v.sentence).toBe("In the last session: it did not arm.");
+    expect(lateSentence(v)).toBe("When last read, in the last session: it did not arm. This may no longer hold.");
+    const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
+    expect(morningView(night({ ...running, latches: ["UNPROTECTED"], books })).verdict.sentence).toBe("Also: a safety latch is on: a position was left without a stop. In the last session: the books do not match the broker; it did not arm.");
+    // With no session running it is all of the night reported.
+    expect(morningView(night({ ...running, night: SESSION })).verdict.sentence).toMatch(/^Also: .*it did not arm\.$/);
+  });
+
+  describe("while a session runs, each fault stands where it belongs", () => {
+    const running = { night: { ...SESSION, runningNow: true } as Night, account: { ...flat, positionsOpen: 1, withoutStop: 1 } };
+    const disarm = (over: { since?: string | null; ended?: true }): Partial<MorningInput> => ({ stops: { read: "yes", events: [{ what: "disarm", by: "system", code: "JOURNAL_FAILURE", since: null, ...over }] } });
+    const said = (over: Partial<MorningInput>) => morningView(night({ ...running, ...over })).verdict.sentence;
+    it.each<[string, Partial<MorningInput>, string]>([
+      ["the desk's own disarm that still holds", disarm({ since: "2027-02-08" }), "Also: the desk switched trading off by itself because its journal failed on Mon, Feb 8, and nothing has armed it since."],
+      ["one of which nothing says that it ended", disarm({}), "Also: the desk switched trading off by itself because its journal failed."],
+      ["a kill the owner did not set", { stops: { read: "yes", events: [{ what: "kill", by: "system", engine: null, standing: true }] } }, "Also: a kill switch was set, and not by you."],
+      ["a lost alert", { pageKnownLost: "yes" }, "Also: an alert to you is known to be lost."],
+      ["the week's loss limit", { latches: ["WEEK"] }, "Also: a safety latch is on: the loss limit for the week is on."],
+    ])("%s holds now: under Also", (_, over, words) => expect(said(over)).toBe(words));
+    it.each<[string, Partial<MorningInput>, string]>([
+      ["a disarm that an arming ended", disarm({ since: "2027-02-08", ended: true }), "In the last session: the desk switched trading off by itself because its journal failed on Mon, Feb 8, and the desk was still off for the whole of that session."],
+      ["a disarm made and ended within it", disarm({ ended: true }), "In the last session: the desk switched trading off by itself because its journal failed."],
+      ["that day's loss limit, which is over", { latches: ["DAY_LOSS"] }, "In the last session: a safety latch was on: the loss limit for the day was on."],
+      ["an engine's loss limit of that day", { latches: ["ENGINE"] }, "In the last session: a safety latch was on: an engine reached its own loss limit."],
+    ])("%s is of the last session, and never reads as off or on now", (_, over, words) => expect(said(over)).toBe(words));
+    it("of two disarms with the same words, one that still holds decides", () => {
+      const two = [{ what: "disarm", by: "system", code: null, since: null, ended: true }, { what: "disarm", by: "system", code: null, since: null }] as Stop[];
+      for (const events of [two, [...two].reverse()]) expect(said({ stops: { read: "yes", events } })).toMatch(/^Also: the desk switched trading off by itself/);
+    });
+    it("a fault that holds now has the headline over one of the last session, and is the first thing to do", () => {
+      const kill = { what: "kill", by: "system", engine: null, standing: true } as Stop;
+      const v = morningView(night({ night: running.night, latches: ["DAY"], stops: { read: "yes", events: [kill] } }));
+      expect(v.verdict).toMatchObject({ headline: "A kill switch was set, and not by you", sentence: "In the last session: a safety latch was on: the loss limit for the day was on." });
+      expect(v.needsYou[0]).toBe("Open Today and look at the kill switches.");
+      expect(morningView(night({ night: running.night, latches: ["DAY", "UNPROTECTED"] })).verdict.headline).toBe("A safety latch is on: a position was left without a stop");
+      // With no session running the order stays: all of it is of the night reported.
+      expect(morningView(night({ latches: ["DAY"], stops: { read: "yes", events: [kill] } })).verdict.headline).toBe("A safety latch is on: the loss limit for the day is on");
+    });
+    describe("what a later day's rows say holds now has the headline over any fault of the last session", () => {
+      const AT = "2027-02-10T15:00:00Z";
+      const disarmed = { what: "disarm", by: "system", engine: null, code: "JOURNAL_FAILURE", at: AT } as const;
+      const last: [string, Partial<MorningInput>][] = [["a loss limit of that day", { latches: ["DAY"] }], ["a disarm that ended", disarm({ ended: true })], ["the books", { books: { state: "read", day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 } }]];
+      const view = (over: Partial<MorningInput>) => morningView(night({ night: running.night, ...over }));
+      it.each(last)("over %s", (_, over) => {
+        const alone = view(over).verdict.headline.replace(/^In the last session: /, "");
+        for (const [now, headline, todo] of [
+          [disarmed, "The desk switched trading off by itself because its journal failed, and nothing has armed it since", "Open Today and find out why the desk switched trading off."],
+          [{ what: "kill", by: "system", engine: null, code: null, at: AT }, "A kill switch was set, and it is still on", "Open Today and look at the kill switches."],
+          [{ what: "kill", by: null, engine: null, code: null, at: AT }, "A kill switch was set, and it is still on", "Open Today and look at the kill switches."],
+          [{ what: "latch", code: "DAY", at: AT }, "A safety latch is on: the loss limit for the day is on", "Open Today to see the latch and what it holds off."],
+        ] as const) {
+          const v = view({ ...over, now: [now] });
+          expect(v.verdict).toMatchObject({ kind: "red", headline });
+          expect(v.needsYou[0]).toBe(todo);
+          // The fault of the last session is still told, as that, and so is when the one of now was made.
+          expect(v.verdict.sentence).toMatch(new RegExp(`^In the last session: ${alone.replace(/[()]/g, ".")}`, "i"));
+          expect(v.verdict.sentence).toContain("Now, and no part of this night: ");
+        }
+      });
+      it("but the owner's own stop does not, and neither does it go before a fault that holds", () => {
+        const own = { what: "disarm", by: "owner", engine: null, code: null, at: AT } as const;
+        expect(view({ latches: ["DAY"], now: [own] }).verdict.headline).toMatch(/^In the last session: /);
+        expect(view({ latches: ["DAY"], now: [own, disarmed] }).verdict.headline).toMatch(/^The desk switched trading off by itself/);
+        expect(view({ latches: ["UNPROTECTED"], now: [disarmed] }).verdict.headline).toBe("A safety latch is on: a position was left without a stop");
+      });
+    });
+    it("a latch that only an old row lists says that it is from an old report, and not that it is over", () => {
+      const old = (code: string, runningNow: boolean) => morningView(night({ night: { ...SESSION, runningNow }, latches: [code], latchesLate: [code] })).verdict.headline;
+      expect(old("WEEK", true)).toBe("By an old report, a safety latch is on: the loss limit for the week is on");
+      expect(old("UNPROTECTED", false)).toBe("By an old report, a safety latch is on: a position was left without a stop");
+      expect(old("ODD_CODE", true)).toBe("By an old report, a latch tripped (ODD_CODE)");
+      // A day's limit is over whichever row lists it.
+      expect(old("DAY", true)).toBe("In the last session: a safety latch was on: the loss limit for the day was on");
+    });
+    it("a loss limit that ended with its day asks to look at that session, not at a latch that is on", () => {
+      const v = morningView(night({ night: running.night, latches: ["DAY"] }));
+      expect(v.needsYou).toContain("Open Trades to see that session's losses: its loss limit ended with the day.");
+      expect(v.needsYou.join(" ")).not.toContain("what it holds off");
+    });
+    it("a headline that is of the last session says so, and with no session running it does not need to", () => {
+      const books = { state: "read" as const, day: "2027-02-09", result: "RECONCILE_MISMATCH", mismatches: 1, orphans: 0 };
+      const head = (over: Partial<MorningInput>) => morningView(night({ night: running.night, ...over })).verdict.headline;
+      expect(head({ books })).toBe("In the last session: the books do not match the broker");
+      expect(head(disarm({ ended: true }))).toBe("In the last session: the desk switched trading off by itself because its journal failed");
+      expect(head({ pageKnownLost: "yes", books: { state: "not_visible" } })).toBe("An alert to you is known to be lost");
+      expect(morningView(night({ books })).verdict.headline).toBe("The books do not match the broker");
+    });
+  });
+
+  it("an old row that says every stop is there does not say so of now", () => {
+    const line = "Open Live: this page could not see whether every open position has a stop at the broker.";
+    const needs = (withoutStop: number, fresh: Fact) => morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop, fresh } })).needsYou;
+    for (const fresh of ["no", "not_known"] as const) expect(needs(0, fresh)).toContain(line);
+    expect(needs(0, "yes")).not.toContain(line);
+    // One known to be missing is red, and is never hidden behind that line.
+    expect(needs(1, "no")).not.toContain(line);
+  });
+
+  it("while a session runs, a stop count that is not known is said, and leads to Live", () => {
+    const line = "Open Live: this page could not see whether every open position has a stop at the broker.";
+    const needs = (runningNow: boolean, withoutStop: number | null) => morningView(night({ night: { ...SESSION, runningNow }, account: { ...flat, positionsOpen: 1, withoutStop } })).needsYou;
+    expect(needs(true, null)).toContain(line);
+    expect(needs(true, 0)).not.toContain(line);
+    expect(needs(true, 1)).not.toContain(line);
+    expect(needs(false, null)).not.toContain(line);
   });
 
   it("books that match say nothing of what is still held: a position open after the close is a problem", () => {
@@ -967,6 +1089,12 @@ describe("what is so now, of a day after the night reported", () => {
 });
 
 describe("a page left open", () => {
+  it("its headline does not go on saying now", () => {
+    const v = morningView(night({ night: { ...SESSION, runningNow: true }, account: { ...flat, positionsOpen: 1, withoutStop: 1 } })).verdict;
+    expect(v.headline).toBe("1 position without a stop at the broker now");
+    expect(lateHeadline(v)).toBe("1 position without a stop at the broker when last read");
+    expect(lateHeadline(morningView(night()).verdict)).toBe("Worked as planned");
+  });
   it("its sentence is said as of when it was read, and that it may no longer hold", () => {
     const v = morningView(night({ stops: { read: "yes", events: [{ what: "disarm", by: "owner", openingRow: false, standing: true }] } })).verdict;
     expect(v.sentence).toMatch(/^Your stop is not a fault\. It is still on/);

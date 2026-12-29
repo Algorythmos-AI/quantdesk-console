@@ -11,7 +11,7 @@ const kept = (page: Page) => page.evaluate(() => (window as unknown as { __kept?
 
 test.describe("ages count in the browser", () => {
   test("a snapshot's age grows without a reload", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     const badge = page.getByTestId("today-options").getByTestId("fresh-badge");
     await expect(badge).toContainText(/Fresh · [34] s ago/);
     await mark(page);
@@ -25,7 +25,7 @@ test.describe("ages count in the browser", () => {
 
   test("a fresh badge turns late when its limit passes, and the safety panel stops saying all clear", async ({ page, scenario }) => {
     await scenario("aging");
-    await page.goto("/");
+    await page.goto("/today");
     const badge = page.getByTestId("today-options").getByTestId("fresh-badge");
     await expect(badge).toHaveAttribute("data-fresh", "fresh");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
@@ -58,7 +58,7 @@ test.describe("ages count in the browser", () => {
   });
 
   test("a draw the Back button puts back is as old as when it first arrived, not new again", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     const badge = page.getByTestId("today-options").getByTestId("fresh-badge");
     await expect(badge).toContainText(/Fresh · [34] s ago/);
     // The System section leads to its first page, Operations.
@@ -74,7 +74,7 @@ test.describe("ages count in the browser", () => {
 });
 
 test.describe("the server's draw and the browser's first draw agree", () => {
-  for (const [path, name] of [["/", "default"], ["/options", "options_trade"], ["/options", "old_mark"], ["/live", "aging"], ["/operations", "default"]] as const) {
+  for (const [path, name] of [["/today", "default"], ["/options", "options_trade"], ["/options", "old_mark"], ["/live", "aging"], ["/operations", "default"]] as const) {
     test(`${path} (${name}) takes over with no error in the browser`, async ({ page, scenario }) => {
       const errors: string[] = [];
       page.on("console", (m) => {
@@ -94,7 +94,7 @@ test.describe("the server's draw and the browser's first draw agree", () => {
 test.describe("the control state's own age", () => {
   test("an old control document is late, never current", async ({ page, scenario }) => {
     await scenario("control_old");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
     await expect(page.getByTestId("tile-kill-root")).toContainText("Off, but late");
     await expect(page.getByTestId("tile-arm-live-main")).toContainText("Armed, but late");
@@ -132,7 +132,7 @@ test.describe("the control state's own age", () => {
   test("a page that stops being redrawn keeps saying a position has no stop, and no longer vouches for the switches", async ({ page, scenario }) => {
     await scenario("unprotected");
     await page.clock.install();
-    await page.goto("/");
+    await page.goto("/today");
     const panel = page.getByTestId("safety-panel");
     await expect(panel).toContainText("Every switch reads off.");
     await page.route(/_rsc=/, () => undefined);
@@ -142,7 +142,7 @@ test.describe("the control state's own age", () => {
     await expect(panel).toContainText("The switches are not all clear either");
   });
   test("a control document of this moment is current", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("tile-kill-root")).toHaveText(/Off$/);
     await expect(page.getByTestId("safety-panel")).toContainText(/Control state (just now|\d s ago)/);
   });
@@ -172,13 +172,13 @@ test.describe("open P&L and R on an old mark", () => {
 
 test.describe("today's readiness figure names its source", () => {
   test("the committed copy is said to be the committed copy", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("today-readiness-source")).toContainText("committed copy");
     await expect(page.getByTestId("today-readiness-source")).toContainText("The api does not serve a checklist yet.");
   });
   test("the api's copy is said to be the api's", async ({ page, scenario }) => {
     await scenario("readiness_api");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("today-readiness-source")).toContainText("From the api, as of 2026-12-06");
   });
 });
@@ -201,7 +201,7 @@ test.describe("one panel's failure stays in that panel", () => {
       if (m.type() === "error" && m.text().includes(FAULT)) caught.push(m.text());
     });
     await scenario("pane_fault");
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.getByTestId("health-reasons")).toContainText("7 s ago");
     await page.evaluate(() => void ((window as unknown as { __fault?: boolean }).__fault = true));
     const pane = page.getByTestId("pane-error");
@@ -226,7 +226,7 @@ test.describe("one panel's failure stays in that panel", () => {
 
   test("an arming record that does not fit is an unknown control state on every page that draws it, and nothing throws", async ({ page, scenario }) => {
     await scenario("bad_budget");
-    for (const path of ["/live", "/risk", "/", "/options", "/gap-hunter"]) {
+    for (const path of ["/live", "/risk", "/today", "/options", "/gap-hunter"]) {
       await page.goto(path);
       await expect(page.getByTestId("pane-pending")).toHaveCount(0);
       await expect(page.getByTestId("pane-error")).toHaveCount(0);
@@ -267,7 +267,7 @@ test.describe("a redraw asked for while the first draw is still arriving", () =>
   test("waits for it: the page never holds two copies of the safety panel", async ({ page, scenario }) => {
     await countPanels(page);
     await scenario("stale");
-    await page.goto("/", { waitUntil: "commit" });
+    await page.goto("/today", { waitUntil: "commit" });
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await emit();
     await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "stale");
@@ -277,7 +277,7 @@ test.describe("a redraw asked for while the first draw is still arriving", () =>
 });
 
 test.describe("an api that answers slowly", () => {
-  for (const path of ["/", "/live", "/options"]) {
+  for (const path of ["/today", "/live", "/options"]) {
     test(`${path}: the frame and the controls come first, each pane arrives after, once, under the script policy`, async ({ page, scenario }) => {
       test.setTimeout(60_000);
       const blocked = await noteBlocked(page);
@@ -300,7 +300,7 @@ test.describe("an api that answers slowly", () => {
         }).observe(document, { childList: true, subtree: true });
       });
       // An order event: on a page with live rows a snapshot event is a read of the engine and asks for no redraw.
-      await emit(path === "/" ? "snapshot" : "order");
+      await emit(path === "/today" ? "snapshot" : "order");
       await expect(page.getByTestId("live-link")).toHaveAttribute("data-refreshing", "");
       await expect(page.getByTestId("live-link")).not.toHaveAttribute("data-refreshing", "", { timeout: 15_000 });
       expect(await page.evaluate(() => (window as unknown as { __pending: number }).__pending)).toBe(0);
@@ -357,7 +357,7 @@ test.describe("an api that does not answer", () => {
 
   test("a refresh is under way when the api stops answering: a tab click still brings the new page's kill within 2 s, and the refreshes go on after", async ({ page, scenario }) => {
     test.setTimeout(120_000);
-    await page.goto("/");
+    await page.goto("/today");
     await hangMidRefresh(page, scenario);
     await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Live", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible({ timeout: 2000 });
@@ -370,7 +370,7 @@ test.describe("an api that does not answer", () => {
 
   const killPosted = async () => (await mockLog()).some((r) => r.method === "POST" && r.path === "/control/kill");
 
-  for (const path of ["/", "/live"]) {
+  for (const path of ["/today", "/live"]) {
     test(`${path}, loaded while every read hangs: the kill is there within 2 s, posts while the panes are still being read, and the page recovers`, async ({ page, scenario }) => {
       test.setTimeout(120_000);
       await scenario("hang");
@@ -400,7 +400,7 @@ test.describe("an api that does not answer", () => {
 
   test("a tab clicked while every read hangs: the new page's kill is there within 2 s and posts, and the page recovers", async ({ page, scenario }) => {
     test.setTimeout(120_000);
-    await page.goto("/");
+    await page.goto("/today");
     await expect(page.locator("#main").getByTestId("safety-panel")).toHaveAttribute("data-overall", "clear");
     await expect(page.getByTestId("live-link")).toContainText("Live updates on");
     await scenario("hang");
@@ -497,7 +497,7 @@ test.describe("a refresh that gets no answer", () => {
 });
 
 test.describe("content security policy", () => {
-  for (const path of ["/", "/options", "/live", "/trades", "/no-such-page"]) {
+  for (const path of ["/", "/today", "/options", "/live", "/trades", "/no-such-page"]) {
     test(`${path} runs under a nonce policy with nothing blocked`, async ({ page }) => {
       const blocked: string[] = [];
       page.on("console", (m) => {
