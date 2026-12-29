@@ -53,6 +53,8 @@ export interface KillOnFile {
   actor: string | null;
   reason_code: string | null;
   ts: string | null;
+  /** No kill file here, and yet the kill line has one for every engine that no kill file holds. */
+  otherwiseInForce?: boolean;
 }
 /** By where it applies: "root", or an engine. */
 export type KillsOnFile = Record<string, KillOnFile>;

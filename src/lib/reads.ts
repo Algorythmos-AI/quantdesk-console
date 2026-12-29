@@ -53,7 +53,7 @@ function killOnFile(v: unknown): KillOnFile | null {
 }
 
 /** What each kill file holds and is named by, whole or not at all: it is only for clearing, and the kill line needs none of it. */
-function killsOnFile(v: unknown): KillsOnFile | null {
+function killsOnFile(v: unknown, everyEngine: KillFile): KillsOnFile | null {
   if (!isObj(v) || !isObj(v.engines)) return null;
   const out: KillsOnFile = {};
   for (const [where, f] of [["root", v.root] as const, ...Object.entries(v.engines)]) {
@@ -61,6 +61,8 @@ function killsOnFile(v: unknown): KillsOnFile | null {
     if (!k) return null;
     out[where] = k;
   }
+  // A file that does not belong in the kill folder is a kill for every engine, and no kill file says so.
+  if (out.root!.id === "none" && everyEngine.state !== null) for (const k of Object.values(out)) if (k.id === "none") k.otherwiseInForce = true;
   return out;
 }
 
@@ -112,7 +114,7 @@ export function parseControlState(b: unknown): ControlState | null {
   }
   const h = b.audit_head;
   if (!isNum(h.seq) || !isStr(h.hash)) return null;
-  return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, killsOnFile: killsOnFile(b.kill_files), audit_head: { seq: h.seq, hash: h.hash } };
+  return { as_of: b.as_of, arms, kill: { root: { state: root.state, unreadable: root.unreadable }, engines }, killsOnFile: killsOnFile(b.kill_files, root), audit_head: { seq: h.seq, hash: h.hash } };
 }
 
 /**

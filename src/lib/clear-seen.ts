@@ -14,6 +14,7 @@ export function clearRefusal(shown: KillOnFile | null, now: KillOnFile | null): 
 
 /** The kill on one file, in words. */
 export function killOnFileWords(k: KillOnFile): string {
+  if (k.id === "none" && k.otherwiseInForce) return "There is no kill file here to clear, and yet a kill is in force: something in the kill folder is no kill file, and that counts as a kill. Clearing changes nothing; it is taken away on the host.";
   if (k.id === "none") return "No kill is set here: clearing changes nothing.";
   if (k.unreadable) return "The kill file here cannot be read; it counts as kill 1.";
   const by = k.actor ? ` by ${k.actor}` : "";
