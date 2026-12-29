@@ -155,8 +155,34 @@ test.describe("owner controls: clear a kill, close a delivery", () => {
     await expect(page.getByTestId("tile-kill-root")).toContainText("Off");
     const posts = (await mockLog()).filter((l) => l.path === "/control/kill_clear");
     expect(posts).toHaveLength(2);
-    expect(JSON.parse(posts[1]!.body)).toEqual({ scope: "root", reason_code: "DRILL_OVER" });
+    expect(JSON.parse(posts[1]!.body)).toEqual({ scope: "root", reason_code: "DRILL_OVER", seen: { state: 1, id: expect.stringMatching(/^[0-9a-f]{32}$/) } });
     expect(posts[1]!.headers["x-qd-step-up"]).toBe("246810");
+  });
+  test("a kill set since the dialog was opened is shown, and nothing is sent until the owner has read it", async ({ page, context }) => {
+    await page.goto("/live");
+    await page.getByRole("button", { name: /^Kill 1/ }).click();
+    await page.getByRole("button", { name: "Set kill 1" }).click();
+    await expect(page.getByTestId("tile-kill-root")).toContainText("On, state 1");
+    await page.getByRole("button", { name: "Clear kill…" }).click();
+    const dlg = page.getByRole("dialog");
+    await expect(dlg.getByTestId("clear-shown")).toContainText("Kill 1, set by owner");
+    await dlg.getByLabel(/Reason code/).fill("DRILL_OVER");
+    await dlg.getByLabel(/step-up code/).fill("246810");
+    // Kill 3 from another page.
+    const other = await context.newPage();
+    await other.goto("/live");
+    await other.getByRole("button", { name: /^Kill 3/ }).click();
+    await other.getByRole("button", { name: "Set kill 3" }).click();
+    await expect(other.getByTestId("control-result")).toContainText("Done and audited");
+    await other.close();
+    await expect(dlg.getByTestId("clear-changed")).toContainText("Now: Kill 3", { timeout: 30_000 });
+    await expect(dlg.getByTestId("clear-shown")).toContainText("Kill 1");
+    await expect(dlg.getByRole("button", { name: "Clear the kill" })).toBeDisabled();
+    expect((await mockLog()).filter((l) => l.path === "/control/kill_clear")).toHaveLength(0);
+    await dlg.getByRole("button", { name: /show this one/ }).click();
+    await expect(dlg.getByTestId("clear-shown")).toContainText("Kill 3");
+    await dlg.getByRole("button", { name: "Clear the kill" }).click();
+    await expect(page.getByTestId("control-result")).toContainText("Done and audited");
   });
   test("clearing needs a reason code before it is sent", async ({ page }) => {
     await page.goto("/live");

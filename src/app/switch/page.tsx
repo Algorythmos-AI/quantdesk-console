@@ -41,7 +41,7 @@ export default async function SwitchPage() {
       </Pane>
       <StandingSwitchHost />
       <Late name="The lists of the switch">
-        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} envs={l.envs} stamp={stampNow()} />}</When>
+        <When p={lists}>{(l) => <ControlListsSync accounts={l.accounts} engines={l.engines} deliveries={l.deliveries} envs={l.envs} kills={l.kills} stamp={stampNow()} />}</When>
       </Late>
       <Pane name="The limits it covers">
         <When p={standing}>{(r) => <SwitchLimitsCard read={r} />}</When>

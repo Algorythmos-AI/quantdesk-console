@@ -134,6 +134,9 @@ export interface Outcome {
 
 export const KILL_WORDS = { 1: "No entries", 2: "Cancel all working orders", 3: "Flatten everything" } as const;
 
+/** The api's words for a clear that did not touch a kill the owner had not seen. */
+const CLEAR_LOOK_AGAIN = new Set(["KILL_CHANGED", "STOP_SINCE_REQUEST", "KILL_NOT_NAMED"]);
+
 export function describeOutcome(action: string, status: number, body: unknown): Outcome {
   const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as { error?: string; codes?: string[]; record?: unknown; audit?: { seq?: number } | null };
   if (status >= 200 && status < 300) {
@@ -174,6 +177,13 @@ export function describeOutcome(action: string, status: number, body: unknown): 
     return { tone: "bad", headline: "Not confirmed", detail: "No answer from the api in time. The call was handed to it and may have taken effect: check the armed and kill line at the top of the page and the audit log on the Operations page." };
   }
   if (status === 502) return { tone: "bad", headline: "Not confirmed", detail: "The api could not be reached. The call may or may not have taken effect: check the audit log on the Operations page." };
+  if (action === "kill_clear" && status >= 400 && status < 500 && b.codes?.some((c) => CLEAR_LOOK_AGAIN.has(c))) {
+    if (b.codes.includes("KILL_NOT_NAMED")) return { tone: "bad", headline: "Not cleared", detail: `This page could not say which kill it showed. Nothing was cleared and no one-time code was used. Load the page anew. Codes: ${codes}.` };
+    const why = b.codes.includes("KILL_CHANGED") && b.codes.includes("NO_KILL_IN_FORCE") ? "The kill this page showed is gone, and none is in force now. Nothing was cleared." : b.codes.includes("KILL_CHANGED") ? "Another kill is there than the one this page showed, so it was left in place." : "A stop came in while this was on its way, so nothing was cleared.";
+    const there = /KILL_([123])_IN_FORCE/.exec(codes)?.[1];
+    const used = b.codes.includes("STEP_UP_SPENT") ? "The one-time code was used: the next clear needs the next one." : "The one-time code was not used.";
+    return { tone: "bad", headline: "Not cleared: look again", detail: `${why}${there ? ` In force now: kill ${there}.` : ""} Open "Clear kill…" again and read what is there. ${used} Codes: ${codes}.` };
+  }
   // Only the api's own refusal (a 4xx) says that nothing changed. A server error, or an error page from the edge
   // (520 to 524), can come after the effect: that is not known from here, and is never worded as a refusal.
   if (status >= 400 && status < 500) {
@@ -380,7 +390,7 @@ export function beginCall(calls: readonly ControlCall[], key: string, label: str
 }
 
 /** What a line marked `clearRace` says, on the kill's line and on the clear's. */
-export const CLEAR_RACE_WORDS = "A clear was in flight when this kill was sent. If the api took the clear second, the kill is off again: check the kill line at the top of the page, and send the kill again if it is not on.";
+export const CLEAR_RACE_WORDS = "A clear was in flight when this kill was sent. A clear takes off only the kill its page showed, never one set after it. If this kill was refused or failed, the clear may still have taken off the older one: check the kill line at the top of the page, and send the kill again if it is not on.";
 
 /**
  * The list after the call with `key` got its answer. No other call's line is touched, with one exception: a clear
