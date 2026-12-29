@@ -1,0 +1,21 @@
+name: image
+on: [pull_request]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - env:
+          T: ${{ github.token }}
+        run: printf '%s' "$T" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: |
+          set -euo pipefail
+          images/images-extra.sh console ghcr.io/algorythmos-ai/quantdesk-console@sha256:282aa69d928c27f3aff8639cfd1252d034aebc93d362a09c79d284add350d01f bd6981373c21357d441d77fbfebef372aa4c2344
+      - if: always()
+        run: docker logout ghcr.io || true
